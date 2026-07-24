@@ -6,7 +6,7 @@ Gaboardi, Neunhoeffer, and Zhang (2024).
 
 The setting is a longitudinal binary dataset with one row per user and one
 column per time step. At every time step, the mechanisms publish consistent
-counts for binary suffix queries of length at most \(k\). These counts represent
+counts for binary suffix queries of length at most $k$. These counts represent
 a continually updated synthetic longitudinal dataset while protecting each
 user's complete trajectory.
 
@@ -18,17 +18,17 @@ user's complete trajectory.
 | Property | Algorithm 1 (ours) | Algorithm 2 (Bun et al.) |
 |---|---|---|
 | Main randomization | Recursive exponential mechanism | Discrete Gaussian noise |
-| Released population | Exactly \(n\) synthetic users | Padded population, generally larger than \(n\) |
+| Released population | Exactly $n$ synthetic users | Padded population, generally larger than $n$ |
 | Consistency | Enforced while recursively selecting counts | Enforced by reconciling consecutive noisy histograms |
-| Artificial records | None | Padding in each of the \(2^k\) bins |
-| Query lengths | Directly maintains all suffix lengths \(1,\ldots,k\) | Releases length-\(k\) counts; shorter counts are aggregated |
-| Privacy accounting | \(\rho\)-zCDP through composition of exponential-mechanism calls | \(\rho\)-zCDP through discrete Gaussian releases |
-| Main cost highlighted here | Exponential-mechanism candidate evaluations | Exponential padding growth with \(k\) |
+| Artificial records | None | Padding in each of the $2^k$ bins |
+| Query lengths | Directly maintains all suffix lengths $1,\ldots,k$ | Releases length-$k$ counts; shorter counts are aggregated |
+| Privacy accounting | $\rho$-zCDP through composition of exponential-mechanism calls | $\rho$-zCDP through discrete Gaussian releases |
+| Main cost highlighted here | Exponential-mechanism candidate evaluations | Exponential padding growth with $k$ |
 
 The comparison focuses on two questions:
 
 1. **How much artificial padding does the Bun et al. construction require as
-   \(k\) grows?**
+   $k$ grows?**
 2. **How does suffix-frequency error change under maximum and average
    aggregations over trials, times, strings, and query lengths?**
 
@@ -38,9 +38,9 @@ length-based and time-based error summaries.
 
 ## Methodology
 
-Let \(D \in \{0,1\}^{n \times T}\), where each row is a user's full trajectory.
-For a binary string \(s\) of length \(\ell\), the query at time \(t\) counts
-users whose most recent \(\ell\) bits equal \(s\).
+Let $D \in \{0,1\}^{n \times T}$, where each row is a user's full trajectory.
+For a binary string $s$ of length $\ell$, the query at time $t$ counts
+users whose most recent $\ell$ bits equal $s$.
 
 Both implementations operate in **count space**. They store the complete family
 of suffix histograms needed by the benchmark instead of materializing every
@@ -53,9 +53,9 @@ longitudinal dataset.
 At each time step, Algorithm 1:
 
 - privately selects the one-bit counts while preserving a total population of
-  \(n\);
+  $n$;
 - constructs longer suffix counts level by level;
-- splits each local \(2 \times 2\) consistency block using one feasible integer
+- splits each local $2 \times 2$ consistency block using one feasible integer
   parameter; and
 - scores candidates by the largest deficit relative to the true counts.
 
@@ -66,7 +66,7 @@ does not add artificial users.
 
 The baseline:
 
-- adds independent discrete Gaussian noise to all \(2^k\) length-\(k\)
+- adds independent discrete Gaussian noise to all $2^k$ length-$k$
   histogram bins;
 - adds a common nonnegative padding value to every bin; and
 - reconciles each new histogram with the preceding release using randomized
@@ -85,8 +85,8 @@ n_{\mathrm{pad}} =
 \right\rceil.
 \]
 
-Since padding is applied to every length-\(k\) bin, the planned number of
-artificial records is \(2^k n_{\mathrm{pad}}\).
+Since padding is applied to every length-$k$ bin, the planned number of
+artificial records is $2^k n_{\mathrm{pad}}$.
 
 The benchmark reports the baseline in two forms:
 
@@ -195,10 +195,10 @@ must be nonempty, binary, and shaped as users by time steps.
 | Setting | Meaning |
 |---|---|
 | `K` | Maximum suffix length and Bun et al. window size |
-| `ELL_VALUES` | Query lengths to evaluate; `None` means all \(1,\ldots,k\) |
+| `ELL_VALUES` | Query lengths to evaluate; `None` means all $1,\ldots,k$ |
 | `RHO` | Total zCDP privacy budget |
 | `BETA` | Failure probability used in the padding bound |
-| `DELTA` | Used only to report the equivalent \((\epsilon,\delta)\)-DP value |
+| `DELTA` | Used only to report the equivalent $(\epsilon,\delta)$-DP value |
 | `N_TRIALS` | Independent repetitions |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
 | `INCLUDE_RAW_BASELINE` | Include the raw padded Bun et al. release |
@@ -209,13 +209,13 @@ must be nonempty, binary, and shaped as users by time steps.
 | `EVALUATE_ALL_AVERAGE` | Enable average over trials, times, and strings |
 | `EVALUATE_WORST_CASE_OVER_TIME` | Enable the time plot maximizing over trials, lengths, and strings |
 
-For either mechanism, the reported conversion from \(\rho\)-zCDP is
+For either mechanism, the reported conversion from $\rho$-zCDP is
 
 \[
 \epsilon = \rho + 2\sqrt{\rho\log(1/\delta)}.
 \]
 
-Use the same `RHO`, dataset, \(k\), and query-time range when comparing the two
+Use the same `RHO`, dataset, $k$, and query-time range when comparing the two
 mechanisms.
 
 ## Outputs
@@ -224,7 +224,7 @@ Running `main.py` produces:
 
 | File | Contents |
 |---|---|
-| `padding_size_vs_k.png` | Total planned padding versus \(k\) |
+| `padding_size_vs_k.png` | Total planned padding versus $k$ |
 | `error_all_max_vs_string_length.png` | Maximum over trials, times, and strings |
 | `error_average_trials_rest_max_vs_string_length.png` | Average over trials of each trial's maximum |
 | `error_average_trials_max_time_average_strings_vs_string_length.png` | Average over trials of the maximum-time, average-string error |
@@ -236,7 +236,7 @@ Running `main.py` produces:
 | `worst_case_error_over_time_trials.csv` | Per-trial maxima over lengths and strings at each time |
 | `worst_case_error_over_time_summary.csv` | Maxima over trials for the time figure |
 | `mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
-| `privacy_summary.csv` | zCDP and converted \((\epsilon,\delta)\)-DP parameters |
+| `privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
 
 Let
 
@@ -244,7 +244,7 @@ Let
 e_{r,t,s}=\widehat f_{r,t,s}-f_{t,s}
 \]
 
-and let \(R\) be the number of successful trials. The supported definitions
+and let $R$ be the number of successful trials. The supported definitions
 are:
 
 1. **All max**
@@ -283,10 +283,10 @@ are:
    \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|,
    \]
 
-   where \(L\) is the set selected by `ELL_VALUES`.
+   where $L$ is the set selected by `ELL_VALUES`.
 
-All comparisons use the common range \(t=k,\ldots,T\), because the Bun et al.
-implementation does not release comparable suffix histograms before \(t=k\).
+All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
+implementation does not release comparable suffix histograms before $t=k$.
 Every summary reports both frequency error and the corresponding error in user
 count units. An image and its supporting statistics are produced only when the
 associated `EVALUATE_*` switch is `True`.
