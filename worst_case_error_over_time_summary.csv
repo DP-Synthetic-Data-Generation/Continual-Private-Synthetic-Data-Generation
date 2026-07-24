@@ -1,0 +1,16 @@
+definition,algorithm,mode,time,successful_trials,absolute_frequency_error,absolute_count_error
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,16,100,0.03701,3701.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,17,100,0.04178,4178.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,18,100,0.03693,3692.9999999999995
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,19,100,0.04233,4233.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,20,100,0.03804,3803.9999999999995
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,16,100,0.7051838688141456,70518.38688141457
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,17,100,0.699256200104489,69925.6200104489
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,18,100,0.6942820972647429,69428.20972647429
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,19,100,0.6895854567576398,68958.54567576398
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,20,100,0.6851560907404732,68515.60907404733
+worst_case_over_time,Algorithm 1 (ours),ours,16,100,0.08521,8521.0
+worst_case_over_time,Algorithm 1 (ours),ours,17,100,0.09036,9036.0
+worst_case_over_time,Algorithm 1 (ours),ours,18,100,0.09155,9155.0
+worst_case_over_time,Algorithm 1 (ours),ours,19,100,0.09557,9557.0
+worst_case_over_time,Algorithm 1 (ours),ours,20,100,0.09582,9582.0

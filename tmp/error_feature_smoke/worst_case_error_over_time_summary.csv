@@ -1,0 +1,13 @@
+definition,algorithm,mode,time,successful_trials,absolute_frequency_error,absolute_count_error
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,3,3,0.07,14.000000000000002
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,4,3,0.065,13.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,5,3,0.1,20.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,6,3,0.075,15.0
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,3,3,0.5519025367156208,110.38050734312417
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,4,3,0.5369025367156208,107.38050734312417
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,5,3,0.5352536715620828,107.05073431241657
+worst_case_over_time,Algorithm 2 (raw padded),bun-raw,6,3,0.5272696929238985,105.45393858477969
+worst_case_over_time,Algorithm 1 (ours),ours,3,3,0.605,121.0
+worst_case_over_time,Algorithm 1 (ours),ours,4,3,0.66,132.0
+worst_case_over_time,Algorithm 1 (ours),ours,5,3,0.685,137.0
+worst_case_over_time,Algorithm 1 (ours),ours,6,3,0.31,62.0

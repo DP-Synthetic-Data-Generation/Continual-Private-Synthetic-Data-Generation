@@ -1,0 +1,7 @@
+definition,algorithm,mode,time,successful_trials,absolute_frequency_error,absolute_count_error
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,2,1,0.1,8.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,3,1,0.025,2.0
+worst_case_over_time,Algorithm 2 (debiased),bun-debiased,4,1,0.0125,1.0
+worst_case_over_time,Algorithm 1 (ours),ours,2,1,0.1125,9.0
+worst_case_over_time,Algorithm 1 (ours),ours,3,1,0.7,56.0
+worst_case_over_time,Algorithm 1 (ours),ours,4,1,0.725,58.0

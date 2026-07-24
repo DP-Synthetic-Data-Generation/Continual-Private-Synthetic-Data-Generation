@@ -1,0 +1,7 @@
+algorithm,k,padding_per_bin,number_of_bins,total_padding,padding_ratio
+Algorithm 1 (ours),1,0,2,0,0.0
+Algorithm 2 (Bun et al.),1,61,2,122,0.61
+Algorithm 1 (ours),2,0,4,0,0.0
+Algorithm 2 (Bun et al.),2,65,4,260,1.3
+Algorithm 1 (ours),3,0,8,0,0.0
+Algorithm 2 (Bun et al.),3,69,8,552,2.76

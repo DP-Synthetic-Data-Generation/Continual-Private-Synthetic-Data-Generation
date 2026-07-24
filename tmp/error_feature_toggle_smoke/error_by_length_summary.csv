@@ -1,0 +1,5 @@
+definition,algorithm,mode,ell,successful_trials,absolute_frequency_error,absolute_count_error
+all_average,Algorithm 2 (debiased),bun-debiased,1,2,0.043750000000000004,4.375
+all_average,Algorithm 2 (debiased),bun-debiased,2,2,0.028125,2.8125
+all_average,Algorithm 1 (ours),ours,1,2,0.18375000000000002,18.375000000000004
+all_average,Algorithm 1 (ours),ours,2,2,0.176875,17.6875

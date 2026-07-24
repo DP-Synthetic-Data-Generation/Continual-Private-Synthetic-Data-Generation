@@ -1,0 +1,401 @@
+"""Run this file after editing config.py."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
+
+import config
+from algorithms import run_algorithm_1, run_algorithm_2, suffix_histograms
+from data_loader import load_dataset
+from metrics import (
+    ALL_AVERAGE,
+    ALL_MAX,
+    AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
+    AVERAGE_TRIALS_REST_MAX,
+    WORST_CASE_OVER_TIME,
+    evaluate_error_metrics,
+    padding_per_bin,
+    padding_table,
+    privacy_table,
+    summarize_error_by_length,
+    summarize_worst_case_over_time,
+    tracking_record,
+)
+
+
+def plot_padding(frame: pd.DataFrame) -> None:
+    fig, ax = plt.subplots(figsize=(7.2, 4.6))
+    for algorithm, group in frame.groupby("algorithm", sort=False):
+        ax.plot(group["k"], group["total_padding"], marker="o", label=algorithm)
+    ax.set_yscale("symlog", linthresh=1)
+    ax.set_xlabel(r"Window size $k$")
+    ax.set_ylabel("Total artificial padding records")
+    ax.set_title(r"Padding Size vs. $k$ ($2^k$ bins in Algorithm 2)")
+    ax.grid(True, which="both", linewidth=0.5, alpha=0.35)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    output = config.OUTPUT_DIR / config.PADDING_FIGURE
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_error_by_length(
+    summary: pd.DataFrame,
+    k: int,
+    definition: str,
+    title: str,
+    filename: str,
+) -> None:
+    selected = summary.loc[summary["definition"] == definition]
+    fig, ax = plt.subplots(figsize=(7.2, 4.8))
+    for algorithm, group in selected.groupby("algorithm", sort=False):
+        group = group.sort_values("ell")
+        x = group["ell"].to_numpy(dtype=float)
+        error = group["absolute_frequency_error"].to_numpy(dtype=float)
+        ax.plot(x, error, marker="o", linewidth=2, label=algorithm)
+
+    if k > 1:
+        ax.axvspan(0.5, k - 0.5, alpha=0.08, label=r"Short strings: $\ell < k$")
+    ax.axvline(k, linestyle="--", linewidth=1)
+    ax.set_xticks(sorted(selected["ell"].unique()))
+    ax.set_xlabel(r"String length $\ell$")
+    ax.set_ylabel("Absolute frequency error")
+    ax.set_title(title)
+    ax.grid(True, linewidth=0.5, alpha=0.35)
+    ax.legend(frameon=False)
+    ax.set_ylim(bottom=0.0)
+    fig.tight_layout()
+    output = config.OUTPUT_DIR / filename
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_worst_case_over_time(summary: pd.DataFrame) -> None:
+    fig, ax = plt.subplots(figsize=(8.0, 4.8))
+    for algorithm, group in summary.groupby("algorithm", sort=False):
+        group = group.sort_values("time")
+        ax.plot(
+            group["time"].to_numpy(dtype=int),
+            group["absolute_frequency_error"].to_numpy(dtype=float),
+            linewidth=2,
+            label=algorithm,
+        )
+    ax.set_xlabel(r"Time $t$")
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.set_ylabel("Maximum absolute frequency error")
+    ax.set_title(
+        "Worst-Case Error over Time\n"
+        r"Max over trials, lengths $\ell$, and strings"
+    )
+    ax.grid(True, linewidth=0.5, alpha=0.35)
+    ax.legend(frameon=False)
+    ax.set_ylim(bottom=0.0)
+    fig.tight_layout()
+    output = config.OUTPUT_DIR / config.WORST_CASE_OVER_TIME_ERROR_FIGURE
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def main() -> None:
+    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    data = load_dataset(
+        mode=config.DATASET_MODE,
+        path=config.DATASET_PATH,
+        auto_download_sipp=config.AUTO_DOWNLOAD_SIPP,
+        max_users=config.MAX_USERS,
+        seed=config.RANDOM_SEED,
+        demo_n_users=config.DEMO_N_USERS,
+        demo_horizon=config.DEMO_HORIZON,
+        demo_initial_one_probability=config.DEMO_INITIAL_ONE_PROBABILITY,
+        demo_zero_to_one_probability=config.DEMO_ZERO_TO_ONE_PROBABILITY,
+        demo_one_to_one_probability=config.DEMO_ONE_TO_ONE_PROBABILITY,
+    )
+    n_users, horizon = data.shape
+    if not 1 <= config.K <= horizon:
+        raise ValueError(f"K={config.K} must lie in [1, {horizon}]")
+
+    ell_values = (
+        list(range(1, config.K + 1))
+        if config.ELL_VALUES is None
+        else sorted({int(value) for value in config.ELL_VALUES})
+    )
+    if not ell_values or ell_values[0] < 1 or ell_values[-1] > config.K:
+        raise ValueError("ELL_VALUES must be contained in {1, ..., K}")
+
+    enabled_definitions = {
+        ALL_MAX: config.EVALUATE_ALL_MAX,
+        AVERAGE_TRIALS_REST_MAX: (
+            config.EVALUATE_AVERAGE_TRIALS_REST_MAX
+        ),
+        AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS: (
+            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
+        ),
+        ALL_AVERAGE: config.EVALUATE_ALL_AVERAGE,
+        WORST_CASE_OVER_TIME: config.EVALUATE_WORST_CASE_OVER_TIME,
+    }
+    if not any(enabled_definitions.values()):
+        raise ValueError("Enable at least one EVALUATE_* error definition")
+
+    compute_trial_max = (
+        config.EVALUATE_ALL_MAX
+        or config.EVALUATE_AVERAGE_TRIALS_REST_MAX
+    )
+    compute_max_time_average_strings = (
+        config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
+    )
+    compute_all_average = config.EVALUATE_ALL_AVERAGE
+
+    print(f"Dataset shape: {n_users:,} users x {horizon} time steps")
+    print(f"k={config.K}, ell={ell_values}, rho={config.RHO}, trials={config.N_TRIALS}")
+    print(
+        "Enabled error definitions: "
+        + ", ".join(
+            name for name, enabled in enabled_definitions.items() if enabled
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # Padding experiment
+    # ------------------------------------------------------------------
+    padding_ks = [k for k in config.PADDING_K_VALUES if 1 <= k <= horizon]
+    padding_frame = padding_table(
+        padding_ks,
+        horizon,
+        config.RHO,
+        config.BETA,
+        n_users,
+        config.PADDING_RULE,
+        config.FIXED_PADDING_PER_BIN,
+    )
+    plot_padding(padding_frame)
+
+    # ------------------------------------------------------------------
+    # Error experiments
+    # ------------------------------------------------------------------
+    true_counts = suffix_histograms(data, config.K)
+    n_pad = padding_per_bin(
+        config.K,
+        horizon,
+        config.RHO,
+        config.BETA,
+        config.PADDING_RULE,
+        config.FIXED_PADDING_PER_BIN,
+    )
+    print(
+        f"Algorithm 2 padding: {n_pad:,} per bin, "
+        f"{(1 << config.K) * n_pad:,} planned records in total"
+    )
+
+    seed_sequence = np.random.SeedSequence(config.RANDOM_SEED)
+    child_seeds = seed_sequence.spawn(2 * config.N_TRIALS)
+    error_by_length_rows: list[dict[str, object]] = []
+    error_by_time_rows: list[dict[str, object]] = []
+    tracking_rows: list[dict[str, object]] = []
+
+    for trial in range(config.N_TRIALS):
+        ours_rng = np.random.default_rng(child_seeds[2 * trial])
+        bun_rng = np.random.default_rng(child_seeds[2 * trial + 1])
+
+        ours = run_algorithm_1(
+            data, config.K, config.RHO, ours_rng, true_counts=true_counts
+        )
+        ours_length_rows, ours_time_rows = evaluate_error_metrics(
+            ours,
+            true_counts,
+            n_users,
+            config.K,
+            ell_values,
+            trial,
+            "ours",
+            compute_trial_max,
+            compute_max_time_average_strings,
+            compute_all_average,
+            config.EVALUATE_WORST_CASE_OVER_TIME,
+        )
+        error_by_length_rows.extend(ours_length_rows)
+        error_by_time_rows.extend(ours_time_rows)
+        tracking_rows.append(tracking_record(ours, trial))
+        del ours
+
+        try:
+            bun = run_algorithm_2(
+                data,
+                config.K,
+                config.RHO,
+                n_pad,
+                bun_rng,
+                true_counts=true_counts,
+            )
+            bun_length_rows, bun_time_rows = evaluate_error_metrics(
+                bun,
+                true_counts,
+                n_users,
+                config.K,
+                ell_values,
+                trial,
+                "bun-debiased",
+                compute_trial_max,
+                compute_max_time_average_strings,
+                compute_all_average,
+                config.EVALUATE_WORST_CASE_OVER_TIME,
+            )
+            error_by_length_rows.extend(bun_length_rows)
+            error_by_time_rows.extend(bun_time_rows)
+            if config.INCLUDE_RAW_BASELINE:
+                raw_length_rows, raw_time_rows = evaluate_error_metrics(
+                    bun,
+                    true_counts,
+                    n_users,
+                    config.K,
+                    ell_values,
+                    trial,
+                    "bun-raw",
+                    compute_trial_max,
+                    compute_max_time_average_strings,
+                    compute_all_average,
+                    config.EVALUATE_WORST_CASE_OVER_TIME,
+                )
+                error_by_length_rows.extend(raw_length_rows)
+                error_by_time_rows.extend(raw_time_rows)
+            tracking_rows.append(tracking_record(bun, trial))
+            del bun
+        except RuntimeError as error:
+            print(f"Trial {trial + 1}: Algorithm 2 failed: {error}")
+            tracking_rows.append(
+                tracking_record(
+                    {"name": "Algorithm 2 (Bun et al.)"},
+                    trial,
+                    succeeded=False,
+                    error=str(error),
+                )
+            )
+
+        print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
+
+    error_by_length_trials = pd.DataFrame(error_by_length_rows)
+    error_by_time_trials = pd.DataFrame(error_by_time_rows)
+    error_by_length_summary = (
+        summarize_error_by_length(
+            error_by_length_trials,
+            n_users,
+            config.EVALUATE_ALL_MAX,
+            config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
+            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
+            config.EVALUATE_ALL_AVERAGE,
+        )
+        if not error_by_length_trials.empty
+        else pd.DataFrame()
+    )
+    error_by_time_summary = (
+        summarize_worst_case_over_time(error_by_time_trials, n_users)
+        if config.EVALUATE_WORST_CASE_OVER_TIME
+        else pd.DataFrame()
+    )
+    tracking = pd.DataFrame(tracking_rows)
+    privacy = privacy_table(config.K, horizon, config.RHO, config.DELTA)
+
+    length_plot_settings = [
+        (
+            config.EVALUATE_ALL_MAX,
+            ALL_MAX,
+            r"All-Max Error vs. String Length $\ell$",
+            config.ALL_MAX_ERROR_FIGURE,
+        ),
+        (
+            config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
+            AVERAGE_TRIALS_REST_MAX,
+            r"Average over Trials of Max Error vs. String Length $\ell$",
+            config.AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE,
+        ),
+        (
+            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
+            AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
+            "Average over Trials of Max-Time, Average-String Error\n"
+            r"vs. String Length $\ell$",
+            config.AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_ERROR_FIGURE,
+        ),
+        (
+            config.EVALUATE_ALL_AVERAGE,
+            ALL_AVERAGE,
+            r"All-Average Error vs. String Length $\ell$",
+            config.ALL_AVERAGE_ERROR_FIGURE,
+        ),
+    ]
+    for enabled, definition, title, filename in length_plot_settings:
+        if enabled:
+            plot_error_by_length(
+                error_by_length_summary,
+                config.K,
+                definition,
+                title,
+                filename,
+            )
+    if config.EVALUATE_WORST_CASE_OVER_TIME:
+        plot_worst_case_over_time(error_by_time_summary)
+
+    if config.SAVE_CSV_RESULTS:
+        padding_frame.to_csv(config.OUTPUT_DIR / "padding_results.csv", index=False)
+        if not error_by_length_trials.empty:
+            error_by_length_trials.to_csv(
+                config.OUTPUT_DIR / "error_by_length_trials.csv",
+                index=False,
+            )
+            error_by_length_summary.to_csv(
+                config.OUTPUT_DIR / "error_by_length_summary.csv",
+                index=False,
+            )
+        if config.EVALUATE_WORST_CASE_OVER_TIME:
+            error_by_time_trials.to_csv(
+                config.OUTPUT_DIR / "worst_case_error_over_time_trials.csv",
+                index=False,
+            )
+            error_by_time_summary.to_csv(
+                config.OUTPUT_DIR / "worst_case_error_over_time_summary.csv",
+                index=False,
+            )
+        tracking.to_csv(config.OUTPUT_DIR / "mechanism_tracking.csv", index=False)
+        privacy.to_csv(config.OUTPUT_DIR / "privacy_summary.csv", index=False)
+
+    for enabled, definition, title, _ in length_plot_settings:
+        if not enabled:
+            continue
+        selected = error_by_length_summary.loc[
+            error_by_length_summary["definition"] == definition
+        ]
+        if not selected.empty:
+            print(f"\n{title.replace(chr(10), ' ')}:")
+            print(
+                selected[
+                    [
+                        "algorithm",
+                        "ell",
+                        "absolute_frequency_error",
+                        "absolute_count_error",
+                    ]
+                ].to_string(index=False)
+            )
+    if config.EVALUATE_WORST_CASE_OVER_TIME:
+        print("\nWorst-case error over time:")
+        print(
+            error_by_time_summary[
+                [
+                    "algorithm",
+                    "time",
+                    "absolute_frequency_error",
+                    "absolute_count_error",
+                ]
+            ].to_string(index=False)
+        )
+    print("\nPrivacy accounting:")
+    print(privacy.to_string(index=False))
+    print("\nDone.")
+
+
+if __name__ == "__main__":
+    main()
