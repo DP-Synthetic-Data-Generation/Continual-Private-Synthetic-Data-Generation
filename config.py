@@ -62,7 +62,7 @@ EVALUATE_WORST_CASE_OVER_TIME = True
 # ---------------------------------------------------------------------------
 # Outputs (saved beside the source files by default)
 # ---------------------------------------------------------------------------
-OUTPUT_DIR = ROOT
+OUTPUT_DIR = ROOT / "outputs"
 PADDING_FIGURE = "padding_size_vs_k.png"
 ALL_MAX_ERROR_FIGURE = "error_all_max_vs_string_length.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (
