@@ -26,7 +26,28 @@ from metrics import (
 )
 
 
-def plot_padding(frame: pd.DataFrame) -> None:
+def parameter_text(k: int, horizon: int, n_users: int) -> str:
+    """Return the core experiment parameters in a compact, reusable form."""
+    return (
+        f"k={k}, T={horizon}, n={n_users}, "
+        f"rho={config.RHO:g}, beta={config.BETA:g}"
+    )
+
+
+def add_parameters(
+    frame: pd.DataFrame, k: int, horizon: int, n_users: int
+) -> pd.DataFrame:
+    """Add the core experiment parameters to a tabular output."""
+    result = frame.copy()
+    result["k_config"] = k
+    result["T"] = horizon
+    result["n"] = n_users
+    result["rho"] = config.RHO
+    result["beta"] = config.BETA
+    return result
+
+
+def plot_padding(frame: pd.DataFrame, k: int, horizon: int, n_users: int) -> None:
     fig, ax = plt.subplots(figsize=(7.2, 4.6))
     for algorithm, group in frame.groupby("algorithm", sort=False):
         ax.plot(group["k"], group["total_padding"], marker="o", label=algorithm)
@@ -34,9 +55,16 @@ def plot_padding(frame: pd.DataFrame) -> None:
     ax.set_xlabel(r"Window size $k$")
     ax.set_ylabel("Total artificial padding records")
     ax.set_title(r"Padding Size vs. $k$ ($2^k$ bins in Algorithm 2)")
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
     ax.grid(True, which="both", linewidth=0.5, alpha=0.35)
     ax.legend(frameon=False)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / config.PADDING_FIGURE
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
@@ -49,6 +77,8 @@ def plot_error_by_length(
     definition: str,
     title: str,
     filename: str,
+    horizon: int,
+    n_users: int,
 ) -> None:
     selected = summary.loc[summary["definition"] == definition]
     fig, ax = plt.subplots(figsize=(7.2, 4.8))
@@ -65,17 +95,26 @@ def plot_error_by_length(
     ax.set_xlabel(r"String length $\ell$")
     ax.set_ylabel("Absolute frequency error")
     ax.set_title(title)
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
     ax.grid(True, linewidth=0.5, alpha=0.35)
     ax.legend(frameon=False)
     ax.set_ylim(bottom=0.0)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / filename
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
 
-def plot_worst_case_over_time(summary: pd.DataFrame) -> None:
+def plot_worst_case_over_time(
+    summary: pd.DataFrame, k: int, horizon: int, n_users: int
+) -> None:
     fig, ax = plt.subplots(figsize=(8.0, 4.8))
     for algorithm, group in summary.groupby("algorithm", sort=False):
         group = group.sort_values("time")
@@ -92,10 +131,17 @@ def plot_worst_case_over_time(summary: pd.DataFrame) -> None:
         "Worst-Case Error over Time\n"
         r"Max over trials, lengths $\ell$, and strings"
     )
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
     ax.grid(True, linewidth=0.5, alpha=0.35)
     ax.legend(frameon=False)
     ax.set_ylim(bottom=0.0)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / config.WORST_CASE_OVER_TIME_ERROR_FIGURE
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
@@ -173,7 +219,7 @@ def main() -> None:
         config.PADDING_RULE,
         config.FIXED_PADDING_PER_BIN,
     )
-    plot_padding(padding_frame)
+    plot_padding(padding_frame, config.K, horizon, n_users)
 
     # ------------------------------------------------------------------
     # Error experiments
@@ -335,32 +381,50 @@ def main() -> None:
                 definition,
                 title,
                 filename,
+                horizon,
+                n_users,
             )
     if config.EVALUATE_WORST_CASE_OVER_TIME:
-        plot_worst_case_over_time(error_by_time_summary)
+        plot_worst_case_over_time(
+            error_by_time_summary, config.K, horizon, n_users
+        )
 
     if config.SAVE_CSV_RESULTS:
-        padding_frame.to_csv(config.OUTPUT_DIR / "padding_results.csv", index=False)
+        add_parameters(padding_frame, config.K, horizon, n_users).to_csv(
+            config.OUTPUT_DIR / "padding_results.csv", index=False
+        )
         if not error_by_length_trials.empty:
-            error_by_length_trials.to_csv(
+            add_parameters(
+                error_by_length_trials, config.K, horizon, n_users
+            ).to_csv(
                 config.OUTPUT_DIR / "error_by_length_trials.csv",
                 index=False,
             )
-            error_by_length_summary.to_csv(
+            add_parameters(
+                error_by_length_summary, config.K, horizon, n_users
+            ).to_csv(
                 config.OUTPUT_DIR / "error_by_length_summary.csv",
                 index=False,
             )
         if config.EVALUATE_WORST_CASE_OVER_TIME:
-            error_by_time_trials.to_csv(
+            add_parameters(
+                error_by_time_trials, config.K, horizon, n_users
+            ).to_csv(
                 config.OUTPUT_DIR / "worst_case_error_over_time_trials.csv",
                 index=False,
             )
-            error_by_time_summary.to_csv(
+            add_parameters(
+                error_by_time_summary, config.K, horizon, n_users
+            ).to_csv(
                 config.OUTPUT_DIR / "worst_case_error_over_time_summary.csv",
                 index=False,
             )
-        tracking.to_csv(config.OUTPUT_DIR / "mechanism_tracking.csv", index=False)
-        privacy.to_csv(config.OUTPUT_DIR / "privacy_summary.csv", index=False)
+        add_parameters(tracking, config.K, horizon, n_users).to_csv(
+            config.OUTPUT_DIR / "mechanism_tracking.csv", index=False
+        )
+        add_parameters(privacy, config.K, horizon, n_users).to_csv(
+            config.OUTPUT_DIR / "privacy_summary.csv", index=False
+        )
 
     for enabled, definition, title, _ in length_plot_settings:
         if not enabled:

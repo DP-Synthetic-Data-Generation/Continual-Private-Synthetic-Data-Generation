@@ -325,7 +325,3 @@ associated `EVALUATE_*` switch is `True`.
 Mark Bun, Marco Gaboardi, Marcel Neunhoeffer, and Wanrong Zhang. "Continual
 Release of Differentially Private Synthetic Data from Longitudinal Data
 Collections." *Proceedings of the ACM on Management of Data*, 2024.
-
-If you use this repository, please also cite the accompanying draft,
-*Continual Synthetic Data Generation*. A formal citation will be added when the
-paper is public.

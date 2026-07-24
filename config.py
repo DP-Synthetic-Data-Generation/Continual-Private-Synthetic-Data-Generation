@@ -20,6 +20,8 @@ MAX_USERS = None
 # Demo-only settings.
 DEMO_N_USERS = 100000
 DEMO_HORIZON = 20
+# Markov-model probabilities for demo data: the chance a user starts in state 1,
+# transitions from 0 to 1, and remains in state 1 at the next time step.
 DEMO_INITIAL_ONE_PROBABILITY = 0.10
 DEMO_ZERO_TO_ONE_PROBABILITY = 0.02
 DEMO_ONE_TO_ONE_PROBABILITY = 0.95
