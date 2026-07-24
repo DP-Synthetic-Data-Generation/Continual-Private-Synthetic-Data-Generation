@@ -10,9 +10,13 @@ ROOT = Path(__file__).resolve().parent
 # "sipp"   : US Census SIPP household-poverty dataset.
 # "matrix" : A preprocessed binary .npy, .npz, or CSV matrix (users x time).
 # "demo"   : A generated binary Markov dataset for a quick smoke test.
-DATASET_MODE = "demo"
-DATASET_PATH = ROOT / "pu2021_csv.zip"
-AUTO_DOWNLOAD_SIPP = True
+DATASET_MODE = "sipp"
+DATASET_PATH = ROOT / "pu2021.csv"
+AUTO_DOWNLOAD_SIPP = False
+
+# Number of SIPP rows read at a time. Lower this if the loader still uses too
+# much memory; raise it if you have extra RAM and want faster preprocessing.
+SIPP_CHUNK_ROWS = 250_000
 
 # Set to an integer for faster development runs; use None for the full dataset.
 MAX_USERS = None
@@ -29,7 +33,7 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # ---------------------------------------------------------------------------
 # Experiment parameters
 # ---------------------------------------------------------------------------
-K = 16
+K = 8
 
 # Query string lengths ell. None means every ell in {1, ..., K}.
 ELL_VALUES = None

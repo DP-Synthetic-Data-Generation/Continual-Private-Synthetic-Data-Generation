@@ -7,6 +7,7 @@ import urllib.request
 import warnings
 import zipfile
 from pathlib import Path
+from typing import Iterable
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,7 @@ SIPP_2021_URL = (
 )
 PAPER_REPORTED_HOUSEHOLDS = 23_374
 PAPER_REPORTED_HORIZON = 12
+DEFAULT_SIPP_CHUNK_ROWS = 250_000
 
 
 def _validate_binary_matrix(data: np.ndarray) -> np.ndarray:
@@ -78,7 +80,25 @@ def _read_table(path: Path, **kwargs: object) -> pd.DataFrame:
     return pd.read_csv(path, sep=sep, compression="infer", **kwargs)
 
 
-def preprocess_sipp_2021(path: str | Path) -> np.ndarray:
+def _read_table_chunks(path: Path, chunksize: int, **kwargs: object) -> Iterable[pd.DataFrame]:
+    sep = _separator(path)
+    if path.suffix.lower() == ".zip":
+        member = _zip_member(path)
+        with zipfile.ZipFile(path) as archive, archive.open(member) as handle:
+            yield from pd.read_csv(handle, sep=sep, chunksize=chunksize, **kwargs)
+    else:
+        yield from pd.read_csv(
+            path,
+            sep=sep,
+            compression="infer",
+            chunksize=chunksize,
+            **kwargs,
+        )
+
+
+def preprocess_sipp_2021(
+    path: str | Path, chunk_rows: int = DEFAULT_SIPP_CHUNK_ROWS
+) -> np.ndarray:
     """Create the 12-month household poverty matrix used in Bun et al.
 
     The paper keeps one longitudinal series per household, encodes
@@ -111,38 +131,68 @@ def preprocess_sipp_2021(path: str | Path) -> np.ndarray:
         keys for keys in candidate_keys if all(key in available for key in keys)
     )
 
-    requested = [available[key] for key in household_keys]
-    requested += [available["MONTHCODE"], available["THINCPOVT2"]]
-    frame = _read_table(path, usecols=requested, low_memory=False)
-    frame.columns = [str(column).upper() for column in frame.columns]
-
     month_column = "MONTHCODE"
     value_column = "THINCPOVT2"
-    frame[month_column] = pd.to_numeric(frame[month_column], errors="coerce")
-    frame[value_column] = pd.to_numeric(frame[value_column], errors="coerce")
+    requested = [available[key] for key in household_keys]
+    requested += [available[month_column], available[value_column]]
 
-    # Negative SIPP codes denote missing/inapplicable responses, not poverty.
-    frame.loc[frame[value_column] < 0, value_column] = np.nan
-    frame = frame.loc[frame[month_column].between(1, PAPER_REPORTED_HORIZON)].copy()
-    frame = frame.dropna(subset=[*household_keys, month_column])
-    frame[month_column] = frame[month_column].astype(int)
+    household_months: dict[tuple[object, ...], np.ndarray] = {}
+    for chunk_number, frame in enumerate(
+        _read_table_chunks(
+            path,
+            chunk_rows,
+            usecols=requested,
+            low_memory=False,
+        ),
+        start=1,
+    ):
+        frame.columns = [str(column).upper() for column in frame.columns]
+        frame[month_column] = pd.to_numeric(frame[month_column], errors="coerce")
+        frame[value_column] = pd.to_numeric(frame[value_column], errors="coerce")
 
-    # THINCPOVT2 is household-level and is repeated on person records. Taking
-    # the first nonmissing value leaves one household-month observation.
-    monthly = (
-        frame.groupby([*household_keys, month_column], sort=False, observed=True)[
-            value_column
-        ]
-        .first()
-        .reset_index()
-    )
-    panel = monthly.pivot(
-        index=list(household_keys), columns=month_column, values=value_column
-    )
-    panel = panel.reindex(columns=list(range(1, PAPER_REPORTED_HORIZON + 1)))
-    panel = panel.dropna(axis=0, how="any")
+        # Negative SIPP codes denote missing/inapplicable responses, not poverty.
+        frame.loc[frame[value_column] < 0, value_column] = np.nan
+        frame = frame.loc[
+            frame[month_column].between(1, PAPER_REPORTED_HORIZON)
+        ].dropna(subset=[*household_keys, month_column])
+        if frame.empty:
+            continue
+        frame[month_column] = frame[month_column].astype(np.int8)
 
-    matrix = (panel.to_numpy(dtype=float) < 1.0).astype(np.uint8)
+        # THINCPOVT2 is household-level and repeated on person records. Collapse
+        # each chunk before merging so the retained state stays tiny.
+        monthly = (
+            frame.groupby([*household_keys, month_column], sort=False, observed=True)[
+                value_column
+            ]
+            .first()
+            .reset_index()
+            .dropna(subset=[value_column])
+        )
+        for row in monthly.itertuples(index=False, name=None):
+            key = tuple(row[: len(household_keys)])
+            month = int(row[len(household_keys)])
+            value = float(row[len(household_keys) + 1])
+            values = household_months.get(key)
+            if values is None:
+                values = np.full(PAPER_REPORTED_HORIZON, np.nan, dtype=np.float32)
+                household_months[key] = values
+            if np.isnan(values[month - 1]):
+                values[month - 1] = value
+        print(
+            f"Processed SIPP chunk {chunk_number:,}; "
+            f"retained {len(household_months):,} households"
+        )
+
+    complete = [
+        values for values in household_months.values()
+        if not np.isnan(values).any()
+    ]
+    if not complete:
+        raise ValueError("No complete 12-month SIPP households were found.")
+
+    panel = np.vstack(complete)
+    matrix = (panel < 1.0).astype(np.uint8)
     matrix = _validate_binary_matrix(matrix)
 
     if matrix.shape[0] != PAPER_REPORTED_HOUSEHOLDS:
@@ -212,6 +262,7 @@ def load_dataset(
     demo_initial_one_probability: float,
     demo_zero_to_one_probability: float,
     demo_one_to_one_probability: float,
+    sipp_chunk_rows: int = DEFAULT_SIPP_CHUNK_ROWS,
 ) -> np.ndarray:
     """Load the configured dataset and optionally take a reproducible subsample."""
 
@@ -225,7 +276,7 @@ def load_dataset(
                     "AUTO_DOWNLOAD_SIPP = True in config.py."
                 )
             download_sipp(path)
-        data = preprocess_sipp_2021(path)
+        data = preprocess_sipp_2021(path, sipp_chunk_rows)
     elif mode == "matrix":
         data = load_binary_matrix(path)
     elif mode == "demo":

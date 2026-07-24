@@ -14,8 +14,13 @@ venv/
 env/
 .uv-cache/
 
-
+# Generated experiment outputs
+outputs/
 tmp/
+
+# Large local input data
+pu2021.csv
+pu2021_csv.zip
 
 # Local editor and OS metadata
 .vscode/

@@ -154,6 +154,7 @@ def main() -> None:
         mode=config.DATASET_MODE,
         path=config.DATASET_PATH,
         auto_download_sipp=config.AUTO_DOWNLOAD_SIPP,
+        sipp_chunk_rows=config.SIPP_CHUNK_ROWS,
         max_users=config.MAX_USERS,
         seed=config.RANDOM_SEED,
         demo_n_users=config.DEMO_N_USERS,

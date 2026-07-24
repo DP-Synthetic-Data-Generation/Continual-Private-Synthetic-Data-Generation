@@ -1,193 +1,97 @@
 definition,algorithm,mode,ell,successful_trials,absolute_frequency_error,absolute_count_error,k_config,T,n,rho,beta
-all_average,Algorithm 2 (debiased),bun-debiased,1,100,0.010241469999999999,1024.147,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,2,100,0.007164834999999998,716.4834999999998,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,3,100,0.0050869425,508.69425,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,4,100,0.00358637375,358.637375,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,5,100,0.0025498968750000003,254.98968750000003,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,6,100,0.0018070784374999995,180.70784374999994,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,7,100,0.00128091296875,128.091296875,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,8,100,0.000903544609375,90.35446093750001,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,9,100,0.0006393937890625,63.93937890624999,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,10,100,0.00045240013671875,45.240013671875,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,11,100,0.0003197569238281249,31.975692382812493,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,12,100,0.00022606036621093748,22.606036621093747,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,13,100,0.0001598106909179688,15.981069091796881,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,14,100,0.00011295419067382814,11.295419067382815,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,15,100,7.984924865722658e-05,7.9849248657226575,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (debiased),bun-debiased,16,100,5.6418608093261727e-05,5.641860809326173,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,1,100,0.2661696825809304,26616.96825809304,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,2,100,0.2514324653374438,25143.24653374438,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,3,100,0.17295639462834664,17295.639462834664,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,4,100,0.09889583008043332,9889.583008043332,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,5,100,0.05184308807691598,5184.308807691598,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,6,100,0.02618669358380324,2618.669358380324,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,7,100,0.013602331575798503,1360.2331575798503,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,8,100,0.0071238485104944405,712.384851049444,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,9,100,0.003645915393340993,364.5915393340993,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,10,100,0.0018412585164204731,184.1258516420473,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,11,100,0.0009297331612431181,92.97331612431181,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,12,100,0.0004706622355770288,47.066223557702884,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,13,100,0.0002370239183133552,23.70239183133552,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,14,100,0.00011917730856525016,11.917730856525017,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,15,100,5.9799013644643556e-05,5.9799013644643555,16,20,100000,0.05,0.05
-all_average,Algorithm 2 (raw padded),bun-raw,16,100,2.9981489803485144e-05,2.9981489803485144,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,1,100,0.0014684000000000003,146.84000000000003,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,2,100,0.0021132000000000004,211.32000000000005,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,3,100,0.00244301,244.301,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,4,100,0.0023821175,238.21175000000002,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,5,100,0.0019928525000000004,199.28525000000005,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,6,100,0.0014751143749999998,147.51143749999997,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,7,100,0.0009992690624999999,99.92690624999999,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,8,100,0.00063563546875,63.563546875,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,9,100,0.00038536968749999995,38.53696874999999,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,10,100,0.00022583000000000002,22.583000000000002,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,11,100,0.000128462578125,12.8462578125,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,12,100,7.148321289062499e-05,7.1483212890624985,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,13,100,3.89732568359375e-05,3.89732568359375,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,14,100,2.085747802734375e-05,2.085747802734375,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,15,100,1.1012537841796877e-05,1.1012537841796877,16,20,100000,0.05,0.05
-all_average,Algorithm 1 (ours),ours,16,100,5.751133422851563e-06,0.5751133422851563,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,1,100,0.04233,4233.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,2,100,0.03705,3705.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,3,100,0.02635,2635.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,4,100,0.02078,2078.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,5,100,0.01487,1487.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,6,100,0.01083,1083.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,7,100,0.00708,708.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,8,100,0.00508,508.00000000000006,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,9,100,0.00358,358.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,10,100,0.00278,278.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,11,100,0.00216,216.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,12,100,0.00147,147.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,13,100,0.00108,108.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,14,100,0.00082,82.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,15,100,0.00057,57.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (debiased),bun-debiased,16,100,0.00039,39.0,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,1,100,0.27416268813357925,27416.268813357925,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,2,100,0.5112593265641137,51125.932656411365,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,3,100,0.6252219308123204,62522.193081232035,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,4,100,0.6768980133967099,67689.80133967099,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,5,100,0.6984567671153159,69845.67671153159,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,6,100,0.7051838688141456,70518.38688141457,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,7,100,0.704973320054781,70497.33200547809,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,8,100,0.7008588365404518,70085.88365404517,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,9,100,0.6947166851235547,69471.66851235546,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,10,100,0.6885243419652602,68852.43419652602,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,11,100,0.6823466074208467,68234.66074208467,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,12,100,0.6759877435464595,67598.77435464595,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,13,100,0.67052199371654,67052.199371654,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,14,100,0.6655902318805125,66559.02318805124,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,15,100,0.6614329373529086,66143.29373529086,16,20,100000,0.05,0.05
-all_max,Algorithm 2 (raw padded),bun-raw,16,100,0.6575881130934895,65758.81130934895,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,1,100,0.00879,878.9999999999999,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,2,100,0.01259,1259.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,3,100,0.0148,1480.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,4,100,0.01839,1839.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,5,100,0.02338,2338.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,6,100,0.03003,3003.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,7,100,0.03627,3626.9999999999995,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,8,100,0.04344,4344.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,9,100,0.05065,5065.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,10,100,0.05829,5829.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,11,100,0.06567,6567.000000000001,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,12,100,0.07289,7289.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,13,100,0.07866,7865.999999999999,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,14,100,0.08421,8421.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,15,100,0.09034,9034.0,16,20,100000,0.05,0.05
-all_max,Algorithm 1 (ours),ours,16,100,0.09582,9582.0,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,1,100,0.014907750000000003,1490.7750000000003,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,2,100,0.009917425,991.7425000000001,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,3,100,0.0064579875,645.7987499999999,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,4,100,0.0042335687500000005,423.35687500000006,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,5,100,0.0028913281249999994,289.13281249999994,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,6,100,0.0019733515624999996,197.33515624999995,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,7,100,0.0013580335937500001,135.803359375,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,8,100,0.0009441105468749998,94.41105468749998,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,9,100,0.0006599052734375001,65.99052734375,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,10,100,0.00046241455078125,46.241455078125,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,11,100,0.0003250962402343749,32.50962402343749,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,12,100,0.00022883249511718748,22.88324951171875,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,13,100,0.0001610800415039063,16.10800415039063,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,14,100,0.00011361088256835937,11.361088256835936,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,15,100,8.019508972167971e-05,8.019508972167971,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,16,100,5.65947982788086e-05,5.65947982788086,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,1,100,0.2739977032307033,27399.770323070334,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,2,100,0.2555548579315621,25555.485793156207,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,3,100,0.17300376041089852,17300.37604108985,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,4,100,0.0989421279852621,9894.21279852621,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,5,100,0.05188394532083289,5188.394532083289,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,6,100,0.02623320030236419,2623.320030236419,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,7,100,0.013611990567409346,1361.1990567409346,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,8,100,0.007125459101224478,712.5459101224478,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,9,100,0.003647099282164005,364.7099282164005,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,10,100,0.0018416426913511808,184.16426913511808,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,11,100,0.0009303213652059738,93.03213652059738,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,12,100,0.00047108001148560215,47.10800114856021,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,13,100,0.00023720339811457013,23.720339811457013,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,14,100,0.00011921283887994551,11.921283887994552,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,15,100,5.980794221346076e-05,5.980794221346076,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,16,100,2.998620098160828e-05,2.9986200981608278,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,1,100,0.0034509999999999996,345.09999999999997,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,2,100,0.0040302,403.02000000000004,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,3,100,0.0038470500000000007,384.7050000000001,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,4,100,0.0033535249999999996,335.35249999999996,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,5,100,0.0025633375,256.33375,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,6,100,0.0017521531250000002,175.2153125,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,7,100,0.00113955625,113.955625,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,8,100,0.0007066023437499999,70.66023437499999,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,9,100,0.00041780937499999996,41.78093749999999,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,10,100,0.00024170136718749998,24.170136718749998,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,11,100,0.00013645136718750002,13.645136718750003,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,12,100,7.6056103515625e-05,7.6056103515625,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,13,100,4.163046874999999e-05,4.163046874999999,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,14,100,2.234580078125e-05,2.234580078125,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,15,100,1.1868237304687498e-05,1.1868237304687497,16,20,100000,0.05,0.05
-average_trials_max_time_average_strings,Algorithm 1 (ours),ours,16,100,6.243734741210937e-06,0.6243734741210937,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,1,100,0.021667099999999998,2166.71,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,2,100,0.018689500000000005,1868.9500000000005,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,3,100,0.015291400000000002,1529.14,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,4,100,0.012078199999999999,1207.82,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,5,100,0.0093277,932.77,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,6,100,0.0070049000000000005,700.49,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,7,100,0.005254300000000001,525.4300000000001,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,8,100,0.0039287,392.87,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,9,100,0.0028921,289.21,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,10,100,0.0021980000000000003,219.80000000000004,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,11,100,0.0016097999999999998,160.98,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,12,100,0.0011707,117.07,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,13,100,0.0008638,86.38,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,14,100,0.0006336,63.36,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,15,100,0.0004641,46.410000000000004,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,16,100,0.00033959999999999996,33.959999999999994,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,1,100,0.2739977032307033,27399.770323070334,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,2,100,0.5111097158631241,51110.971586312415,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,3,100,0.6251046788345849,62510.467883458485,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,4,100,0.6768112520092793,67681.12520092793,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,5,100,0.6983896765891139,69838.9676589114,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,6,100,0.705146163670454,70514.6163670454,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,7,100,0.7049393861914656,70493.93861914656,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,8,100,0.7008381350281314,70083.81350281314,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,9,100,0.6946986279504717,69469.86279504717,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,10,100,0.6885134085407201,68851.34085407201,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,11,100,0.6823395508826716,68233.95508826716,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,12,100,0.6759832566773535,67598.32566773535,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,13,100,0.670517993134101,67051.7993134101,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,14,100,0.665587429222462,66558.7429222462,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,15,100,0.661430355805484,66143.0355805484,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,16,100,0.6575854706583317,65758.54706583318,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,1,100,0.0034509999999999996,345.09999999999997,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,2,100,0.005658200000000001,565.8200000000002,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,3,100,0.007939,793.9,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,4,100,0.010864999999999998,1086.4999999999998,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,5,100,0.015144000000000001,1514.4,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,6,100,0.020270299999999998,2027.0299999999997,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,7,100,0.026350699999999998,2635.0699999999997,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,8,100,0.032647300000000004,3264.7300000000005,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,9,100,0.038985900000000004,3898.5900000000006,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,10,100,0.0457065,4570.65,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,11,100,0.0524607,5246.07,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,12,100,0.059242600000000006,5924.26,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,13,100,0.0659305,6593.05,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,14,100,0.0721117,7211.17,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,15,100,0.07797820000000001,7797.8200000000015,16,20,100000,0.05,0.05
-average_trials_rest_max,Algorithm 1 (ours),ours,16,100,0.08364719999999998,8364.719999999998,16,20,100000,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,1,100,0.002892917025422577,63.838,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,2,100,0.002015498255313364,44.476,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,3,100,0.0014313907644899627,31.586500000000008,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,4,100,0.001012088185979064,22.333750000000002,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,5,100,0.0007186239633842386,15.857874999999995,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,6,100,0.0005131049757556533,11.3226875,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,7,100,0.00036230570535188285,7.994999999999999,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (debiased),bun-debiased,8,100,0.0002556397845198713,5.6412031250000005,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,1,100,0.22041495307525039,4863.896769511551,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,2,100,0.18205601572448732,4017.4300989922617,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,3,100,0.10869044408996947,2398.4720297333565,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,4,100,0.06227155899210057,1374.1464922786834,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,5,100,0.03313791937912689,731.2544669391931,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,6,100,0.016985676297321527,374.8229188529941,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,7,100,0.008560574479270699,188.9061970340665,8,12,22067,0.05,0.05
+all_average,Algorithm 2 (raw padded),bun-raw,8,100,0.00429016169000011,94.67099801323242,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,1,100,0.004073956586758508,89.9,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,2,100,0.005192414011872933,114.58100000000002,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,3,100,0.003905877554719717,86.191,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,4,100,0.002561086690533375,56.51549999999999,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,5,100,0.0015943943444963065,35.183499999999995,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,6,100,0.0009687315901572483,21.377,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,7,100,0.000577056521049531,12.733906250000002,8,12,22067,0.05,0.05
+all_average,Algorithm 1 (ours),ours,8,100,0.00033749915031494983,7.447593749999998,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,1,100,0.014501291521276114,320.0,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,2,100,0.010332170208909232,228.00000000000003,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,3,100,0.00697874654461413,154.0,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,4,100,0.005075452032446639,111.99999999999999,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,5,100,0.003715955952327004,82.0,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,6,100,0.002583042552227308,57.00000000000001,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,7,100,0.0019486110481714777,43.0,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (debiased),bun-debiased,8,100,0.0016767118321475507,37.0,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,1,100,0.22395706674621185,4942.060591888657,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,2,100,0.36737558533855474,8106.877041665887,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,3,100,0.4381820026262117,9669.362251952614,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,4,100,0.4723353885508713,10423.025019152077,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,5,100,0.48794482894509766,10767.47854033147,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,6,100,0.49427717033308777,10907.214317740249,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,7,100,0.4959570977796635,10944.285276703835,8,12,22067,0.05,0.05
+all_max,Algorithm 2 (raw padded),bun-raw,8,100,0.49524712097260465,10928.618218502466,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,1,100,0.05152490143653419,1137.0,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,2,100,0.05755200072506458,1270.0,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,3,100,0.054651742420809356,1206.0,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,4,100,0.052884397516653824,1167.0,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,5,100,0.049485657316354736,1092.0,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,6,100,0.04549780214800381,1004.0,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,7,100,0.042642860379752574,941.0000000000001,8,12,22067,0.05,0.05
+all_max,Algorithm 1 (ours),ours,8,100,0.042416277699732635,936.0000000000001,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,1,100,0.003928490506185708,86.69000000000001,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,2,100,0.0027441428377214857,60.55500000000003,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,3,100,0.0017726695971359953,39.11750000000001,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,4,100,0.0012005483300856483,26.492500000000003,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,5,100,0.0008110243802963702,17.896875,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,6,100,0.0005601548692617936,12.3609375,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,7,100,0.00038697489463905376,8.539375,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (debiased),bun-debiased,8,100,0.0002676118468754248,5.905390624999999,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,1,100,0.2216803802250182,4891.820950425476,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,2,100,0.1826210528175948,4029.8987725258644,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,3,100,0.1089945184512057,2405.182038662756,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,4,100,0.06254004599414725,1380.0711949528475,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,5,100,0.0332957253662629,734.7367716573234,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,6,100,0.01708545483196949,377.0247317770707,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,7,100,0.008615811982668387,190.1251230215433,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 2 (raw padded),bun-raw,8,100,0.004316115606280096,95.24372308378288,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,1,100,0.00910499841392124,200.92000000000002,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,2,100,0.01007545203244664,222.33499999999998,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,3,100,0.005830652104953097,128.665,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,4,100,0.003316264104771832,73.18000000000002,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,5,100,0.0019240268273893147,42.45750000000001,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,6,100,0.0011180439117233877,24.671874999999996,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,7,100,0.0006477078329632482,14.292968749999996,8,12,22067,0.05,0.05
+average_trials_max_time_average_strings,Algorithm 1 (ours),ours,8,100,0.0003706326188426155,8.178749999999997,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,1,100,0.005878461050437305,129.72,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,2,100,0.00522182444373952,115.22999999999999,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,3,100,0.004130149091403453,91.14,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,4,100,0.0032496487968459685,71.71,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,5,100,0.002551320977024516,56.3,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,6,100,0.001958580686092355,43.22,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,7,100,0.0015058684914125164,33.23,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (debiased),bun-debiased,8,100,0.0011401640458603346,25.160000000000004,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,1,100,0.22168038022501826,4891.820950425478,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,2,100,0.3652421056351896,8059.797545051729,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,3,100,0.4359780738048228,9620.728154651024,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,4,100,0.4703241207380228,10378.64237232595,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,5,100,0.48627114455123915,10730.545346812194,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,6,100,0.49255184741144836,10869.14161682843,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,7,100,0.49432056567733457,10908.171922801743,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 2 (raw padded),bun-raw,8,100,0.49354957307977415,10891.158429151375,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,1,100,0.00910499841392124,200.92000000000002,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,2,100,0.01519010286853673,335.20000000000005,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,3,100,0.014387547015906102,317.48999999999995,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,4,100,0.01343725925590248,296.52000000000004,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,5,100,0.012780622649204694,282.03,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,6,100,0.012171568405311098,268.59,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,7,100,0.012508723433180767,276.03,8,12,22067,0.05,0.05
+average_trials_rest_max,Algorithm 1 (ours),ours,8,100,0.013206598087642178,291.42999999999995,8,12,22067,0.05,0.05
