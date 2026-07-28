@@ -19,6 +19,7 @@ SIPP_2021_URL = (
 PAPER_REPORTED_HOUSEHOLDS = 23_374
 PAPER_REPORTED_HORIZON = 12
 DEFAULT_SIPP_CHUNK_ROWS = 250_000
+SIPP_REFERENCE_PERSON_CODES = frozenset({1, 2})
 
 
 def _validate_binary_matrix(data: np.ndarray) -> np.ndarray:
@@ -101,20 +102,23 @@ def preprocess_sipp_2021(
 ) -> np.ndarray:
     """Create the 12-month household poverty matrix used in Bun et al.
 
-    The paper keeps one longitudinal series per household, encodes
-    THINCPOVT2 < 1 as poverty (1), and removes households with a missing month.
-    Household identifiers differ across SIPP file revisions, so the loader
-    tries the common identifier pairs before falling back to SSUID alone.
+    Households are identified by SSUID and SHHADID.  The Census-designated
+    household reference person supplies one longitudinal series per household;
+    reduced extracts without ERELRPE fall back to the lowest PNUM.  The loader
+    then encodes THINCPOVT2 < 1 as poverty (1) and removes a household if any
+    of its twelve monthly values is missing.
     """
 
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(path)
+    if chunk_rows <= 0:
+        raise ValueError("chunk_rows must be a positive integer.")
 
     header = _read_table(path, nrows=0)
     available = {str(column).upper(): str(column) for column in header.columns}
 
-    required = ["MONTHCODE", "THINCPOVT2", "SSUID"]
+    required = ["SSUID", "SHHADID", "PNUM", "MONTHCODE", "THINCPOVT2"]
     missing = [name for name in required if name not in available]
     if missing:
         raise ValueError(
@@ -122,21 +126,30 @@ def preprocess_sipp_2021(
             f"First columns found: {list(header.columns[:15])}"
         )
 
-    candidate_keys = [
-        ("SSUID", "ERESIDENCEID"),
-        ("SSUID", "SHHADID"),
-        ("SSUID",),
-    ]
-    household_keys = next(
-        keys for keys in candidate_keys if all(key in available for key in keys)
-    )
-
+    household_keys = ("SSUID", "SHHADID")
+    person_column = "PNUM"
     month_column = "MONTHCODE"
     value_column = "THINCPOVT2"
-    requested = [available[key] for key in household_keys]
-    requested += [available[month_column], available[value_column]]
+    relation_column = "ERELRPE"
+    use_reference_person = relation_column in available
 
-    household_months: dict[tuple[object, ...], np.ndarray] = {}
+    requested = [available[key] for key in household_keys]
+    requested += [
+        available[person_column],
+        available[month_column],
+        available[value_column],
+    ]
+    if use_reference_person:
+        requested.append(available[relation_column])
+    else:
+        warnings.warn(
+            "The SIPP extract has no ERELRPE column; selecting the lowest PNUM "
+            "as the representative person for each household.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
+    household_months: dict[tuple[object, ...], tuple[float, np.ndarray]] = {}
     for chunk_number, frame in enumerate(
         _read_table_chunks(
             path,
@@ -147,45 +160,64 @@ def preprocess_sipp_2021(
         start=1,
     ):
         frame.columns = [str(column).upper() for column in frame.columns]
+        frame[person_column] = pd.to_numeric(
+            frame[person_column], errors="coerce"
+        )
         frame[month_column] = pd.to_numeric(frame[month_column], errors="coerce")
         frame[value_column] = pd.to_numeric(frame[value_column], errors="coerce")
+        if use_reference_person:
+            frame[relation_column] = pd.to_numeric(
+                frame[relation_column], errors="coerce"
+            )
+            frame = frame.loc[
+                frame[relation_column].isin(SIPP_REFERENCE_PERSON_CODES)
+            ]
 
         # Negative SIPP codes denote missing/inapplicable responses, not poverty.
         frame.loc[frame[value_column] < 0, value_column] = np.nan
         frame = frame.loc[
             frame[month_column].between(1, PAPER_REPORTED_HORIZON)
-        ].dropna(subset=[*household_keys, month_column])
+        ].dropna(subset=[*household_keys, person_column, month_column])
         if frame.empty:
             continue
         frame[month_column] = frame[month_column].astype(np.int8)
 
-        # THINCPOVT2 is household-level and repeated on person records. Collapse
-        # each chunk before merging so the retained state stays tiny.
+        # Collapse exact duplicate person-month records inside a chunk before
+        # merging. Keeping PNUM here is important: the representative series is
+        # chosen before complete-case filtering, as in the paper's procedure.
         monthly = (
-            frame.groupby([*household_keys, month_column], sort=False, observed=True)[
-                value_column
-            ]
+            frame.groupby(
+                [*household_keys, person_column, month_column],
+                sort=False,
+                observed=True,
+                dropna=False,
+            )[value_column]
             .first()
             .reset_index()
-            .dropna(subset=[value_column])
         )
         for row in monthly.itertuples(index=False, name=None):
             key = tuple(row[: len(household_keys)])
-            month = int(row[len(household_keys)])
-            value = float(row[len(household_keys) + 1])
-            values = household_months.get(key)
-            if values is None:
+            person = float(row[len(household_keys)])
+            month = int(row[len(household_keys) + 1])
+            value = row[len(household_keys) + 2]
+            selected = household_months.get(key)
+            if selected is None or person < selected[0]:
                 values = np.full(PAPER_REPORTED_HORIZON, np.nan, dtype=np.float32)
-                household_months[key] = values
-            if np.isnan(values[month - 1]):
-                values[month - 1] = value
+                household_months[key] = (person, values)
+            elif person == selected[0]:
+                values = selected[1]
+            else:
+                continue
+            if np.isnan(values[month - 1]) and pd.notna(value):
+                values[month - 1] = float(value)
         print(
             f"Processed SIPP chunk {chunk_number:,}; "
             f"retained {len(household_months):,} households"
         )
 
     complete = [
-        values for values in household_months.values()
+        values
+        for _, values in household_months.values()
         if not np.isnan(values).any()
     ]
     if not complete:

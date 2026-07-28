@@ -172,13 +172,15 @@ The loader downloads the public 2021 Survey of Income and Program Participation
 (SIPP) archive from the US Census Bureau when it is absent. It follows the Bun
 et al. preprocessing described in the code:
 
-- one trajectory per household;
+- one reference-person trajectory per `(SSUID, SHHADID)` household;
 - twelve monthly observations;
 - poverty indicator `THINCPOVT2 < 1`; and
 - removal of households with a missing month.
 
-The public archive may change. The loader warns when the processed household
-count differs from the 23,374 households reported in the paper.
+`ERELRPE` identifies the household reference person. For reduced extracts that
+omit that column, the loader deterministically uses the lowest `PNUM` in each
+household. The public archive may change, so the loader warns when the processed
+household count differs from the 23,374 households reported in the paper.
 
 ### Preprocessed binary matrix
 
