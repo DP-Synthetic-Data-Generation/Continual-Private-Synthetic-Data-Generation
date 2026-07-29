@@ -1,5 +1,0 @@
-trial,algorithm,succeeded,error,runtime_seconds,population_size,planned_padding,realized_population_overhead,em_calls,candidate_evaluations,noise_draws,rounding_events
-0,Algorithm 1 (ours),True,,0.0003725998103618622,100,0,,8.0,567.0,,
-0,Algorithm 2 (Bun et al.),True,,0.00015159975737333298,269,176,169.0,,,16.0,4.0
-1,Algorithm 1 (ours),True,,0.00023770006373524666,100,0,,9.0,574.0,,
-1,Algorithm 2 (Bun et al.),True,,8.810032159090042e-05,286,176,186.0,,,16.0,3.0

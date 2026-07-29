@@ -1,9 +1,0 @@
-trial,algorithm,mode,ell,average_time_average_string_error
-0,Algorithm 1 (ours),ours,1,0.21750000000000003
-0,Algorithm 1 (ours),ours,2,0.20125
-0,Algorithm 2 (debiased),bun-debiased,1,0.037500000000000006
-0,Algorithm 2 (debiased),bun-debiased,2,0.02875
-1,Algorithm 1 (ours),ours,1,0.15
-1,Algorithm 1 (ours),ours,2,0.1525
-1,Algorithm 2 (debiased),bun-debiased,1,0.05
-1,Algorithm 2 (debiased),bun-debiased,2,0.0275

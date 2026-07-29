@@ -1,7 +1,0 @@
-trial,algorithm,mode,time,max_length_max_string_error
-0,Algorithm 1 (ours),ours,2,0.1125
-0,Algorithm 1 (ours),ours,3,0.7
-0,Algorithm 1 (ours),ours,4,0.725
-0,Algorithm 2 (debiased),bun-debiased,2,0.1
-0,Algorithm 2 (debiased),bun-debiased,3,0.025
-0,Algorithm 2 (debiased),bun-debiased,4,0.0125

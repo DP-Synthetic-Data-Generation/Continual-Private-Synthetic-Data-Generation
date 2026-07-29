@@ -16,7 +16,6 @@ env/
 
 # Generated experiment outputs
 outputs/
-tmp/
 
 # Large local input data
 pu2021.csv
