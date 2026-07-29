@@ -12,6 +12,16 @@ class OutputConfigurationTests(unittest.TestCase):
             config.OUTPUT_ROOT / config.DATASET_MODE.strip().lower(),
         )
 
+    def test_algorithm_colors_are_stable_across_figures(self) -> None:
+        self.assertEqual(
+            main.algorithm_color("Algorithm 1 (ours)"),
+            "tab:orange",
+        )
+        self.assertEqual(
+            main.algorithm_color("Algorithm 2 (debiased)"),
+            "tab:blue",
+        )
+
 
 class MainValidationTests(unittest.TestCase):
     def test_rejects_nonpositive_trial_count_before_loading_data(self) -> None:

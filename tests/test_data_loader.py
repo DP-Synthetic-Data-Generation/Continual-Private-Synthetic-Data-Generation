@@ -16,6 +16,7 @@ TEST_TMP_DIR = Path(__file__).resolve().parents[1] / "tmp"
 
 class SippPreprocessingTests(unittest.TestCase):
     def _fixture_path(self, name: str) -> Path:
+        TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
         path = TEST_TMP_DIR / name
         self.addCleanup(path.unlink, missing_ok=True)
         return path

@@ -27,6 +27,19 @@ from metrics import (
     tracking_record,
 )
 
+OUR_COLOR = "tab:orange"
+BUN_COLOR = "tab:blue"
+BUN_RAW_COLOR = "tab:cyan"
+
+
+def algorithm_color(label: str) -> str:
+    """Return a stable color for each mechanism across all figures."""
+    if label.startswith("Algorithm 1"):
+        return OUR_COLOR
+    if "raw padded" in label:
+        return BUN_RAW_COLOR
+    return BUN_COLOR
+
 
 def parameter_text(k: int, horizon: int, n_users: int) -> str:
     """Return the core experiment parameters in a compact, reusable form."""
@@ -52,7 +65,13 @@ def add_parameters(
 def plot_padding(frame: pd.DataFrame, k: int, horizon: int, n_users: int) -> None:
     fig, ax = plt.subplots(figsize=(7.2, 4.6))
     for algorithm, group in frame.groupby("algorithm", sort=False):
-        ax.plot(group["k"], group["total_padding"], marker="o", label=algorithm)
+        ax.plot(
+            group["k"],
+            group["total_padding"],
+            marker="o",
+            color=algorithm_color(algorithm),
+            label=algorithm,
+        )
     ax.set_yscale("symlog", linthresh=1)
     ax.set_xlabel(r"Window size $k$")
     ax.set_ylabel("Total artificial padding records")
@@ -88,10 +107,15 @@ def plot_error_by_length(
         group = group.sort_values("ell")
         x = group["ell"].to_numpy(dtype=float)
         error = group["absolute_frequency_error"].to_numpy(dtype=float)
-        ax.plot(x, error, marker="o", linewidth=2, label=algorithm)
+        ax.plot(
+            x,
+            error,
+            marker="o",
+            linewidth=2,
+            color=algorithm_color(algorithm),
+            label=algorithm,
+        )
 
-    if k > 1:
-        ax.axvspan(0.5, k - 0.5, alpha=0.08, label=r"Short strings: $\ell < k$")
     ax.axvline(k, linestyle="--", linewidth=1)
     ax.set_xticks(sorted(selected["ell"].unique()))
     ax.set_xlabel(r"String length $\ell$")
@@ -124,6 +148,7 @@ def plot_worst_case_over_time(
             group["time"].to_numpy(dtype=int),
             group["absolute_frequency_error"].to_numpy(dtype=float),
             linewidth=2,
+            color=algorithm_color(algorithm),
             label=algorithm,
         )
     ax.set_xlabel(r"Time $t$")

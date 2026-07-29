@@ -1,7 +1,7 @@
 # Continual Differentially Private Synthetic Data
 
 Minimal experimental code for comparing the continual synthetic-data mechanism
-in our draft, **Continual Synthetic Data Generation**, with Algorithm 2 of Bun,
+in our paper, **Continual Synthetic Data Generation**, with Algorithm 2 of Bun,
 Gaboardi, Neunhoeffer, and Zhang (2024).
 
 The setting is a longitudinal binary dataset with one row per user and one
@@ -10,7 +10,7 @@ counts for binary suffix queries of length at most $k$. These counts represent
 a continually updated synthetic longitudinal dataset while protecting each
 user's complete trajectory.
 
-> This repository accompanies an evolving research draft. It is intended for
+> This repository accompanies our evolving research paper. It is intended for
 > experiments and comparison, not as a production differential privacy library.
 
 ## What this repository compares
@@ -44,7 +44,7 @@ users whose most recent $\ell$ bits equal $s$.
 
 Both implementations operate in **count space**. They store the complete family
 of suffix histograms needed by the benchmark instead of materializing every
-synthetic row. For Algorithm 1, the consistency result in the draft guarantees
+synthetic row. For Algorithm 1, the consistency result in our paper guarantees
 that these nonnegative integer counts correspond to a valid synthetic
 longitudinal dataset.
 
@@ -72,7 +72,7 @@ The baseline:
 - reconciles each new histogram with the preceding release using randomized
   rounding.
 
-The draft uses fixed-size, replace-one user adjacency. A length-$k$ histogram
+Our paper uses fixed-size, replace-one user adjacency. A length-$k$ histogram
 therefore has squared $\ell_2$ sensitivity $2$. For
 $R=T-k+1$ releases, this implementation uses
 $\sigma^2=R/\rho$. The variance $R/(2\rho)$ printed in Algorithm 2 would give
@@ -82,7 +82,7 @@ $\rho$-zCDP.
 Padding is essential because reconciliation is only valid when the resulting
 counts remain nonnegative. This repository supports both the bound stated in
 Bun et al. and the corrected high-probability padding bound analyzed in our
-draft, recalibrated to the replace-one variance:
+paper, recalibrated to the replace-one variance:
 
 \[
 n_{\mathrm{pad}} =
@@ -369,7 +369,7 @@ associated `EVALUATE_*` switch is `True`.
 - `bun-original` reproduces the padding expression attributed to Bun et al.;
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.
-- `corrected` uses the correction developed in our draft.
+- `corrected` uses the correction developed in our paper.
 - The raw and debiased Bun et al. results answer different questions and should
   not be combined into one curve or statistic.
 - The code validates experimental behavior; it is not a substitute for the

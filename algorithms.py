@@ -231,8 +231,8 @@ def run_algorithm_2(
 ) -> dict[str, object]:
     """Run Bun et al.'s fixed-window padded histogram mechanism.
 
-    The noise is calibrated for the paper's replace-one user adjacency. A
-    length-k histogram then has squared l2-sensitivity 2.
+    The noise is calibrated for the replace-one user adjacency used in our
+    paper. A length-k histogram then has squared l2-sensitivity 2.
     """
 
     data = validate_binary_matrix(data)

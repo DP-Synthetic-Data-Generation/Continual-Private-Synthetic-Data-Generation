@@ -7,24 +7,25 @@ ROOT = Path(__file__).resolve().parent
 # ---------------------------------------------------------------------------
 # Dataset
 # ---------------------------------------------------------------------------
-# "sipp"   : US Census SIPP household-poverty dataset (12 time steps).
-# "matrix" : A preprocessed binary .npy, .npz, or CSV matrix (users x time).
-# "demo"   : A generated binary Markov dataset for a quick smoke test.
-DATASET_MODE = "sipp"
+# "sipp": 2021 SIPP household-poverty panel (at most 12 months).
+# "matrix": preprocessed binary users-by-time matrix.
+# "demo": reproducible binary Markov panel.
+DATASET_MODE = "demo"
+
+# Input file for sipp/matrix mode; ignored in demo mode.
 DATASET_PATH = ROOT / "pu2021.csv"
+
+# Download the public SIPP archive when its input file is missing.
 AUTO_DOWNLOAD_SIPP = False
 
-# Number of SIPP rows read at a time. Lower this if the loader still uses too
-# much memory; raise it if you have extra RAM and want faster preprocessing.
+# SIPP rows processed per chunk; smaller values reduce peak memory.
 SIPP_CHUNK_ROWS = 250_000
 
-# Set to an integer for faster development runs; use None for the full dataset.
+# Optional reproducible user subsample; None keeps all users.
 MAX_USERS = None
 
-# Demo-only settings.
+# Demo population size and Markov transition probabilities.
 DEMO_N_USERS = 2000
-# Markov-model probabilities for demo data: the chance a user starts in state 1,
-# transitions from 0 to 1, and remains in state 1 at the next time step.
 DEMO_INITIAL_ONE_PROBABILITY = 0.10
 DEMO_ZERO_TO_ONE_PROBABILITY = 0.02
 DEMO_ONE_TO_ONE_PROBABILITY = 0.95
@@ -32,53 +33,47 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # ---------------------------------------------------------------------------
 # Experiment parameters
 # ---------------------------------------------------------------------------
-# Number of time steps. Demo mode generates exactly this many; matrix mode uses
-# this many leading columns. SIPP supports only values from 1 through 12.
-# None uses the full input horizon in matrix/SIPP mode and is invalid for demo.
-HORIZON = 12
+# Demo generates this many steps; matrix uses this many leading columns.
+# SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
+HORIZON = 30
 
-# An 11-month rolling window leaves two end-of-year release times and gives the
-# clearest reproducible SIPP advantage for the current-month (ell=1) query.
-K = 3
+# Maximum suffix length and Bun et al. window size; require 1 <= K <= HORIZON.
+# For a clear, tractable demo at 20 <= T <= 30, use
+# max(12, ceil(T/2)) <= K <= min(16, T-2).
+K = 16
 
-# Query string lengths ell. None means every ell in {1, ..., K}.
-# The actual SIPP crossover is narrow: ours is clearly better at ell=1 and
-# approximately tied at ell=2; Bun remains better for ell >= 3.
+# Evaluated query lengths; None uses every ell in {1, ..., K}.
+# Short-query demo plots are clearest when max(ELL_VALUES) <= K - 10.
 ELL_VALUES = None
 
-RHO = 0.05       # zCDP budget
-BETA = 0.05       # failure probability used by the padding bound
-DELTA = 1e-6      # only used to report the equivalent (epsilon, delta)-DP value
-N_TRIALS = 50     # use 1000 to match the repetition count in Bun et al.
-RANDOM_SEED = 2025
+RHO = 0.05       # Total zCDP privacy budget.
+BETA = 0.05      # Failure probability in the padding guarantee.
+DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
+N_TRIALS = 50     # Independent runs; Bun et al. use 1000.
+RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
-# Padding rule for Algorithm 2:
-#   "corrected"    -> bound from the correction section of your paper
-#   "bun-original" -> form stated in Bun et al., recalibrated here for the
-#                     paper's replace-one adjacency and the configured rho
-#   "fixed"        -> use FIXED_PADDING_PER_BIN
+# Algorithm 2 padding per length-K bin:
+# "corrected": our paper's sufficient bound for nonnegative reconciliation.
+# "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency.
+# "fixed": the manually specified FIXED_PADDING_PER_BIN value.
 PADDING_RULE = "corrected"
 FIXED_PADDING_PER_BIN = None
 
-# Values of k used in the Padding Size vs. k plot.
-PADDING_K_VALUES = list(range(1, 13))
+# Window sizes included in the padding plot; values above HORIZON are skipped.
+PADDING_K_VALUES = list(range(1, 17))
 
-# Compare against the public debiasing correction. The raw padded curve answers
-# a different question and compresses the debiased curves on the y-axis.
+# Include Algorithm 2 frequencies before the known padding is subtracted.
 INCLUDE_RAW_BASELINE = False
 
-# Error definitions. Disable any definition to skip its evaluation and figure.
-# All definitions use the common comparison times t in {K, ..., horizon}.
-EVALUATE_ALL_MAX = True
-EVALUATE_AVERAGE_TRIALS_REST_MAX = True
-EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True
-EVALUATE_ALL_AVERAGE = True
-EVALUATE_WORST_CASE_OVER_TIME = True
+# Each switch controls one error summary and figure over times K through T.
+EVALUATE_ALL_MAX = True  # Maximum over trials, times, and strings.
+EVALUATE_AVERAGE_TRIALS_REST_MAX = True  # Trial-average of within-trial maxima.
+EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True  # Average strings first.
+EVALUATE_ALL_AVERAGE = True  # Average over trials, times, and strings.
+EVALUATE_WORST_CASE_OVER_TIME = True  # Per-time maximum over trials and queries.
 
 # ---------------------------------------------------------------------------
-# Outputs (saved beside the source files by default). Each dataset mode gets a
-# separate subdirectory so runs on different datasets cannot overwrite one
-# another.
+# Results are separated by dataset mode under OUTPUT_ROOT.
 # ---------------------------------------------------------------------------
 OUTPUT_ROOT = ROOT / "outputs"
 OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
@@ -93,4 +88,4 @@ AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_ERROR_FIGURE = (
 ALL_AVERAGE_ERROR_FIGURE = "error_all_average_vs_string_length.png"
 WORST_CASE_OVER_TIME_ERROR_FIGURE = "error_worst_case_over_time.png"
 SAVE_CSV_RESULTS = True
-FIGURE_DPI = 300
+FIGURE_DPI = 300  # Resolution of saved PNG figures.
