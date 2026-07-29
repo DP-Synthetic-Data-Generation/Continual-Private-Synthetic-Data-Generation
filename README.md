@@ -72,15 +72,22 @@ The baseline:
 - reconciles each new histogram with the preceding release using randomized
   rounding.
 
+The draft uses fixed-size, replace-one user adjacency. A length-$k$ histogram
+therefore has squared $\ell_2$ sensitivity $2$. For
+$R=T-k+1$ releases, this implementation uses
+$\sigma^2=R/\rho$. The variance $R/(2\rho)$ printed in Algorithm 2 would give
+$2\rho$-zCDP under that neighboring relation, rather than the stated
+$\rho$-zCDP.
+
 Padding is essential because reconciliation is only valid when the resulting
 counts remain nonnegative. This repository supports both the bound stated in
 Bun et al. and the corrected high-probability padding bound analyzed in our
-draft:
+draft, recalibrated to the replace-one variance:
 
 \[
 n_{\mathrm{pad}} =
 \left\lceil
-2\sqrt{\left(\frac{T}{\rho}+9\right)
+2\sqrt{\left(\frac{2T}{\rho}+9\right)
 \left(k+\log T+\log\frac{4}{\beta}\right)}
 \right\rceil.
 \]
@@ -93,6 +100,26 @@ The benchmark reports the baseline in two forms:
 - **raw padded**: frequencies normalized by the released padded population;
 - **debiased**: the known padding contribution is subtracted before
   normalization by the original population.
+
+For a suffix of length $\ell<k$, the debiased estimate sums
+$m=2^{k-\ell}$ released length-$k$ bins. Its error is therefore the signed sum
+of the $m$ constituent errors. The deterministic triangle-inequality bound can
+grow as $m$, but at the initial release the independent centered Gaussian
+terms typically cancel and have standard deviation proportional to
+$\sqrt{m}$. The output figures show realized errors, not the worst-case
+triangle bound. Later reconciliation makes the errors dependent, although the
+signed-sum identity remains exact.
+
+This does not imply that Algorithm 1 must have smaller realized error at every
+length. Its uniform parameter
+$\varepsilon_0=\sqrt{\rho/(kT)}$ gives the level-1 exponential mechanism a
+typical interior error scale of approximately
+$2/\varepsilon_0=2\sqrt{kT/\rho}$. At the initial Algorithm 2 release, the
+corresponding length-$\ell$ Gaussian mean absolute error is approximately
+$\sqrt{2/\pi}\sqrt{2^{k-\ell}(T-k+1)/\rho}$. Which mechanism is smaller at
+finite $k,T$ depends on these constants and on error propagated through the
+higher recursive levels. Ordering loose theoretical upper bounds does not
+imply the same ordering of empirical errors.
 
 ## Installation
 
@@ -127,13 +154,18 @@ download is needed:
 python main.py
 ```
 
-Edit `config.py` to change the dataset, privacy budget, window size, number of
-trials, padding rule, or output location.
+Edit `config.py` to change the dataset, privacy budget, window size, selected
+horizon, number of trials, padding rule, or output location.
+
+Results are separated automatically by dataset mode: SIPP, matrix, and demo
+runs write to `outputs/sipp`, `outputs/matrix`, and `outputs/demo`,
+respectively.
 
 For a quick smoke test, keep:
 
 ```python
 DATASET_MODE = "demo"
+HORIZON = 20
 N_TRIALS = 25
 ```
 
@@ -142,6 +174,9 @@ of repetitions:
 
 ```python
 DATASET_MODE = "sipp"
+HORIZON = 12
+K = 11
+ELL_VALUES = [1, 2]
 N_TRIALS = 1000
 ```
 
@@ -156,10 +191,13 @@ Three input modes are supported.
 
 ```python
 DATASET_MODE = "demo"
+HORIZON = 20
 ```
 
 This creates a reproducible binary Markov panel. Its size and transition
-probabilities are configured through the `DEMO_*` settings.
+probabilities are configured through `DEMO_N_USERS`, `HORIZON`, and the
+remaining `DEMO_*` transition-probability settings. Demo horizons are not
+limited to 12; that limit applies only to the 2021 SIPP data.
 
 ### 2021 SIPP data
 
@@ -173,14 +211,23 @@ The loader downloads the public 2021 Survey of Income and Program Participation
 et al. preprocessing described in the code:
 
 - one reference-person trajectory per `(SSUID, SHHADID)` household;
-- twelve monthly observations;
+- the leading `HORIZON` monthly observations (at most twelve);
 - poverty indicator `THINCPOVT2 < 1`; and
-- removal of households with a missing month.
+- removal of households with a missing selected month.
 
 `ERELRPE` identifies the household reference person. For reduced extracts that
 omit that column, the loader deterministically uses the lowest `PNUM` in each
 household. The public archive may change, so the loader warns when the processed
 household count differs from the 23,374 households reported in the paper.
+
+The configured SIPP comparison uses all twelve months and an eleven-month
+rolling window. This leaves releases at months 11 and 12 and tests whether a
+mechanism designed for long histories can also answer operationally important
+current-month and two-month poverty queries. On the current public archive,
+Algorithm 1 has a clear empirical advantage at length 1 and is approximately
+tied at length 2. The twelve-month panel is not long enough to exhibit a broad
+advantage at lengths 3 and above; those results should not be hidden or
+described as an across-the-board SIPP improvement.
 
 ### Preprocessed binary matrix
 
@@ -192,10 +239,16 @@ DATASET_PATH = ROOT / "my_binary_panel.npy"
 Accepted formats are `.npy`, `.npz`, `.csv`, `.txt`, and `.tsv`. The matrix
 must be nonempty, binary, and shaped as users by time steps.
 
+`matrix` mode does not preprocess the raw Census SIPP person-month file. In
+particular, `DATASET_MODE = "matrix"` cannot be paired with `pu2021.csv`; use
+`DATASET_MODE = "sipp"` for that file. Matrix mode expects an already
+materialized array with one user per row and one time step per column.
+
 ## Important configuration
 
 | Setting | Meaning |
 |---|---|
+| `HORIZON` | Time steps to generate/use; SIPP is limited to 12, while demo can be longer |
 | `K` | Maximum suffix length and Bun et al. window size |
 | `ELL_VALUES` | Query lengths to evaluate; `None` means all $1,\ldots,k$ |
 | `RHO` | Total zCDP privacy budget |

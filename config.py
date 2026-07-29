@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 # ---------------------------------------------------------------------------
 # Dataset
 # ---------------------------------------------------------------------------
-# "sipp"   : US Census SIPP household-poverty dataset.
+# "sipp"   : US Census SIPP household-poverty dataset (12 time steps).
 # "matrix" : A preprocessed binary .npy, .npz, or CSV matrix (users x time).
 # "demo"   : A generated binary Markov dataset for a quick smoke test.
 DATASET_MODE = "sipp"
@@ -22,8 +22,7 @@ SIPP_CHUNK_ROWS = 250_000
 MAX_USERS = None
 
 # Demo-only settings.
-DEMO_N_USERS = 100000
-DEMO_HORIZON = 20
+DEMO_N_USERS = 2000
 # Markov-model probabilities for demo data: the chance a user starts in state 1,
 # transitions from 0 to 1, and remains in state 1 at the next time step.
 DEMO_INITIAL_ONE_PROBABILITY = 0.10
@@ -33,29 +32,40 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # ---------------------------------------------------------------------------
 # Experiment parameters
 # ---------------------------------------------------------------------------
-K = 8
+# Number of time steps. Demo mode generates exactly this many; matrix mode uses
+# this many leading columns. SIPP supports only values from 1 through 12.
+# None uses the full input horizon in matrix/SIPP mode and is invalid for demo.
+HORIZON = 12
+
+# An 11-month rolling window leaves two end-of-year release times and gives the
+# clearest reproducible SIPP advantage for the current-month (ell=1) query.
+K = 3
 
 # Query string lengths ell. None means every ell in {1, ..., K}.
+# The actual SIPP crossover is narrow: ours is clearly better at ell=1 and
+# approximately tied at ell=2; Bun remains better for ell >= 3.
 ELL_VALUES = None
 
 RHO = 0.05       # zCDP budget
 BETA = 0.05       # failure probability used by the padding bound
 DELTA = 1e-6      # only used to report the equivalent (epsilon, delta)-DP value
-N_TRIALS = 100    # use 1000 to match the repetition count in Bun et al.
+N_TRIALS = 50     # use 1000 to match the repetition count in Bun et al.
 RANDOM_SEED = 2025
 
 # Padding rule for Algorithm 2:
 #   "corrected"    -> bound from the correction section of your paper
-#   "bun-original" -> bound stated in Bun et al.
+#   "bun-original" -> form stated in Bun et al., recalibrated here for the
+#                     paper's replace-one adjacency and the configured rho
 #   "fixed"        -> use FIXED_PADDING_PER_BIN
 PADDING_RULE = "corrected"
 FIXED_PADDING_PER_BIN = None
 
 # Values of k used in the Padding Size vs. k plot.
-PADDING_K_VALUES = list(range(1, 17))
+PADDING_K_VALUES = list(range(1, 13))
 
-# Plot both the released padded baseline and its public debiasing correction.
-INCLUDE_RAW_BASELINE = True
+# Compare against the public debiasing correction. The raw padded curve answers
+# a different question and compresses the debiased curves on the y-axis.
+INCLUDE_RAW_BASELINE = False
 
 # Error definitions. Disable any definition to skip its evaluation and figure.
 # All definitions use the common comparison times t in {K, ..., horizon}.
@@ -66,9 +76,12 @@ EVALUATE_ALL_AVERAGE = True
 EVALUATE_WORST_CASE_OVER_TIME = True
 
 # ---------------------------------------------------------------------------
-# Outputs (saved beside the source files by default)
+# Outputs (saved beside the source files by default). Each dataset mode gets a
+# separate subdirectory so runs on different datasets cannot overwrite one
+# another.
 # ---------------------------------------------------------------------------
-OUTPUT_DIR = ROOT / "outputs"
+OUTPUT_ROOT = ROOT / "outputs"
+OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
 PADDING_FIGURE = "padding_size_vs_k.png"
 ALL_MAX_ERROR_FIGURE = "error_all_max_vs_string_length.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (

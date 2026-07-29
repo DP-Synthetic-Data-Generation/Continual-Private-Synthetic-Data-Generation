@@ -21,19 +21,27 @@ def padding_per_bin(
 
     if not 1 <= k <= horizon:
         raise ValueError("Require 1 <= k <= horizon")
-    if rho <= 0 or not 0 < beta < 1:
-        raise ValueError("rho must be positive and beta must lie in (0,1)")
+    if (
+        not math.isfinite(rho)
+        or rho <= 0
+        or not math.isfinite(beta)
+        or not 0 < beta < 1
+    ):
+        raise ValueError(
+            "rho must be positive and finite, and beta must lie in (0,1)"
+        )
 
     if rule == "corrected":
-        # Corrected high-probability error bound in the supplied correction.
+        # Corrected high-probability error bound, with the discrete Gaussian
+        # calibrated for replace-one adjacency (squared l2-sensitivity 2).
         value = 2.0 * math.sqrt(
-            (horizon / rho + 9.0)
+            (2.0 * horizon / rho + 9.0)
             * (k + math.log(horizon) + math.log(4.0 / beta))
         )
     elif rule == "bun-original":
         rounds = horizon - k + 1
         value = (
-            math.sqrt(rounds / rho) + 1.0 / math.sqrt(2.0)
+            math.sqrt(2.0 * rounds / rho) + 1.0 / math.sqrt(2.0)
         ) * math.sqrt(math.log((2**k * rounds) / beta))
     elif rule == "fixed":
         if fixed_padding is None or fixed_padding < 0:
@@ -344,12 +352,19 @@ def tracking_record(
 
 
 def privacy_table(k: int, horizon: int, rho: float, delta: float) -> pd.DataFrame:
-    """Analytical privacy accounting for both mechanisms."""
+    """Analytical privacy accounting under replace-one user adjacency."""
+
+    if not 1 <= k <= horizon:
+        raise ValueError("Require 1 <= k <= horizon")
+    if not math.isfinite(rho) or rho <= 0:
+        raise ValueError("rho must be positive and finite")
+    if not math.isfinite(delta) or not 0 < delta < 1:
+        raise ValueError("delta must lie in (0, 1)")
 
     epsilon_delta = rho + 2.0 * math.sqrt(rho * math.log(1.0 / delta))
     epsilon0 = math.sqrt(rho / (k * horizon))
     rounds = horizon - k + 1
-    sigma_squared = rounds / (2.0 * rho)
+    sigma_squared = rounds / rho
     return pd.DataFrame(
         [
             {

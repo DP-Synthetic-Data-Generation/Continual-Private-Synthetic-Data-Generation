@@ -121,6 +121,49 @@ class ErrorDefinitionTests(unittest.TestCase):
             "max_time_average_string_error", length_rows[0]
         )
 
+    def test_bun_postprocessing_removes_padding_after_release(self) -> None:
+        n_pad = 3
+        raw_counts = {
+            ell: values + (1 << (self.k - ell)) * n_pad
+            for ell, values in self.truth.items()
+        }
+        unchanged = {
+            ell: values.copy() for ell, values in raw_counts.items()
+        }
+        result = {
+            "counts": raw_counts,
+            "padding_per_bin": n_pad,
+            "population_size": self.n_users + (1 << self.k) * n_pad,
+        }
+
+        length_rows, time_rows = evaluate_error_metrics(
+            result,
+            self.truth,
+            self.n_users,
+            self.k,
+            [1, 2],
+            0,
+            "bun-debiased",
+            True,
+            True,
+            True,
+            True,
+        )
+
+        for row in length_rows:
+            self.assertEqual(row["max_time_max_string_error"], 0.0)
+            self.assertEqual(
+                row["max_time_average_string_error"], 0.0
+            )
+            self.assertEqual(
+                row["average_time_average_string_error"], 0.0
+            )
+        self.assertTrue(
+            all(row["max_length_max_string_error"] == 0.0 for row in time_rows)
+        )
+        for ell in raw_counts:
+            np.testing.assert_array_equal(raw_counts[ell], unchanged[ell])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from numbers import Integral
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -149,6 +151,25 @@ def plot_worst_case_over_time(
 
 
 def main() -> None:
+    if (
+        isinstance(config.N_TRIALS, (bool, np.bool_))
+        or not isinstance(config.N_TRIALS, Integral)
+        or config.N_TRIALS <= 0
+    ):
+        raise ValueError("N_TRIALS must be a positive integer")
+    if not np.isfinite(config.RHO) or config.RHO <= 0:
+        raise ValueError("RHO must be positive and finite")
+    if (
+        not np.isfinite(config.BETA)
+        or not 0 < config.BETA < 1
+    ):
+        raise ValueError("BETA must lie in (0, 1)")
+    if (
+        not np.isfinite(config.DELTA)
+        or not 0 < config.DELTA < 1
+    ):
+        raise ValueError("DELTA must lie in (0, 1)")
+
     config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     data = load_dataset(
         mode=config.DATASET_MODE,
@@ -158,10 +179,10 @@ def main() -> None:
         max_users=config.MAX_USERS,
         seed=config.RANDOM_SEED,
         demo_n_users=config.DEMO_N_USERS,
-        demo_horizon=config.DEMO_HORIZON,
         demo_initial_one_probability=config.DEMO_INITIAL_ONE_PROBABILITY,
         demo_zero_to_one_probability=config.DEMO_ZERO_TO_ONE_PROBABILITY,
         demo_one_to_one_probability=config.DEMO_ONE_TO_ONE_PROBABILITY,
+        horizon=config.HORIZON,
     )
     n_users, horizon = data.shape
     if not 1 <= config.K <= horizon:
@@ -211,6 +232,10 @@ def main() -> None:
     # Padding experiment
     # ------------------------------------------------------------------
     padding_ks = [k for k in config.PADDING_K_VALUES if 1 <= k <= horizon]
+    if not padding_ks:
+        raise ValueError(
+            f"PADDING_K_VALUES must contain a value in [1, {horizon}]"
+        )
     padding_frame = padding_table(
         padding_ks,
         horizon,

@@ -6,6 +6,7 @@ import gzip
 import urllib.request
 import warnings
 import zipfile
+from numbers import Integral
 from pathlib import Path
 from typing import Iterable
 
@@ -98,15 +99,17 @@ def _read_table_chunks(path: Path, chunksize: int, **kwargs: object) -> Iterable
 
 
 def preprocess_sipp_2021(
-    path: str | Path, chunk_rows: int = DEFAULT_SIPP_CHUNK_ROWS
+    path: str | Path,
+    chunk_rows: int = DEFAULT_SIPP_CHUNK_ROWS,
+    horizon: int = PAPER_REPORTED_HORIZON,
 ) -> np.ndarray:
-    """Create the 12-month household poverty matrix used in Bun et al.
+    """Create a leading-month household poverty matrix from the 2021 SIPP.
 
     Households are identified by SSUID and SHHADID.  The Census-designated
     household reference person supplies one longitudinal series per household;
     reduced extracts without ERELRPE fall back to the lowest PNUM.  The loader
     then encodes THINCPOVT2 < 1 as poverty (1) and removes a household if any
-    of its twelve monthly values is missing.
+    of its selected monthly values is missing.
     """
 
     path = Path(path)
@@ -114,6 +117,15 @@ def preprocess_sipp_2021(
         raise FileNotFoundError(path)
     if chunk_rows <= 0:
         raise ValueError("chunk_rows must be a positive integer.")
+    if (
+        isinstance(horizon, (bool, np.bool_))
+        or not isinstance(horizon, Integral)
+        or not 1 <= horizon <= PAPER_REPORTED_HORIZON
+    ):
+        raise ValueError(
+            f"SIPP horizon must be an integer in [1, {PAPER_REPORTED_HORIZON}]."
+        )
+    horizon = int(horizon)
 
     header = _read_table(path, nrows=0)
     available = {str(column).upper(): str(column) for column in header.columns}
@@ -176,7 +188,7 @@ def preprocess_sipp_2021(
         # Negative SIPP codes denote missing/inapplicable responses, not poverty.
         frame.loc[frame[value_column] < 0, value_column] = np.nan
         frame = frame.loc[
-            frame[month_column].between(1, PAPER_REPORTED_HORIZON)
+            frame[month_column].between(1, horizon)
         ].dropna(subset=[*household_keys, person_column, month_column])
         if frame.empty:
             continue
@@ -202,7 +214,7 @@ def preprocess_sipp_2021(
             value = row[len(household_keys) + 2]
             selected = household_months.get(key)
             if selected is None or person < selected[0]:
-                values = np.full(PAPER_REPORTED_HORIZON, np.nan, dtype=np.float32)
+                values = np.full(horizon, np.nan, dtype=np.float32)
                 household_months[key] = (person, values)
             elif person == selected[0]:
                 values = selected[1]
@@ -221,13 +233,18 @@ def preprocess_sipp_2021(
         if not np.isnan(values).any()
     ]
     if not complete:
-        raise ValueError("No complete 12-month SIPP households were found.")
+        raise ValueError(
+            f"No complete {horizon}-month SIPP households were found."
+        )
 
     panel = np.vstack(complete)
     matrix = (panel < 1.0).astype(np.uint8)
     matrix = _validate_binary_matrix(matrix)
 
-    if matrix.shape[0] != PAPER_REPORTED_HOUSEHOLDS:
+    if (
+        horizon == PAPER_REPORTED_HORIZON
+        and matrix.shape[0] != PAPER_REPORTED_HOUSEHOLDS
+    ):
         warnings.warn(
             f"The processed archive contains {matrix.shape[0]:,} complete households; "
             f"Bun et al. report {PAPER_REPORTED_HOUSEHOLDS:,}. The public archive "
@@ -254,6 +271,22 @@ def load_binary_matrix(path: str | Path) -> np.ndarray:
             matrix = archive[key]
     elif suffix in {".csv", ".txt", ".tsv"}:
         sep = "\t" if suffix == ".tsv" else None
+        header = pd.read_csv(path, sep=sep, engine="python", nrows=0)
+        normalized_columns = {
+            str(column).strip().upper() for column in header.columns
+        }
+        raw_sipp_columns = {
+            "SSUID",
+            "SHHADID",
+            "MONTHCODE",
+            "THINCPOVT2",
+        }
+        if raw_sipp_columns.issubset(normalized_columns):
+            raise ValueError(
+                f"{path} is a raw SIPP person-month file, not a preprocessed "
+                "binary users-by-time matrix. Set DATASET_MODE = 'sipp' to "
+                "use this file, or point DATASET_PATH at a binary matrix."
+            )
         matrix = pd.read_csv(path, sep=sep, engine="python").to_numpy()
     else:
         raise ValueError("Matrix files must be .npy, .npz, .csv, .txt, or .tsv.")
@@ -290,15 +323,27 @@ def load_dataset(
     max_users: int | None,
     seed: int,
     demo_n_users: int,
-    demo_horizon: int,
     demo_initial_one_probability: float,
     demo_zero_to_one_probability: float,
     demo_one_to_one_probability: float,
     sipp_chunk_rows: int = DEFAULT_SIPP_CHUNK_ROWS,
+    horizon: int | None = None,
 ) -> np.ndarray:
     """Load the configured dataset and optionally take a reproducible subsample."""
 
-    mode = mode.lower()
+    if (
+        horizon is not None
+        and (
+            isinstance(horizon, (bool, np.bool_))
+            or not isinstance(horizon, Integral)
+            or horizon <= 0
+        )
+    ):
+        raise ValueError("horizon must be None or a positive integer.")
+    if horizon is not None:
+        horizon = int(horizon)
+
+    mode = mode.strip().lower()
     path = Path(path)
     if mode == "sipp":
         if not path.exists():
@@ -308,13 +353,20 @@ def load_dataset(
                     "AUTO_DOWNLOAD_SIPP = True in config.py."
                 )
             download_sipp(path)
-        data = preprocess_sipp_2021(path, sipp_chunk_rows)
+        sipp_horizon = (
+            PAPER_REPORTED_HORIZON if horizon is None else horizon
+        )
+        data = preprocess_sipp_2021(path, sipp_chunk_rows, sipp_horizon)
     elif mode == "matrix":
         data = load_binary_matrix(path)
     elif mode == "demo":
+        if horizon is None:
+            raise ValueError(
+                "HORIZON must be a positive integer in demo mode."
+            )
         data = generate_demo_data(
             demo_n_users,
-            demo_horizon,
+            horizon,
             seed,
             demo_initial_one_probability,
             demo_zero_to_one_probability,
@@ -322,6 +374,14 @@ def load_dataset(
         )
     else:
         raise ValueError("DATASET_MODE must be 'sipp', 'matrix', or 'demo'.")
+
+    if horizon is not None:
+        if horizon > data.shape[1]:
+            raise ValueError(
+                f"Requested horizon {horizon} exceeds the dataset's "
+                f"{data.shape[1]} time steps."
+            )
+        data = data[:, :horizon]
 
     if max_users is not None and max_users < data.shape[0]:
         rng = np.random.default_rng(seed)

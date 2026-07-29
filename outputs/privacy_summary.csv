@@ -1,3 +1,0 @@
-algorithm,zCDP_rho,epsilon_at_delta,delta,per_call_epsilon,max_privacy_relevant_calls,discrete_gaussian_sigma_squared,k_config,T,n,rho,beta
-Algorithm 1 (ours),0.05,1.71225813626911,1e-06,0.02282177322938192,192,,8,12,24038,0.05,0.05
-Algorithm 2 (Bun et al.),0.05,1.71225813626911,1e-06,,5,50.0,8,12,24038,0.05,0.05

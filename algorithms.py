@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from numbers import Integral
 
 import numpy as np
 
@@ -111,20 +112,14 @@ def run_algorithm_1(
     rng: np.random.Generator,
     true_counts: dict[int, np.ndarray] | None = None,
 ) -> dict[str, object]:
-    """Run the continual recursive exponential mechanism from your paper.
-
-    The implementation stores the complete family of consistent suffix counts
-    instead of materializing rows. These counts are exactly what the benchmark
-    queries and, by the paper's consistency lemma, correspond to a valid
-    synthetic longitudinal dataset.
-    """
+    """Run our method: the continual recursive exponential mechanism."""
 
     data = validate_binary_matrix(data)
     n_users, horizon = data.shape
     if not 1 <= k <= horizon:
         raise ValueError("k must lie in [1, horizon]")
-    if rho <= 0:
-        raise ValueError("rho must be positive")
+    if not math.isfinite(rho) or rho <= 0:
+        raise ValueError("rho must be positive and finite")
     if true_counts is None:
         true_counts = suffix_histograms(data, k)
 
@@ -234,19 +229,33 @@ def run_algorithm_2(
     rng: np.random.Generator,
     true_counts: dict[int, np.ndarray] | None = None,
 ) -> dict[str, object]:
-    """Run Bun et al.'s fixed-window padded histogram mechanism."""
+    """Run Bun et al.'s fixed-window padded histogram mechanism.
+
+    The noise is calibrated for the paper's replace-one user adjacency. A
+    length-k histogram then has squared l2-sensitivity 2.
+    """
 
     data = validate_binary_matrix(data)
     n_users, horizon = data.shape
     if not 1 <= k <= horizon:
         raise ValueError("k must lie in [1, horizon]")
-    if rho <= 0 or n_pad < 0:
-        raise ValueError("rho must be positive and n_pad must be nonnegative")
+    if not math.isfinite(rho) or rho <= 0:
+        raise ValueError("rho must be positive and finite")
+    if (
+        isinstance(n_pad, (bool, np.bool_))
+        or not isinstance(n_pad, Integral)
+        or n_pad < 0
+    ):
+        raise ValueError("n_pad must be a nonnegative integer")
+    n_pad = int(n_pad)
     if true_counts is None:
         true_counts = suffix_histograms(data, k)
 
     rounds = horizon - k + 1
-    sigma_squared = rounds / (2.0 * rho)
+    # Under replace-one adjacency, one user can move between two histogram
+    # bins, so Delta_2^2 = 2. Across `rounds` releases, sigma^2 = rounds/rho
+    # gives rounds * Delta_2^2 / (2*sigma^2) = rho zCDP.
+    sigma_squared = rounds / rho
     bin_count = 1 << k
     half = 1 << (k - 1)
     k_releases = np.zeros((horizon, bin_count), dtype=np.int64)

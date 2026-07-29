@@ -1,0 +1,37 @@
+import unittest
+from unittest.mock import patch
+
+import config
+import main
+
+
+class OutputConfigurationTests(unittest.TestCase):
+    def test_output_directory_is_scoped_by_dataset_mode(self) -> None:
+        self.assertEqual(
+            config.OUTPUT_DIR,
+            config.OUTPUT_ROOT / config.DATASET_MODE.strip().lower(),
+        )
+
+
+class MainValidationTests(unittest.TestCase):
+    def test_rejects_nonpositive_trial_count_before_loading_data(self) -> None:
+        with (
+            patch.object(main.config, "N_TRIALS", 0),
+            patch.object(main, "load_dataset") as load_dataset,
+        ):
+            with self.assertRaisesRegex(ValueError, "positive integer"):
+                main.main()
+            load_dataset.assert_not_called()
+
+    def test_rejects_invalid_delta_before_loading_data(self) -> None:
+        with (
+            patch.object(main.config, "DELTA", 1.0),
+            patch.object(main, "load_dataset") as load_dataset,
+        ):
+            with self.assertRaisesRegex(ValueError, r"DELTA.*\(0, 1\)"):
+                main.main()
+            load_dataset.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
