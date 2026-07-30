@@ -25,6 +25,22 @@ class OutputConfigurationTests(unittest.TestCase):
             main.algorithm_color("Bun fixed-window (padding included)"),
             "tab:cyan",
         )
+        self.assertTrue(main.uses_raw_error_axis("bun-raw"))
+        self.assertTrue(
+            main.uses_raw_error_axis("bun-raw-proportion")
+        )
+        self.assertFalse(main.uses_raw_error_axis("bun-debiased"))
+        self.assertEqual(
+            main.raw_error_axis_label("bun-raw"),
+            "normalized error (padding included)",
+        )
+        self.assertEqual(
+            main.raw_error_axis_label(
+                "bun-raw-proportion",
+                maximum=True,
+            ),
+            "Maximum raw proportion error",
+        )
 
 
 class MainValidationTests(unittest.TestCase):

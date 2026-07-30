@@ -34,6 +34,7 @@ RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
     "paper-proportion": "bun-raw-proportion",
 }
+RAW_ERROR_MODES = frozenset(RAW_BASELINE_MODES.values())
 
 
 def algorithm_color(label: str) -> str:
@@ -43,6 +44,19 @@ def algorithm_color(label: str) -> str:
     if "padding included" in label or "raw proportion" in label:
         return BUN_RAW_COLOR
     return BUN_COLOR
+
+
+def uses_raw_error_axis(mode: str) -> bool:
+    """Return whether a mode belongs on the separate raw-error scale."""
+    return mode in RAW_ERROR_MODES
+
+
+def raw_error_axis_label(mode: str, maximum: bool = False) -> str:
+    """Return the right-axis label for the selected raw estimand."""
+    prefix = "Maximum " if maximum else ""
+    if mode == "bun-raw-proportion":
+        return f"{prefix}raw proportion error"
+    return f"{prefix}normalized error (padding included)"
 
 
 def parameter_text(k: int, horizon: int, n_users: int) -> str:
@@ -107,15 +121,25 @@ def plot_error_by_length(
 ) -> None:
     selected = summary.loc[summary["definition"] == definition]
     fig, ax = plt.subplots(figsize=(7.2, 4.8))
+    raw_ax = None
+    raw_mode = None
     for algorithm, group in selected.groupby("algorithm", sort=False):
         group = group.sort_values("ell")
         x = group["ell"].to_numpy(dtype=float)
         error = group["normalized_error"].to_numpy(dtype=float)
-        ax.plot(
+        mode = str(group["mode"].iloc[0])
+        plot_ax = ax
+        if uses_raw_error_axis(mode):
+            if raw_ax is None:
+                raw_ax = ax.twinx()
+            plot_ax = raw_ax
+            raw_mode = mode
+        plot_ax.plot(
             x,
             error,
             marker="o",
             linewidth=2,
+            linestyle="--" if uses_raw_error_axis(mode) else "-",
             color=algorithm_color(algorithm),
             label=algorithm,
         )
@@ -123,7 +147,15 @@ def plot_error_by_length(
     ax.axvline(k, linestyle="--", linewidth=1)
     ax.set_xticks(sorted(selected["ell"].unique()))
     ax.set_xlabel(r"String length $\ell$")
-    ax.set_ylabel("Normalized error")
+    ax.set_ylabel("Normalized error (ours and debiased)")
+    if raw_ax is not None and raw_mode is not None:
+        raw_ax.set_ylabel(
+            raw_error_axis_label(raw_mode),
+            color=BUN_RAW_COLOR,
+        )
+        raw_ax.tick_params(axis="y", colors=BUN_RAW_COLOR)
+        raw_ax.spines["right"].set_color(BUN_RAW_COLOR)
+        raw_ax.set_ylim(bottom=0.0)
     ax.set_title(title)
     fig.text(
         0.5,
@@ -133,7 +165,12 @@ def plot_error_by_length(
         fontsize=9,
     )
     ax.grid(True, linewidth=0.5, alpha=0.35)
-    ax.legend(frameon=False)
+    handles, labels = ax.get_legend_handles_labels()
+    if raw_ax is not None:
+        raw_handles, raw_labels = raw_ax.get_legend_handles_labels()
+        handles += raw_handles
+        labels += raw_labels
+    ax.legend(handles, labels, frameon=False)
     ax.set_ylim(bottom=0.0)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / filename
@@ -146,18 +183,36 @@ def plot_worst_case_over_time(
     summary: pd.DataFrame, k: int, horizon: int, n_users: int
 ) -> None:
     fig, ax = plt.subplots(figsize=(8.0, 4.8))
+    raw_ax = None
+    raw_mode = None
     for algorithm, group in summary.groupby("algorithm", sort=False):
         group = group.sort_values("time")
-        ax.plot(
+        mode = str(group["mode"].iloc[0])
+        plot_ax = ax
+        if uses_raw_error_axis(mode):
+            if raw_ax is None:
+                raw_ax = ax.twinx()
+            plot_ax = raw_ax
+            raw_mode = mode
+        plot_ax.plot(
             group["time"].to_numpy(dtype=int),
             group["normalized_error"].to_numpy(dtype=float),
             linewidth=2,
+            linestyle="--" if uses_raw_error_axis(mode) else "-",
             color=algorithm_color(algorithm),
             label=algorithm,
         )
     ax.set_xlabel(r"Time $t$")
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.set_ylabel("Maximum normalized error")
+    ax.set_ylabel("Maximum normalized error (ours and debiased)")
+    if raw_ax is not None and raw_mode is not None:
+        raw_ax.set_ylabel(
+            raw_error_axis_label(raw_mode, maximum=True),
+            color=BUN_RAW_COLOR,
+        )
+        raw_ax.tick_params(axis="y", colors=BUN_RAW_COLOR)
+        raw_ax.spines["right"].set_color(BUN_RAW_COLOR)
+        raw_ax.set_ylim(bottom=0.0)
     ax.set_title(
         "Worst-Case Error over Time\n"
         r"Max over trials, lengths $\ell$, and strings"
@@ -170,7 +225,12 @@ def plot_worst_case_over_time(
         fontsize=9,
     )
     ax.grid(True, linewidth=0.5, alpha=0.35)
-    ax.legend(frameon=False)
+    handles, labels = ax.get_legend_handles_labels()
+    if raw_ax is not None:
+        raw_handles, raw_labels = raw_ax.get_legend_handles_labels()
+        handles += raw_handles
+        labels += raw_labels
+    ax.legend(handles, labels, frameon=False)
     ax.set_ylim(bottom=0.0)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / config.WORST_CASE_OVER_TIME_ERROR_FIGURE

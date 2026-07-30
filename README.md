@@ -111,6 +111,11 @@ $n^*$. Set `RAW_BASELINE_ESTIMAND = "paper-proportion"` to select it instead;
 only one raw estimand is plotted at a time, so the two are never presented as
 the same metric.
 
+When a raw baseline is included, figures place it on a separate right-hand
+y-axis. The left-hand scale remains shared by our method and the debiased Bun
+baseline, so the padding-inclusive values cannot flatten the informative
+curves near zero.
+
 For a suffix of length $\ell<k$, the debiased estimate sums
 $m=2^{k-\ell}$ released length-$k$ bins. Its error is therefore the signed sum
 of the $m$ constituent errors. The deterministic triangle-inequality bound can
