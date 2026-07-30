@@ -119,7 +119,7 @@ def plot_error_by_length(
     ax.axvline(k, linestyle="--", linewidth=1)
     ax.set_xticks(sorted(selected["ell"].unique()))
     ax.set_xlabel(r"String length $\ell$")
-    ax.set_ylabel("Absolute frequency error")
+    ax.set_ylabel("Normalized error")
     ax.set_title(title)
     fig.text(
         0.5,
@@ -153,7 +153,7 @@ def plot_worst_case_over_time(
         )
     ax.set_xlabel(r"Time $t$")
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.set_ylabel("Maximum absolute frequency error")
+    ax.set_ylabel("Maximum normalized error")
     ax.set_title(
         "Worst-Case Error over Time\n"
         r"Max over trials, lengths $\ell$, and strings"
@@ -175,7 +175,7 @@ def plot_worst_case_over_time(
     print(f"Saved {output}")
 
 
-def main() -> None:
+def validate_config():
     if (
         isinstance(config.N_TRIALS, (bool, np.bool_))
         or not isinstance(config.N_TRIALS, Integral)
@@ -195,86 +195,8 @@ def main() -> None:
     ):
         raise ValueError("DELTA must lie in (0, 1)")
 
-    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    data = load_dataset(
-        mode=config.DATASET_MODE,
-        path=config.DATASET_PATH,
-        auto_download_sipp=config.AUTO_DOWNLOAD_SIPP,
-        sipp_chunk_rows=config.SIPP_CHUNK_ROWS,
-        max_users=config.MAX_USERS,
-        seed=config.RANDOM_SEED,
-        demo_n_users=config.DEMO_N_USERS,
-        demo_initial_one_probability=config.DEMO_INITIAL_ONE_PROBABILITY,
-        demo_zero_to_one_probability=config.DEMO_ZERO_TO_ONE_PROBABILITY,
-        demo_one_to_one_probability=config.DEMO_ONE_TO_ONE_PROBABILITY,
-        horizon=config.HORIZON,
-    )
-    n_users, horizon = data.shape
-    if not 1 <= config.K <= horizon:
-        raise ValueError(f"K={config.K} must lie in [1, {horizon}]")
 
-    ell_values = (
-        list(range(1, config.K + 1))
-        if config.ELL_VALUES is None
-        else sorted({int(value) for value in config.ELL_VALUES})
-    )
-    if not ell_values or ell_values[0] < 1 or ell_values[-1] > config.K:
-        raise ValueError("ELL_VALUES must be contained in {1, ..., K}")
-
-    enabled_definitions = {
-        ALL_MAX: config.EVALUATE_ALL_MAX,
-        AVERAGE_TRIALS_REST_MAX: (
-            config.EVALUATE_AVERAGE_TRIALS_REST_MAX
-        ),
-        AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS: (
-            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
-        ),
-        ALL_AVERAGE: config.EVALUATE_ALL_AVERAGE,
-        WORST_CASE_OVER_TIME: config.EVALUATE_WORST_CASE_OVER_TIME,
-    }
-    if not any(enabled_definitions.values()):
-        raise ValueError("Enable at least one EVALUATE_* error definition")
-
-    compute_trial_max = (
-        config.EVALUATE_ALL_MAX
-        or config.EVALUATE_AVERAGE_TRIALS_REST_MAX
-    )
-    compute_max_time_average_strings = (
-        config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
-    )
-    compute_all_average = config.EVALUATE_ALL_AVERAGE
-
-    print(f"Dataset shape: {n_users:,} users x {horizon} time steps")
-    print(f"k={config.K}, ell={ell_values}, rho={config.RHO}, trials={config.N_TRIALS}")
-    print(
-        "Enabled error definitions: "
-        + ", ".join(
-            name for name, enabled in enabled_definitions.items() if enabled
-        )
-    )
-
-    # ------------------------------------------------------------------
-    # Padding experiment
-    # ------------------------------------------------------------------
-    padding_ks = [k for k in config.PADDING_K_VALUES if 1 <= k <= horizon]
-    if not padding_ks:
-        raise ValueError(
-            f"PADDING_K_VALUES must contain a value in [1, {horizon}]"
-        )
-    padding_frame = padding_table(
-        padding_ks,
-        horizon,
-        config.RHO,
-        config.BETA,
-        n_users,
-        config.PADDING_RULE,
-        config.FIXED_PADDING_PER_BIN,
-    )
-    plot_padding(padding_frame, config.K, horizon, n_users)
-
-    # ------------------------------------------------------------------
-    # Error experiments
-    # ------------------------------------------------------------------
+def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, compute_max_time_average_strings, compute_all_average):
     true_counts = suffix_histograms(data, config.K)
     n_pad = padding_per_bin(
         config.K,
@@ -440,10 +362,46 @@ def main() -> None:
             error_by_time_summary, config.K, horizon, n_users
         )
 
-    if config.SAVE_CSV_RESULTS:
-        add_parameters(padding_frame, config.K, horizon, n_users).to_csv(
-            config.OUTPUT_DIR / "padding_results.csv", index=False
+    csv_error_experiment_results(n_users, horizon, error_by_length_trials, error_by_time_trials, error_by_length_summary, error_by_time_summary, tracking, privacy)
+    print_error_experiment_results(error_by_length_summary, error_by_time_summary, privacy, length_plot_settings)
+    
+
+def print_error_experiment_results(error_by_length_summary, error_by_time_summary, privacy, length_plot_settings):
+    for enabled, definition, title, _ in length_plot_settings:
+        if not enabled:
+            continue
+        selected = error_by_length_summary.loc[
+            error_by_length_summary["definition"] == definition
+        ]
+        if not selected.empty:
+            print(f"\n{title.replace(chr(10), ' ')}:")
+            print(
+                selected[
+                    [
+                        "algorithm",
+                        "ell",
+                        "absolute_frequency_error",
+                        "absolute_count_error",
+                    ]
+                ].to_string(index=False)
+            )
+    if config.EVALUATE_WORST_CASE_OVER_TIME:
+        print("\nWorst-case error over time:")
+        print(
+            error_by_time_summary[
+                [
+                    "algorithm",
+                    "time",
+                    "absolute_frequency_error",
+                    "absolute_count_error",
+                ]
+            ].to_string(index=False)
         )
+    print("\nPrivacy accounting:")
+    print(privacy.to_string(index=False))
+
+def csv_error_experiment_results(n_users, horizon, error_by_length_trials, error_by_time_trials, error_by_length_summary, error_by_time_summary, tracking, privacy):
+    if config.SAVE_CSV_RESULTS:
         if not error_by_length_trials.empty:
             add_parameters(
                 error_by_length_trials, config.K, horizon, n_users
@@ -477,38 +435,101 @@ def main() -> None:
             config.OUTPUT_DIR / "privacy_summary.csv", index=False
         )
 
-    for enabled, definition, title, _ in length_plot_settings:
-        if not enabled:
-            continue
-        selected = error_by_length_summary.loc[
-            error_by_length_summary["definition"] == definition
-        ]
-        if not selected.empty:
-            print(f"\n{title.replace(chr(10), ' ')}:")
-            print(
-                selected[
-                    [
-                        "algorithm",
-                        "ell",
-                        "absolute_frequency_error",
-                        "absolute_count_error",
-                    ]
-                ].to_string(index=False)
-            )
-    if config.EVALUATE_WORST_CASE_OVER_TIME:
-        print("\nWorst-case error over time:")
-        print(
-            error_by_time_summary[
-                [
-                    "algorithm",
-                    "time",
-                    "absolute_frequency_error",
-                    "absolute_count_error",
-                ]
-            ].to_string(index=False)
+def run_padding_experiment(n_users, horizon):
+    padding_ks = [k for k in config.PADDING_K_VALUES if 1 <= k <= horizon]
+    if not padding_ks:
+        raise ValueError(
+            f"PADDING_K_VALUES must contain a value in [1, {horizon}]"
         )
-    print("\nPrivacy accounting:")
-    print(privacy.to_string(index=False))
+    padding_frame = padding_table(
+        padding_ks,
+        horizon,
+        config.RHO,
+        config.BETA,
+        n_users,
+        config.PADDING_RULE,
+        config.FIXED_PADDING_PER_BIN,
+    )
+    plot_padding(padding_frame, config.K, horizon, n_users)
+
+    if config.SAVE_CSV_RESULTS:
+        add_parameters(padding_frame, config.K, horizon, n_users).to_csv(
+            config.OUTPUT_DIR / "padding_results.csv", index=False
+        )
+
+
+def get_experiment_modes():
+    ell_values = (
+        list(range(1, config.K + 1))
+        if config.ELL_VALUES is None
+        else sorted({int(value) for value in config.ELL_VALUES})
+    )
+    if not ell_values or ell_values[0] < 1 or ell_values[-1] > config.K:
+        raise ValueError("ELL_VALUES must be contained in {1, ..., K}")
+
+    enabled_definitions = {
+        ALL_MAX: config.EVALUATE_ALL_MAX,
+        AVERAGE_TRIALS_REST_MAX: (
+            config.EVALUATE_AVERAGE_TRIALS_REST_MAX
+        ),
+        AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS: (
+            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
+        ),
+        ALL_AVERAGE: config.EVALUATE_ALL_AVERAGE,
+        WORST_CASE_OVER_TIME: config.EVALUATE_WORST_CASE_OVER_TIME,
+    }
+    if not any(enabled_definitions.values()):
+        raise ValueError("Enable at least one EVALUATE_* error definition")
+
+    compute_trial_max = (
+        config.EVALUATE_ALL_MAX
+        or config.EVALUATE_AVERAGE_TRIALS_REST_MAX
+    )
+    compute_max_time_average_strings = (
+        config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
+    )
+    compute_all_average = config.EVALUATE_ALL_AVERAGE
+
+    
+    return ell_values,enabled_definitions,compute_trial_max,compute_max_time_average_strings,compute_all_average
+
+def get_data():
+    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    data = load_dataset(
+        mode=config.DATASET_MODE,
+        path=config.DATASET_PATH,
+        auto_download_sipp=config.AUTO_DOWNLOAD_SIPP,
+        sipp_chunk_rows=config.SIPP_CHUNK_ROWS,
+        max_users=config.MAX_USERS,
+        seed=config.RANDOM_SEED,
+        demo_n_users=config.DEMO_N_USERS,
+        demo_initial_one_probability=config.DEMO_INITIAL_ONE_PROBABILITY,
+        demo_zero_to_one_probability=config.DEMO_ZERO_TO_ONE_PROBABILITY,
+        demo_one_to_one_probability=config.DEMO_ONE_TO_ONE_PROBABILITY,
+        horizon=config.HORIZON,
+    )
+    n_users, horizon = data.shape
+    if not 1 <= config.K <= horizon:
+        raise ValueError(f"K={config.K} must lie in [1, {horizon}]")
+    return data,n_users,horizon
+
+
+def main() -> None:
+    validate_config()
+
+    data, n_users, horizon = get_data()
+
+    ell_values, enabled_definitions, compute_trial_max, compute_max_time_average_strings, compute_all_average = get_experiment_modes()
+
+    print("Enabled error definitions: "+ ", ".join(name for name, enabled in enabled_definitions.items() if enabled))
+    print(f"Dataset shape: {n_users:,} users x {horizon} time steps")
+    print(f"k={config.K}, ell={ell_values}, rho={config.RHO}, trials={config.N_TRIALS}")
+    
+
+    run_padding_experiment(n_users, horizon)
+
+    run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, compute_max_time_average_strings, compute_all_average)
+
     print("\nDone.")
 
 
