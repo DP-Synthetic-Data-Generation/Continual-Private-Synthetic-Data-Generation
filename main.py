@@ -30,13 +30,17 @@ from metrics import (
 OUR_COLOR = "tab:orange"
 BUN_COLOR = "tab:blue"
 BUN_RAW_COLOR = "tab:cyan"
+RAW_BASELINE_MODES = {
+    "normalized-count": "bun-raw",
+    "paper-proportion": "bun-raw-proportion",
+}
 
 
 def algorithm_color(label: str) -> str:
     """Return a stable color for each mechanism across all figures."""
     if label.startswith("Algorithm 1"):
         return OUR_COLOR
-    if "raw padded" in label:
+    if "padding included" in label or "raw proportion" in label:
         return BUN_RAW_COLOR
     return BUN_COLOR
 
@@ -75,7 +79,7 @@ def plot_padding(frame: pd.DataFrame, k: int, horizon: int, n_users: int) -> Non
     ax.set_yscale("symlog", linthresh=1)
     ax.set_xlabel(r"Window size $k$")
     ax.set_ylabel("Total artificial padding records")
-    ax.set_title(r"Padding Size vs. $k$ ($2^k$ bins in Algorithm 2)")
+    ax.set_title(r"Padding Size vs. $k$ ($2^k$ Bun baseline bins)")
     fig.text(
         0.5,
         0.01,
@@ -106,7 +110,7 @@ def plot_error_by_length(
     for algorithm, group in selected.groupby("algorithm", sort=False):
         group = group.sort_values("ell")
         x = group["ell"].to_numpy(dtype=float)
-        error = group["absolute_frequency_error"].to_numpy(dtype=float)
+        error = group["normalized_error"].to_numpy(dtype=float)
         ax.plot(
             x,
             error,
@@ -146,7 +150,7 @@ def plot_worst_case_over_time(
         group = group.sort_values("time")
         ax.plot(
             group["time"].to_numpy(dtype=int),
-            group["absolute_frequency_error"].to_numpy(dtype=float),
+            group["normalized_error"].to_numpy(dtype=float),
             linewidth=2,
             color=algorithm_color(algorithm),
             label=algorithm,
@@ -194,6 +198,14 @@ def validate_config():
         or not 0 < config.DELTA < 1
     ):
         raise ValueError("DELTA must lie in (0, 1)")
+    if (
+        not isinstance(config.RAW_BASELINE_ESTIMAND, str)
+        or config.RAW_BASELINE_ESTIMAND not in RAW_BASELINE_MODES
+    ):
+        raise ValueError(
+            "RAW_BASELINE_ESTIMAND must be 'normalized-count' or "
+            "'paper-proportion'"
+        )
 
 
 def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, compute_max_time_average_strings, compute_all_average):
@@ -207,7 +219,7 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
         config.FIXED_PADDING_PER_BIN,
     )
     print(
-        f"Algorithm 2 padding: {n_pad:,} per bin, "
+        f"Bun fixed-window padding: {n_pad:,} per bin, "
         f"{(1 << config.K) * n_pad:,} planned records in total"
     )
 
@@ -267,6 +279,9 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
             error_by_length_rows.extend(bun_length_rows)
             error_by_time_rows.extend(bun_time_rows)
             if config.INCLUDE_RAW_BASELINE:
+                raw_mode = RAW_BASELINE_MODES[
+                    config.RAW_BASELINE_ESTIMAND
+                ]
                 raw_length_rows, raw_time_rows = evaluate_error_metrics(
                     bun,
                     true_counts,
@@ -274,7 +289,7 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
                     config.K,
                     ell_values,
                     trial,
-                    "bun-raw",
+                    raw_mode,
                     compute_trial_max,
                     compute_max_time_average_strings,
                     compute_all_average,
@@ -285,10 +300,13 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
             tracking_rows.append(tracking_record(bun, trial))
             del bun
         except RuntimeError as error:
-            print(f"Trial {trial + 1}: Algorithm 2 failed: {error}")
+            print(
+                f"Trial {trial + 1}: Bun fixed-window mechanism failed: "
+                f"{error}"
+            )
             tracking_rows.append(
                 tracking_record(
-                    {"name": "Algorithm 2 (Bun et al.)"},
+                    {"name": "Bun et al. fixed-window mechanism"},
                     trial,
                     succeeded=False,
                     error=str(error),
@@ -379,9 +397,10 @@ def print_error_experiment_results(error_by_length_summary, error_by_time_summar
                 selected[
                     [
                         "algorithm",
+                        "estimator",
                         "ell",
-                        "absolute_frequency_error",
-                        "absolute_count_error",
+                        "normalized_error",
+                        "n_scaled_error",
                     ]
                 ].to_string(index=False)
             )
@@ -391,9 +410,10 @@ def print_error_experiment_results(error_by_length_summary, error_by_time_summar
             error_by_time_summary[
                 [
                     "algorithm",
+                    "estimator",
                     "time",
-                    "absolute_frequency_error",
-                    "absolute_count_error",
+                    "normalized_error",
+                    "n_scaled_error",
                 ]
             ].to_string(index=False)
         )

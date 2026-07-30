@@ -18,8 +18,12 @@ class OutputConfigurationTests(unittest.TestCase):
             "tab:orange",
         )
         self.assertEqual(
-            main.algorithm_color("Algorithm 2 (debiased)"),
+            main.algorithm_color("Bun fixed-window (debiased)"),
             "tab:blue",
+        )
+        self.assertEqual(
+            main.algorithm_color("Bun fixed-window (padding included)"),
+            "tab:cyan",
         )
 
 
@@ -39,6 +43,23 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main, "load_dataset") as load_dataset,
         ):
             with self.assertRaisesRegex(ValueError, r"DELTA.*\(0, 1\)"):
+                main.main()
+            load_dataset.assert_not_called()
+
+    def test_rejects_unknown_raw_baseline_estimand_before_loading_data(
+        self,
+    ) -> None:
+        with (
+            patch.object(
+                main.config,
+                "RAW_BASELINE_ESTIMAND",
+                "ambiguous",
+            ),
+            patch.object(main, "load_dataset") as load_dataset,
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "RAW_BASELINE_ESTIMAND"
+            ):
                 main.main()
             load_dataset.assert_not_called()
 

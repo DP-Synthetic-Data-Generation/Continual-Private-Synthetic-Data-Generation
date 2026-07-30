@@ -1,4 +1,4 @@
-"""Count-space implementations of Algorithm 1 and Algorithm 2."""
+"""Count-space implementations of our method and Bun et al.'s baseline."""
 
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ def run_algorithm_2(
     rng: np.random.Generator,
     true_counts: dict[int, np.ndarray] | None = None,
 ) -> dict[str, object]:
-    """Run Bun et al.'s fixed-window padded histogram mechanism.
+    """Run Bun et al.'s fixed-window padded-histogram mechanism.
 
     The noise is calibrated for the replace-one user adjacency used in our
     paper. A length-k histogram then has squared l2-sensitivity 2.
@@ -292,16 +292,21 @@ def run_algorithm_2(
 
         if np.any(current < 0):
             raise RuntimeError(
-                f"Algorithm 2 produced a negative count at time {t + 1}; "
+                f"Bun fixed-window mechanism produced a negative count "
+                f"at time {t + 1}; "
                 "increase padding or use the corrected padding rule."
             )
 
         if t == k - 1:
             synthetic_size = int(current.sum())
             if synthetic_size <= 0:
-                raise RuntimeError("Algorithm 2 produced a nonpositive population")
+                raise RuntimeError(
+                    "Bun fixed-window mechanism produced a nonpositive population"
+                )
         elif int(current.sum()) != synthetic_size:
-            raise AssertionError("Algorithm 2 did not preserve population size")
+            raise AssertionError(
+                "Bun fixed-window mechanism did not preserve population size"
+            )
 
         k_releases[t] = current
 
@@ -317,7 +322,7 @@ def run_algorithm_2(
         )
 
     return {
-        "name": "Algorithm 2 (Bun et al.)",
+        "name": "Bun et al. fixed-window mechanism",
         "counts": releases,
         "population_size": synthetic_size,
         "runtime_seconds": runtime,

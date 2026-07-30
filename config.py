@@ -52,7 +52,7 @@ DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
 N_TRIALS = 50     # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
-# Algorithm 2 padding per length-K bin:
+# Bun fixed-window padding per length-K bin:
 # "corrected": our paper's sufficient bound for nonnegative reconciliation.
 # "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency.
 # "fixed": the manually specified FIXED_PADDING_PER_BIN value.
@@ -62,8 +62,14 @@ FIXED_PADDING_PER_BIN = None
 # Window sizes included in the padding plot; values above HORIZON are skipped.
 PADDING_K_VALUES = list(range(1, 17))
 
-# Include Algorithm 2 frequencies before the known padding is subtracted.
-INCLUDE_RAW_BASELINE = False
+# Include padding-inclusive Bun counts in the shared normalized-error plots.
+# This uses |released padded count - true count| / n, so every plotted
+# mechanism has the same original-population denominator. Bun et al.'s
+# paper instead studies |p/n* - C/n| for the raw synthetic-data proportions;
+# select "paper-proportion" below to evaluate that distinct estimand instead.
+INCLUDE_RAW_BASELINE = True
+RAW_BASELINE_ESTIMAND = "normalized-count"
+# Valid choices: "normalized-count" or "paper-proportion".
 
 # Each switch controls one error summary and figure over times K through T.
 EVALUATE_ALL_MAX = True  # Maximum over trials, times, and strings.

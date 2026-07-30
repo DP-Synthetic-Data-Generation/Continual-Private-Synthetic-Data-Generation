@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -44,9 +45,13 @@ def padding_per_bin(
             math.sqrt(2.0 * rounds / rho) + 1.0 / math.sqrt(2.0)
         ) * math.sqrt(math.log((2**k * rounds) / beta))
     elif rule == "fixed":
-        if fixed_padding is None or fixed_padding < 0:
+        if (
+            isinstance(fixed_padding, (bool, np.bool_))
+            or not isinstance(fixed_padding, Integral)
+            or fixed_padding < 0
+        ):
             raise ValueError("FIXED_PADDING_PER_BIN must be a nonnegative integer")
-        value = float(fixed_padding)
+        value = float(int(fixed_padding))
     else:
         raise ValueError("PADDING_RULE must be 'corrected', 'bun-original', or 'fixed'")
     return int(math.ceil(value))
@@ -61,7 +66,7 @@ def padding_table(
     rule: str,
     fixed_padding: int | None,
 ) -> pd.DataFrame:
-    """Compute total padding; Algorithm 2 uses 2^k padded bins."""
+    """Compute total padding; the Bun baseline uses 2^k padded bins."""
 
     rows: list[dict[str, float | int | str]] = []
     for k in k_values:
@@ -79,7 +84,7 @@ def padding_table(
                     "padding_ratio": 0.0,
                 },
                 {
-                    "algorithm": "Algorithm 2 (Bun et al.)",
+                    "algorithm": "Bun et al. fixed-window mechanism",
                     "k": k,
                     "padding_per_bin": n_pad,
                     "number_of_bins": 1 << k,
@@ -98,6 +103,14 @@ AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = (
 )
 ALL_AVERAGE = "all_average"
 WORST_CASE_OVER_TIME = "worst_case_over_time"
+
+
+ESTIMATOR_DEFINITIONS = {
+    "ours": "estimated_count / n",
+    "bun-raw": "released_padded_count / n",
+    "bun-raw-proportion": "released_padded_count / n_star",
+    "bun-debiased": "(released_padded_count - padding_count) / n",
+}
 
 
 def evaluate_error_metrics(
@@ -120,26 +133,88 @@ def evaluate_error_metrics(
     already been maximized over all evaluated lengths and strings.
     """
 
+    if (
+        isinstance(n_users, (bool, np.bool_))
+        or not isinstance(n_users, (int, np.integer))
+        or n_users <= 0
+    ):
+        raise ValueError("n_users must be a positive integer")
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, (int, np.integer))
+        or k <= 0
+    ):
+        raise ValueError("k must be a positive integer")
+
     counts = result["counts"]
     if not isinstance(counts, dict):
         raise TypeError("result['counts'] must be a dictionary")
 
     if mode == "ours":
         label = "Algorithm 1 (ours)"
+        released_population = n_users
     elif mode == "bun-raw":
-        label = "Algorithm 2 (raw padded)"
+        label = "Bun fixed-window (padding included)"
+        population_value = result["population_size"]
+        if (
+            isinstance(population_value, (bool, np.bool_))
+            or not isinstance(population_value, (int, np.integer))
+        ):
+            raise ValueError("population_size must be an integer")
+        released_population = int(population_value)
+    elif mode == "bun-raw-proportion":
+        label = "Bun fixed-window (paper raw proportion)"
+        population_value = result["population_size"]
+        if (
+            isinstance(population_value, (bool, np.bool_))
+            or not isinstance(population_value, (int, np.integer))
+        ):
+            raise ValueError("population_size must be an integer")
+        released_population = int(population_value)
     elif mode == "bun-debiased":
-        label = "Algorithm 2 (debiased)"
+        label = "Bun fixed-window (debiased)"
+        population_value = result["population_size"]
+        if (
+            isinstance(population_value, (bool, np.bool_))
+            or not isinstance(population_value, (int, np.integer))
+        ):
+            raise ValueError("population_size must be an integer")
+        released_population = int(population_value)
     else:
         raise ValueError(f"Unknown evaluation mode: {mode}")
+    if released_population <= 0:
+        raise ValueError("released population must be positive")
+    estimator = ESTIMATOR_DEFINITIONS[mode]
 
     length_rows: list[dict[str, object]] = []
     worst_by_time: np.ndarray | None = None
 
     for ell in ell_values:
         ell = int(ell)
+        if not 1 <= ell <= k:
+            raise ValueError("ell values must lie in [1, k]")
+        if ell not in counts or ell not in true_counts:
+            raise KeyError(f"Missing length-{ell} histogram")
         estimated = np.asarray(counts[ell][k - 1 :])
         truth = np.asarray(true_counts[ell][k - 1 :])
+        if estimated.ndim != 2 or truth.ndim != 2:
+            raise ValueError("Estimated and true histograms must be matrices")
+        expected_shape = (estimated.shape[0], 1 << ell)
+        if truth.shape != estimated.shape or estimated.shape != expected_shape:
+            raise ValueError(
+                f"Length-{ell} estimated and true histograms must have "
+                f"matching shape (time, {1 << ell})"
+            )
+        if estimated.shape[0] == 0:
+            raise ValueError("No common evaluation times t = k,...,T")
+        if np.any(estimated < 0) or np.any(truth < 0):
+            raise ValueError("Released and true histograms must be nonnegative")
+        if not np.all(truth.sum(axis=1) == n_users):
+            raise ValueError("True histograms must sum to n_users")
+        if not np.all(estimated.sum(axis=1) == released_population):
+            raise ValueError(
+                "Released histograms must sum to the released population"
+            )
 
         if mode == "ours":
             error = estimated.astype(float)
@@ -147,11 +222,22 @@ def evaluate_error_metrics(
             error /= n_users
         elif mode == "bun-raw":
             error = estimated.astype(float)
+            error -= truth
+            error /= n_users
+        elif mode == "bun-raw-proportion":
+            error = estimated.astype(float)
             error /= int(result["population_size"])
             error -= truth / n_users
         else:
+            padding_value = result["padding_per_bin"]
+            if (
+                isinstance(padding_value, (bool, np.bool_))
+                or not isinstance(padding_value, (int, np.integer))
+                or padding_value < 0
+            ):
+                raise ValueError("padding_per_bin must be a nonnegative integer")
             padding_removed = (
-                (1 << (k - ell)) * int(result["padding_per_bin"])
+                (1 << (k - ell)) * int(padding_value)
             )
             error = estimated.astype(float)
             error -= padding_removed
@@ -159,6 +245,13 @@ def evaluate_error_metrics(
             error /= n_users
 
         absolute = np.abs(error, out=error)
+        if (
+            mode == "bun-raw-proportion"
+            and np.any(absolute > 1.0 + 1e-12)
+        ):
+            raise AssertionError(
+                "Paper raw proportion error must lie in [0, 1]"
+            )
         if (
             compute_trial_max
             or compute_max_time_average_strings
@@ -168,6 +261,7 @@ def evaluate_error_metrics(
                 "trial": trial,
                 "algorithm": label,
                 "mode": mode,
+                "estimator": estimator,
                 "ell": ell,
             }
             if compute_trial_max:
@@ -198,6 +292,7 @@ def evaluate_error_metrics(
                 "trial": trial,
                 "algorithm": label,
                 "mode": mode,
+                "estimator": estimator,
                 "time": time,
                 "max_length_max_string_error": float(value),
             }
@@ -220,6 +315,10 @@ def summarize_error_by_length(
     for (algorithm, mode, ell), group in frame.groupby(
         ["algorithm", "mode", "ell"], sort=False
     ):
+        estimators = group["estimator"].drop_duplicates()
+        if len(estimators) != 1:
+            raise ValueError("Each mode must use exactly one estimator")
+        estimator = str(estimators.iloc[0])
         definitions: list[tuple[str, str, str]] = []
         if enable_all_max:
             definitions.append(
@@ -253,18 +352,19 @@ def summarize_error_by_length(
         for definition, column, trial_aggregation in definitions:
             values = group[column].astype(float)
             if trial_aggregation == "max":
-                frequency_error = float(values.max())
+                normalized_error = float(values.max())
             else:
-                frequency_error = float(values.mean())
+                normalized_error = float(values.mean())
             rows.append(
                 {
                     "definition": definition,
                     "algorithm": algorithm,
                     "mode": mode,
+                    "estimator": estimator,
                     "ell": int(ell),
                     "successful_trials": int(group["trial"].nunique()),
-                    "absolute_frequency_error": frequency_error,
-                    "absolute_count_error": frequency_error * n_users,
+                    "normalized_error": normalized_error,
+                    "n_scaled_error": normalized_error * n_users,
                 }
             )
 
@@ -272,10 +372,11 @@ def summarize_error_by_length(
         "definition",
         "algorithm",
         "mode",
+        "estimator",
         "ell",
         "successful_trials",
-        "absolute_frequency_error",
-        "absolute_count_error",
+        "normalized_error",
+        "n_scaled_error",
     ]
     if not rows:
         return pd.DataFrame(columns=columns)
@@ -295,7 +396,11 @@ def summarize_worst_case_over_time(
     for (algorithm, mode, time), group in frame.groupby(
         ["algorithm", "mode", "time"], sort=False
     ):
-        frequency_error = float(
+        estimators = group["estimator"].drop_duplicates()
+        if len(estimators) != 1:
+            raise ValueError("Each mode must use exactly one estimator")
+        estimator = str(estimators.iloc[0])
+        normalized_error = float(
             group["max_length_max_string_error"].astype(float).max()
         )
         rows.append(
@@ -303,10 +408,11 @@ def summarize_worst_case_over_time(
                 "definition": WORST_CASE_OVER_TIME,
                 "algorithm": algorithm,
                 "mode": mode,
+                "estimator": estimator,
                 "time": int(time),
                 "successful_trials": int(group["trial"].nunique()),
-                "absolute_frequency_error": frequency_error,
-                "absolute_count_error": frequency_error * n_users,
+                "normalized_error": normalized_error,
+                "n_scaled_error": normalized_error * n_users,
             }
         )
 
@@ -314,10 +420,11 @@ def summarize_worst_case_over_time(
         "definition",
         "algorithm",
         "mode",
+        "estimator",
         "time",
         "successful_trials",
-        "absolute_frequency_error",
-        "absolute_count_error",
+        "normalized_error",
+        "n_scaled_error",
     ]
     if not rows:
         return pd.DataFrame(columns=columns)
@@ -335,7 +442,9 @@ def tracking_record(
 
     return {
         "trial": trial,
-        "algorithm": result.get("name", "Algorithm 2 (Bun et al.)"),
+        "algorithm": result.get(
+            "name", "Bun et al. fixed-window mechanism"
+        ),
         "succeeded": succeeded,
         "error": error,
         "runtime_seconds": result.get("runtime_seconds", np.nan),
@@ -377,7 +486,7 @@ def privacy_table(k: int, horizon: int, rho: float, delta: float) -> pd.DataFram
                 "discrete_gaussian_sigma_squared": np.nan,
             },
             {
-                "algorithm": "Algorithm 2 (Bun et al.)",
+                "algorithm": "Bun et al. fixed-window mechanism",
                 "zCDP_rho": rho,
                 "epsilon_at_delta": epsilon_delta,
                 "delta": delta,

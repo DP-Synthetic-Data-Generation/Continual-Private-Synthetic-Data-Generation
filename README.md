@@ -1,8 +1,8 @@
 # Continual Differentially Private Synthetic Data
 
 Minimal experimental code for comparing the continual synthetic-data mechanism
-in our paper, **Continual Synthetic Data Generation**, with Algorithm 2 of Bun,
-Gaboardi, Neunhoeffer, and Zhang (2024).
+in our paper, **Continual Synthetic Data Generation**, with the fixed-window
+mechanism of Bun, Gaboardi, Neunhoeffer, and Zhang (2024).
 
 The setting is a longitudinal binary dataset with one row per user and one
 column per time step. At every time step, the mechanisms publish consistent
@@ -15,7 +15,7 @@ user's complete trajectory.
 
 ## What this repository compares
 
-| Property | Algorithm 1 (ours) | Algorithm 2 (Bun et al.) |
+| Property | Algorithm 1 (ours) | Bun et al. fixed-window mechanism |
 |---|---|---|
 | Main randomization | Recursive exponential mechanism | Discrete Gaussian noise |
 | Released population | Exactly $n$ synthetic users | Padded population, generally larger than $n$ |
@@ -62,7 +62,7 @@ At each time step, Algorithm 1:
 The construction maintains both within-time and cross-time consistency and
 does not add artificial users.
 
-### Algorithm 2: Bun et al. baseline
+### Bun et al. fixed-window baseline
 
 The baseline:
 
@@ -75,7 +75,8 @@ The baseline:
 Our paper uses fixed-size, replace-one user adjacency. A length-$k$ histogram
 therefore has squared $\ell_2$ sensitivity $2$. For
 $R=T-k+1$ releases, this implementation uses
-$\sigma^2=R/\rho$. The variance $R/(2\rho)$ printed in Algorithm 2 would give
+$\sigma^2=R/\rho$. The variance $R/(2\rho)$ printed in Bun et al.'s
+Algorithm 1 would give
 $2\rho$-zCDP under that neighboring relation, rather than the stated
 $\rho$-zCDP.
 
@@ -95,11 +96,20 @@ n_{\mathrm{pad}} =
 Since padding is applied to every length-$k$ bin, the planned number of
 artificial records is $2^k n_{\mathrm{pad}}$.
 
-The benchmark reports the baseline in two forms:
+The shared normalized-count benchmark reports the baseline in two forms:
 
-- **raw padded**: frequencies normalized by the released padded population;
+- **padding included**: the released padded count is left unchanged and both
+  its error and every other mechanism's count error are divided by the original
+  population $n$;
 - **debiased**: the known padding contribution is subtracted before
   normalization by the original population.
+
+Bun et al.'s Corollary 3.3 instead evaluates the raw synthetic-data proportion
+$|p/n^*-C/n|$. That is a valid but different estimand: it measures query
+accuracy after normalizing the padded synthetic data by its own released size
+$n^*$. Set `RAW_BASELINE_ESTIMAND = "paper-proportion"` to select it instead;
+only one raw estimand is plotted at a time, so the two are never presented as
+the same metric.
 
 For a suffix of length $\ell<k$, the debiased estimate sums
 $m=2^{k-\ell}$ released length-$k$ bins. Its error is therefore the signed sum
@@ -114,7 +124,7 @@ This does not imply that Algorithm 1 must have smaller realized error at every
 length. Its uniform parameter
 $\varepsilon_0=\sqrt{\rho/(kT)}$ gives the level-1 exponential mechanism a
 typical interior error scale of approximately
-$2/\varepsilon_0=2\sqrt{kT/\rho}$. At the initial Algorithm 2 release, the
+$2/\varepsilon_0=2\sqrt{kT/\rho}$. At the initial Bun baseline release, the
 corresponding length-$\ell$ Gaussian mean absolute error is approximately
 $\sqrt{2/\pi}\sqrt{2^{k-\ell}(T-k+1)/\rho}$. Which mechanism is smaller at
 finite $k,T$ depends on these constants and on error propagated through the
@@ -256,7 +266,8 @@ materialized array with one user per row and one time step per column.
 | `DELTA` | Used only to report the equivalent $(\epsilon,\delta)$-DP value |
 | `N_TRIALS` | Independent repetitions |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
-| `INCLUDE_RAW_BASELINE` | Include the raw padded Bun et al. release |
+| `INCLUDE_RAW_BASELINE` | Include the raw Bun baseline selected below |
+| `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `MAX_USERS` | Optional reproducible user subsample |
 | `EVALUATE_ALL_MAX` | Enable maximum over trials, times, and strings |
 | `EVALUATE_AVERAGE_TRIALS_REST_MAX` | Enable average over trials after maximizing over times and strings |
@@ -299,8 +310,28 @@ Let
 e_{r,t,s}=\widehat f_{r,t,s}-f_{t,s}
 \]
 
-and let $R$ be the number of successful trials. The supported definitions
-are:
+The estimate $\widehat f$ depends on the reported mode:
+
+\[
+\widehat f_{r,t,s} =
+\begin{cases}
+\widehat C_{r,t,s}/n,
+  & \text{Algorithm 1},\\
+p_{r,t,s}/n,
+  & \text{padding-included baseline},\\
+(p_{r,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
+  & \text{debiased baseline}.
+\end{cases}
+\]
+
+Thus every curve in these figures uses the same original-population
+denominator. Padding-included and debiased estimates need not be valid
+proportions, so their errors are not bounded by $1$. Selecting
+`RAW_BASELINE_ESTIMAND = "paper-proportion"` instead uses
+$p_{r,t,s}/n_r^*$ and is bounded by $1$, because it compares two valid
+proportions.
+
+Let $R$ be the number of successful trials. The supported definitions are:
 
 1. **All max**
 
@@ -342,9 +373,12 @@ are:
 
 All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
 implementation does not release comparable suffix histograms before $t=k$.
-Every summary reports both frequency error and the corresponding error in user
-count units. An image and its supporting statistics are produced only when the
-associated `EVALUATE_*` switch is `True`.
+Every summary reports `normalized_error` and `n_scaled_error`, which is the
+same error multiplied by the original population $n$. The `estimator` column
+records the mode-specific formula above. For the shared plotted modes,
+`n_scaled_error` is the literal count discrepancy (after padding subtraction
+for the debiased mode). An image and its supporting statistics are produced
+only when the associated `EVALUATE_*` switch is `True`.
 
 ## Repository structure
 
@@ -370,8 +404,9 @@ associated `EVALUATE_*` switch is `True`.
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.
 - `corrected` uses the correction developed in our paper.
-- The raw and debiased Bun et al. results answer different questions and should
-  not be combined into one curve or statistic.
+- The shared padding-included and debiased curves use the same denominator
+  $n$. The paper's raw $p/n^*$ proportion diagnostic answers a different
+  question and is kept out of those figures.
 - The code validates experimental behavior; it is not a substitute for the
   privacy and accuracy proofs.
 

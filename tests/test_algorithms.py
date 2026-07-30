@@ -96,6 +96,37 @@ class AlgorithmImplementationTests(unittest.TestCase):
             truth[k][k - 1] + n_pad,
         )
 
+    def test_bun_zero_noise_preserves_padding_at_every_length_and_time(
+        self,
+    ) -> None:
+        k = 3
+        n_pad = 11
+        rounds = self.data.shape[1] - k + 1
+        truth = suffix_histograms(self.data, k)
+
+        with patch(
+            "algorithms._sample_discrete_gaussian",
+            side_effect=[
+                np.zeros(1 << k, dtype=np.int64)
+                for _ in range(rounds)
+            ],
+        ):
+            result = run_algorithm_2(
+                self.data,
+                k,
+                rho=1.0,
+                n_pad=n_pad,
+                rng=np.random.default_rng(90210),
+                true_counts=truth,
+            )
+
+        for ell in range(1, k + 1):
+            padding_for_suffix = (1 << (k - ell)) * n_pad
+            np.testing.assert_array_equal(
+                result["counts"][ell][k - 1 :],
+                truth[ell][k - 1 :] + padding_for_suffix,
+            )
+
     def test_algorithm_2_rejects_nonintegral_padding(self) -> None:
         for invalid in (1.5, True, np.bool_(False)):
             with self.subTest(invalid=invalid):
@@ -188,7 +219,7 @@ class AlgorithmImplementationTests(unittest.TestCase):
 
         table = privacy_table(k, horizon, rho, delta=1e-6)
         baseline = table.loc[
-            table["algorithm"] == "Algorithm 2 (Bun et al.)"
+            table["algorithm"] == "Bun et al. fixed-window mechanism"
         ].iloc[0]
         self.assertEqual(
             baseline["discrete_gaussian_sigma_squared"],
@@ -207,6 +238,21 @@ class AlgorithmImplementationTests(unittest.TestCase):
             padding_per_bin(k, horizon, rho, beta, rule="corrected"),
             expected,
         )
+
+    def test_fixed_padding_rejects_boolean_and_fractional_values(self) -> None:
+        for invalid in (True, np.bool_(False), 1.2):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(
+                    ValueError, "nonnegative integer"
+                ):
+                    padding_per_bin(
+                        k=2,
+                        horizon=5,
+                        rho=1.0,
+                        beta=0.05,
+                        rule="fixed",
+                        fixed_padding=invalid,
+                    )
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ class ErrorDefinitionTests(unittest.TestCase):
         first_differences = {
             1: np.array([[0, 0], [1, -1], [2, -2]]),
             2: np.array(
-                [[0, 0, 0, 0], [3, -3, 0, 0], [4, -4, 0, 0]]
+                [[0, 0, 0, 0], [3, -1, -2, 0], [4, -2, -2, 0]]
             ),
         }
         second_differences = {
@@ -80,7 +80,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             selected = summary.loc[
                 (summary["definition"] == definition)
                 & (summary["ell"] == ell),
-                "absolute_frequency_error",
+                "normalized_error",
             ]
             return float(selected.iloc[0])
 
@@ -93,8 +93,11 @@ class ErrorDefinitionTests(unittest.TestCase):
         )
         self.assertAlmostEqual(value(ALL_AVERAGE, 1), 0.1)
         np.testing.assert_allclose(
-            time_summary["absolute_frequency_error"], [0.3, 0.4]
+            time_summary["normalized_error"], [0.3, 0.4]
         )
+        self.assertIn("estimator", summary.columns)
+        self.assertIn("n_scaled_error", summary.columns)
+        self.assertNotIn("absolute_count_error", summary.columns)
 
     def test_disabled_definitions_are_not_computed(self) -> None:
         length_rows, time_rows = evaluate_error_metrics(
@@ -163,6 +166,150 @@ class ErrorDefinitionTests(unittest.TestCase):
         )
         for ell in raw_counts:
             np.testing.assert_array_equal(raw_counts[ell], unchanged[ell])
+
+    def test_raw_padded_mode_uses_shared_original_population_scale(self) -> None:
+        n_pad = 6
+        raw_counts = {
+            ell: values + (1 << (self.k - ell)) * n_pad
+            for ell, values in self.truth.items()
+        }
+        result = {
+            "counts": raw_counts,
+            "padding_per_bin": n_pad,
+            "population_size": self.n_users + (1 << self.k) * n_pad,
+        }
+
+        length_rows, time_rows = evaluate_error_metrics(
+            result,
+            self.truth,
+            self.n_users,
+            self.k,
+            [1, 2],
+            0,
+            "bun-raw",
+            True,
+            True,
+            True,
+            True,
+        )
+
+        self.assertEqual(
+            length_rows[0]["estimator"],
+            "released_padded_count / n",
+        )
+        self.assertAlmostEqual(
+            length_rows[0]["max_time_max_string_error"], 12 / 10
+        )
+        self.assertAlmostEqual(
+            length_rows[1]["max_time_max_string_error"], 6 / 10
+        )
+        for row in time_rows:
+            self.assertAlmostEqual(
+                row["max_length_max_string_error"], 12 / 10
+            )
+
+    def test_paper_raw_proportion_is_available_as_a_separate_mode(self) -> None:
+        n_pad = 3
+        raw_counts = {
+            ell: values + (1 << (self.k - ell)) * n_pad
+            for ell, values in self.truth.items()
+        }
+        result = {
+            "counts": raw_counts,
+            "padding_per_bin": n_pad,
+            "population_size": self.n_users + (1 << self.k) * n_pad,
+        }
+
+        length_rows, time_rows = evaluate_error_metrics(
+            result,
+            self.truth,
+            self.n_users,
+            self.k,
+            [1, 2],
+            0,
+            "bun-raw-proportion",
+            True,
+            True,
+            True,
+            True,
+        )
+
+        self.assertEqual(
+            length_rows[0]["estimator"],
+            "released_padded_count / n_star",
+        )
+        self.assertEqual(
+            length_rows[0]["max_time_max_string_error"], 0.0
+        )
+        self.assertAlmostEqual(
+            length_rows[1]["max_time_max_string_error"],
+            3 / 110,
+        )
+        self.assertTrue(
+            all(
+                0.0 <= row["max_length_max_string_error"] <= 1.0
+                for row in time_rows
+            )
+        )
+
+    def test_debiased_total_may_differ_from_n(self) -> None:
+        n_pad = 3
+        raw_counts = self.truth[2] + n_pad
+        raw_counts = raw_counts.copy()
+        raw_counts[self.k - 1 :] += np.array([1, 0, 0, 0])
+        result = {
+            "counts": {2: raw_counts},
+            "padding_per_bin": n_pad,
+            "population_size": self.n_users + (1 << self.k) * n_pad + 1,
+        }
+
+        length_rows, _ = evaluate_error_metrics(
+            result,
+            self.truth,
+            self.n_users,
+            self.k,
+            [2],
+            0,
+            "bun-debiased",
+            True,
+            False,
+            False,
+            False,
+        )
+
+        self.assertEqual(
+            length_rows[0]["estimator"],
+            "(released_padded_count - padding_count) / n",
+        )
+        self.assertEqual(length_rows[0]["max_time_max_string_error"], 0.1)
+
+    def test_rejects_inconsistent_released_population(self) -> None:
+        n_pad = 3
+        result = {
+            "counts": {
+                ell: values + (1 << (self.k - ell)) * n_pad
+                for ell, values in self.truth.items()
+            },
+            "padding_per_bin": n_pad,
+            "population_size": self.n_users + (1 << self.k) * n_pad + 1,
+        }
+
+        with self.assertRaisesRegex(
+            ValueError, "sum to the released population"
+        ):
+            evaluate_error_metrics(
+                result,
+                self.truth,
+                self.n_users,
+                self.k,
+                [1, 2],
+                0,
+                "bun-raw",
+                True,
+                False,
+                False,
+                False,
+            )
 
 
 if __name__ == "__main__":
