@@ -8,8 +8,10 @@ from metrics import (
     ALL_MAX,
     AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
+    TRIAL_VARIABILITY,
     evaluate_error_metrics,
     summarize_error_by_length,
+    summarize_trial_variability,
     summarize_worst_case_over_time,
 )
 
@@ -44,7 +46,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             for differences in (first_differences, second_differences)
         ]
 
-    def test_all_five_definitions(self) -> None:
+    def test_error_definitions_and_trial_variability(self) -> None:
         length_rows: list[dict[str, object]] = []
         time_rows: list[dict[str, object]] = []
         for trial, result in enumerate(self.results):
@@ -75,6 +77,9 @@ class ErrorDefinitionTests(unittest.TestCase):
         time_summary = summarize_worst_case_over_time(
             pd.DataFrame(time_rows), self.n_users
         )
+        variability = summarize_trial_variability(
+            pd.DataFrame(length_rows)
+        )
 
         def value(definition: str, ell: int) -> float:
             selected = summary.loc[
@@ -94,6 +99,31 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertAlmostEqual(value(ALL_AVERAGE, 1), 0.1)
         np.testing.assert_allclose(
             time_summary["normalized_error"], [0.3, 0.4]
+        )
+        ell_one_variability = variability.loc[
+            variability["ell"] == 1
+        ].iloc[0]
+        self.assertEqual(
+            ell_one_variability["definition"],
+            TRIAL_VARIABILITY,
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["mean_normalized_error"], 0.15
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["trial_variance"], 0.0025
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["trial_standard_deviation"], 0.05
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["band_lower"], 0.10
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["band_upper"], 0.20
+        )
+        self.assertEqual(
+            ell_one_variability["successful_trials"], 2
         )
         self.assertIn("estimator", summary.columns)
         self.assertIn("n_scaled_error", summary.columns)
@@ -123,6 +153,24 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertNotIn(
             "max_time_average_string_error", length_rows[0]
         )
+
+    def test_trial_variability_requires_per_trial_worst_case(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "trial": 0,
+                    "algorithm": "Algorithm 1 (ours)",
+                    "mode": "ours",
+                    "estimator": "estimated_count / n",
+                    "ell": 1,
+                }
+            ]
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "max_time_max_string_error"
+        ):
+            summarize_trial_variability(frame)
 
     def test_bun_postprocessing_removes_padding_after_release(self) -> None:
         n_pad = 3

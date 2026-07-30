@@ -103,6 +103,7 @@ AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = (
 )
 ALL_AVERAGE = "all_average"
 WORST_CASE_OVER_TIME = "worst_case_over_time"
+TRIAL_VARIABILITY = "trial_variability"
 
 
 ESTIMATOR_DEFINITIONS = {
@@ -383,6 +384,65 @@ def summarize_error_by_length(
     return (
         pd.DataFrame(rows, columns=columns)
         .sort_values(["definition", "mode", "ell"])
+        .reset_index(drop=True)
+    )
+
+
+def summarize_trial_variability(
+    frame: pd.DataFrame,
+) -> pd.DataFrame:
+    """Summarize per-trial worst-case error by length as mean plus/minus one SD."""
+
+    columns = [
+        "definition",
+        "algorithm",
+        "mode",
+        "estimator",
+        "ell",
+        "successful_trials",
+        "mean_normalized_error",
+        "trial_variance",
+        "trial_standard_deviation",
+        "band_lower",
+        "band_upper",
+    ]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    if "max_time_max_string_error" not in frame:
+        raise ValueError(
+            "Trial variability requires max_time_max_string_error"
+        )
+
+    rows: list[dict[str, object]] = []
+    for (algorithm, mode, ell), group in frame.groupby(
+        ["algorithm", "mode", "ell"], sort=False
+    ):
+        estimators = group["estimator"].drop_duplicates()
+        if len(estimators) != 1:
+            raise ValueError("Each mode must use exactly one estimator")
+        values = group["max_time_max_string_error"].to_numpy(dtype=float)
+        mean = float(values.mean())
+        variance = float(values.var(ddof=0))
+        standard_deviation = math.sqrt(variance)
+        rows.append(
+            {
+                "definition": TRIAL_VARIABILITY,
+                "algorithm": algorithm,
+                "mode": mode,
+                "estimator": str(estimators.iloc[0]),
+                "ell": int(ell),
+                "successful_trials": int(group["trial"].nunique()),
+                "mean_normalized_error": mean,
+                "trial_variance": variance,
+                "trial_standard_deviation": standard_deviation,
+                "band_lower": max(0.0, mean - standard_deviation),
+                "band_upper": mean + standard_deviation,
+            }
+        )
+
+    return (
+        pd.DataFrame(rows, columns=columns)
+        .sort_values(["mode", "ell"])
         .reset_index(drop=True)
     )
 

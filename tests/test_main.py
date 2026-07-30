@@ -44,6 +44,38 @@ class OutputConfigurationTests(unittest.TestCase):
 
 
 class MainValidationTests(unittest.TestCase):
+    def test_trial_variability_enables_per_trial_worst_case(self) -> None:
+        with (
+            patch.object(main.config, "EVALUATE_ALL_MAX", False),
+            patch.object(
+                main.config,
+                "EVALUATE_AVERAGE_TRIALS_REST_MAX",
+                False,
+            ),
+            patch.object(
+                main.config,
+                "EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS",
+                False,
+            ),
+            patch.object(main.config, "EVALUATE_ALL_AVERAGE", False),
+            patch.object(
+                main.config,
+                "EVALUATE_WORST_CASE_OVER_TIME",
+                False,
+            ),
+            patch.object(
+                main.config,
+                "EVALUATE_TRIAL_VARIABILITY",
+                True,
+            ),
+        ):
+            _, enabled, compute_trial_max, _, _ = (
+                main.get_experiment_modes()
+            )
+
+        self.assertTrue(enabled[main.TRIAL_VARIABILITY])
+        self.assertTrue(compute_trial_max)
+
     def test_rejects_nonpositive_trial_count_before_loading_data(self) -> None:
         with (
             patch.object(main.config, "N_TRIALS", 0),

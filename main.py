@@ -17,12 +17,14 @@ from metrics import (
     ALL_MAX,
     AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
+    TRIAL_VARIABILITY,
     WORST_CASE_OVER_TIME,
     evaluate_error_metrics,
     padding_per_bin,
     padding_table,
     privacy_table,
     summarize_error_by_length,
+    summarize_trial_variability,
     summarize_worst_case_over_time,
     tracking_record,
 )
@@ -174,6 +176,88 @@ def plot_error_by_length(
     ax.set_ylim(bottom=0.0)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / filename
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_trial_variability(
+    summary: pd.DataFrame,
+    k: int,
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Plot mean per-trial worst-case error with a one-SD band."""
+
+    fig, ax = plt.subplots(figsize=(7.2, 4.8))
+    raw_ax = None
+    raw_mode = None
+    for algorithm, group in summary.groupby("algorithm", sort=False):
+        group = group.sort_values("ell")
+        mode = str(group["mode"].iloc[0])
+        plot_ax = ax
+        if uses_raw_error_axis(mode):
+            if raw_ax is None:
+                raw_ax = ax.twinx()
+            plot_ax = raw_ax
+            raw_mode = mode
+
+        x = group["ell"].to_numpy(dtype=float)
+        mean = group["mean_normalized_error"].to_numpy(dtype=float)
+        lower = group["band_lower"].to_numpy(dtype=float)
+        upper = group["band_upper"].to_numpy(dtype=float)
+        color = algorithm_color(algorithm)
+        plot_ax.fill_between(
+            x,
+            lower,
+            upper,
+            color=color,
+            alpha=0.18,
+            linewidth=0,
+        )
+        plot_ax.plot(
+            x,
+            mean,
+            marker="o",
+            linewidth=2.5,
+            linestyle="-",
+            color=color,
+            label=algorithm,
+        )
+
+    ax.axvline(k, linestyle="--", linewidth=1)
+    ax.set_xticks(sorted(summary["ell"].unique()))
+    ax.set_xlabel(r"String length $\ell$")
+    ax.set_ylabel("Normalized error (ours and debiased)")
+    if raw_ax is not None and raw_mode is not None:
+        raw_ax.set_ylabel(
+            raw_error_axis_label(raw_mode),
+            color=BUN_RAW_COLOR,
+        )
+        raw_ax.tick_params(axis="y", colors=BUN_RAW_COLOR)
+        raw_ax.spines["right"].set_color(BUN_RAW_COLOR)
+        raw_ax.set_ylim(bottom=0.0)
+    ax.set_title(
+        "Trial Variability of Worst-Case Error\n"
+        r"Mean $\pm$ one SD across trials after max over $t$ and strings $s$"
+    )
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
+    ax.grid(True, linewidth=0.5, alpha=0.35)
+    handles, labels = ax.get_legend_handles_labels()
+    if raw_ax is not None:
+        raw_handles, raw_labels = raw_ax.get_legend_handles_labels()
+        handles += raw_handles
+        labels += raw_labels
+    ax.legend(handles, labels, frameon=False)
+    ax.set_ylim(bottom=0.0)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    output = config.OUTPUT_DIR / config.TRIAL_VARIABILITY_ERROR_FIGURE
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -394,6 +478,11 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
         if config.EVALUATE_WORST_CASE_OVER_TIME
         else pd.DataFrame()
     )
+    trial_variability_summary = (
+        summarize_trial_variability(error_by_length_trials)
+        if config.EVALUATE_TRIAL_VARIABILITY
+        else pd.DataFrame()
+    )
     tracking = pd.DataFrame(tracking_rows)
     privacy = privacy_table(config.K, horizon, config.RHO, config.DELTA)
 
@@ -435,12 +524,29 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
                 horizon,
                 n_users,
             )
+    if config.EVALUATE_TRIAL_VARIABILITY:
+        plot_trial_variability(
+            trial_variability_summary,
+            config.K,
+            horizon,
+            n_users,
+        )
     if config.EVALUATE_WORST_CASE_OVER_TIME:
         plot_worst_case_over_time(
             error_by_time_summary, config.K, horizon, n_users
         )
 
-    csv_error_experiment_results(n_users, horizon, error_by_length_trials, error_by_time_trials, error_by_length_summary, error_by_time_summary, tracking, privacy)
+    csv_error_experiment_results(
+        n_users,
+        horizon,
+        error_by_length_trials,
+        error_by_time_trials,
+        error_by_length_summary,
+        error_by_time_summary,
+        trial_variability_summary,
+        tracking,
+        privacy,
+    )
     print_error_experiment_results(error_by_length_summary, error_by_time_summary, privacy, length_plot_settings)
     
 
@@ -480,7 +586,17 @@ def print_error_experiment_results(error_by_length_summary, error_by_time_summar
     print("\nPrivacy accounting:")
     print(privacy.to_string(index=False))
 
-def csv_error_experiment_results(n_users, horizon, error_by_length_trials, error_by_time_trials, error_by_length_summary, error_by_time_summary, tracking, privacy):
+def csv_error_experiment_results(
+    n_users,
+    horizon,
+    error_by_length_trials,
+    error_by_time_trials,
+    error_by_length_summary,
+    error_by_time_summary,
+    trial_variability_summary,
+    tracking,
+    privacy,
+):
     if config.SAVE_CSV_RESULTS:
         if not error_by_length_trials.empty:
             add_parameters(
@@ -493,6 +609,17 @@ def csv_error_experiment_results(n_users, horizon, error_by_length_trials, error
                 error_by_length_summary, config.K, horizon, n_users
             ).to_csv(
                 config.OUTPUT_DIR / "error_by_length_summary.csv",
+                index=False,
+            )
+        if config.EVALUATE_TRIAL_VARIABILITY:
+            add_parameters(
+                trial_variability_summary,
+                config.K,
+                horizon,
+                n_users,
+            ).to_csv(
+                config.OUTPUT_DIR
+                / "error_trial_variability_summary.csv",
                 index=False,
             )
         if config.EVALUATE_WORST_CASE_OVER_TIME:
@@ -557,6 +684,7 @@ def get_experiment_modes():
         ),
         ALL_AVERAGE: config.EVALUATE_ALL_AVERAGE,
         WORST_CASE_OVER_TIME: config.EVALUATE_WORST_CASE_OVER_TIME,
+        TRIAL_VARIABILITY: config.EVALUATE_TRIAL_VARIABILITY,
     }
     if not any(enabled_definitions.values()):
         raise ValueError("Enable at least one EVALUATE_* error definition")
@@ -564,6 +692,7 @@ def get_experiment_modes():
     compute_trial_max = (
         config.EVALUATE_ALL_MAX
         or config.EVALUATE_AVERAGE_TRIALS_REST_MAX
+        or config.EVALUATE_TRIAL_VARIABILITY
     )
     compute_max_time_average_strings = (
         config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS

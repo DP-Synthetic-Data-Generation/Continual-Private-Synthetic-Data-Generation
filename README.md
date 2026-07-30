@@ -279,6 +279,7 @@ materialized array with one user per row and one time step per column.
 | `EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS` | Enable average over trials, maximum over time, and average over strings |
 | `EVALUATE_ALL_AVERAGE` | Enable average over trials, times, and strings |
 | `EVALUATE_WORST_CASE_OVER_TIME` | Enable the time plot maximizing over trials, lengths, and strings |
+| `EVALUATE_TRIAL_VARIABILITY` | Enable the mean and one-standard-deviation band for per-trial worst cases |
 
 For either mechanism, the reported conversion from $\rho$-zCDP is
 
@@ -301,9 +302,11 @@ Running `main.py` produces:
 | `error_average_trials_max_time_average_strings_vs_string_length.png` | Average over trials of the maximum-time, average-string error |
 | `error_all_average_vs_string_length.png` | Average over trials, times, and strings |
 | `error_worst_case_over_time.png` | At each time, maximum over trials, lengths, and strings |
+| `error_trial_variability_vs_string_length.png` | Trial mean and one-standard-deviation band after maximizing over times and strings |
 | `padding_results.csv` | Per-bin and total padding calculations |
 | `error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `error_by_length_summary.csv` | Combined data for enabled length-based figures |
+| `error_trial_variability_summary.csv` | Mean, variance, standard deviation, and plotted band by mechanism and length |
 | `worst_case_error_over_time_trials.csv` | Per-trial maxima over lengths and strings at each time |
 | `worst_case_error_over_time_summary.csv` | Maxima over trials for the time figure |
 | `mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
@@ -375,6 +378,22 @@ Let $R$ be the number of successful trials. The supported definitions are:
    \]
 
    where $L$ is the set selected by `ELL_VALUES`.
+
+6. **Trial variability of the per-trial worst case**
+
+   \[
+   M_{r,\ell}=\max_{k\le t\le T}
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|,
+   \qquad
+   \mu_\ell=\frac1R\sum_r M_{r,\ell}.
+   \]
+
+   The solid line is $\mu_\ell$. The shaded region is
+   $\mu_\ell\pm\sigma_\ell$, clipped below at zero, where
+
+   \[
+   \sigma_\ell^2=\frac1R\sum_r(M_{r,\ell}-\mu_\ell)^2.
+   \]
 
 All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
 implementation does not release comparable suffix histograms before $t=k$.

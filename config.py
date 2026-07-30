@@ -77,6 +77,7 @@ EVALUATE_AVERAGE_TRIALS_REST_MAX = True  # Trial-average of within-trial maxima.
 EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True  # Average strings first.
 EVALUATE_ALL_AVERAGE = True  # Average over trials, times, and strings.
 EVALUATE_WORST_CASE_OVER_TIME = True  # Per-time maximum over trials and queries.
+EVALUATE_TRIAL_VARIABILITY = True  # Mean +/- one SD of per-trial worst cases.
 
 # ---------------------------------------------------------------------------
 # Results are separated by dataset mode under OUTPUT_ROOT.
@@ -93,5 +94,8 @@ AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_ERROR_FIGURE = (
 )
 ALL_AVERAGE_ERROR_FIGURE = "error_all_average_vs_string_length.png"
 WORST_CASE_OVER_TIME_ERROR_FIGURE = "error_worst_case_over_time.png"
+TRIAL_VARIABILITY_ERROR_FIGURE = (
+    "error_trial_variability_vs_string_length.png"
+)
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.
