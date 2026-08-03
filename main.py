@@ -7,6 +7,7 @@ from numbers import Integral
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 
 import config
@@ -181,65 +182,547 @@ def plot_error_by_length(
     print(f"Saved {output}")
 
 
+def ordered_trial_mechanisms(
+    trials: pd.DataFrame, plot_name: str
+) -> list[tuple[tuple[object, object], pd.DataFrame]]:
+    """Validate trial data and return mechanisms in a stable order."""
+    required = {
+        "trial",
+        "algorithm",
+        "mode",
+        "ell",
+        "max_time_max_string_error",
+    }
+    missing = required.difference(trials.columns)
+    if missing:
+        raise ValueError(
+            f"{plot_name} is missing columns: "
+            + ", ".join(sorted(missing))
+        )
+
+    if trials.empty:
+        raise ValueError(f"{plot_name} has no trial data")
+
+    mode_order = {
+        "ours": 0,
+        "bun-debiased": 1,
+        "bun-raw": 2,
+        "bun-raw-proportion": 2,
+    }
+    mechanisms = list(
+        trials.groupby(["algorithm", "mode"], sort=False)
+    )
+    mechanisms.sort(
+        key=lambda item: mode_order.get(str(item[0][1]), 99)
+    )
+    return mechanisms
+
+
 def plot_trial_variability(
-    summary: pd.DataFrame,
+    trials: pd.DataFrame,
     k: int,
     horizon: int,
     n_users: int,
 ) -> None:
-    """Plot mean per-trial worst-case error with a one-SD band."""
+    """Plot faint trial trajectories and bold means on one shared axis."""
 
-    fig, ax = plt.subplots(figsize=(7.2, 4.8))
-    raw_ax = None
-    raw_mode = None
-    for algorithm, group in summary.groupby("algorithm", sort=False):
-        group = group.sort_values("ell")
-        mode = str(group["mode"].iloc[0])
-        plot_ax = ax
-        if uses_raw_error_axis(mode):
-            if raw_ax is None:
-                raw_ax = ax.twinx()
-            plot_ax = raw_ax
-            raw_mode = mode
+    mechanisms = ordered_trial_mechanisms(
+        trials, "Trial variability plot"
+    )
 
-        x = group["ell"].to_numpy(dtype=float)
-        mean = group["mean_normalized_error"].to_numpy(dtype=float)
-        lower = group["band_lower"].to_numpy(dtype=float)
-        upper = group["band_upper"].to_numpy(dtype=float)
-        color = algorithm_color(algorithm)
-        plot_ax.fill_between(
-            x,
-            lower,
-            upper,
-            color=color,
-            alpha=0.18,
-            linewidth=0,
+    fig, ax = plt.subplots(figsize=(9.0, 5.8))
+    all_ell_values = sorted(trials["ell"].astype(int).unique())
+    jitter_rng = np.random.default_rng(314159)
+    all_values = trials["max_time_max_string_error"].to_numpy(
+        dtype=float
+    )
+    if np.any(all_values < 0):
+        raise ValueError("Normalized errors must be nonnegative")
+
+    mean_handles = []
+    trial_counts = []
+    for (algorithm, mode), group in mechanisms:
+        color = algorithm_color(str(algorithm))
+        trial_groups = list(group.groupby("trial", sort=True))
+        trial_counts.append(len(trial_groups))
+        trial_alpha = min(
+            0.35,
+            max(
+                0.08,
+                1.0 - 0.03 ** (1.0 / len(trial_groups)),
+            ),
         )
-        plot_ax.plot(
-            x,
-            mean,
-            marker="o",
-            linewidth=2.5,
-            linestyle="-",
+        for _, trial_group in trial_groups:
+            trial_group = trial_group.sort_values("ell")
+            ell = trial_group["ell"].to_numpy(dtype=int)
+            error = trial_group[
+                "max_time_max_string_error"
+            ].to_numpy(dtype=float)
+            ax.plot(
+                ell,
+                error,
+                color=color,
+                linewidth=1.0,
+                alpha=trial_alpha,
+                zorder=2,
+            )
+            ax.scatter(
+                ell + jitter_rng.uniform(-0.10, 0.10),
+                error,
+                s=9,
+                color=color,
+                alpha=min(0.40, 2.5 * trial_alpha),
+                linewidths=0,
+                zorder=3,
+            )
+
+        means = (
+            group.groupby("ell", sort=True)[
+                "max_time_max_string_error"
+            ]
+            .mean()
+            .sort_index()
+        )
+        ax.plot(
+            means.index.to_numpy(dtype=int),
+            means.to_numpy(dtype=float),
+            linewidth=2.8,
             color=color,
-            label=algorithm,
+            zorder=4,
+        )
+        mean_handles.append(
+            Line2D(
+                [0],
+                [0],
+                color=color,
+                linewidth=2.8,
+                label=str(algorithm),
+            )
         )
 
-    ax.axvline(k, linestyle="--", linewidth=1)
-    ax.set_xticks(sorted(summary["ell"].unique()))
+    if np.all(all_values > 0):
+        ax.set_yscale("log")
+        scale_note = " (log scale)"
+    else:
+        positive = all_values[all_values > 0]
+        linthresh = float(positive.min() / 10) if positive.size else 1e-6
+        ax.set_yscale("symlog", linthresh=linthresh)
+        scale_note = " (symmetric log scale)"
+
+    ax.set_xticks(all_ell_values)
+    ax.set_xlim(
+        min(all_ell_values) - 0.6,
+        max(all_ell_values) + 0.6,
+    )
     ax.set_xlabel(r"String length $\ell$")
-    ax.set_ylabel("Normalized error (ours and debiased)")
-    if raw_ax is not None and raw_mode is not None:
-        raw_ax.set_ylabel(
-            raw_error_axis_label(raw_mode),
-            color=BUN_RAW_COLOR,
-        )
-        raw_ax.tick_params(axis="y", colors=BUN_RAW_COLOR)
-        raw_ax.spines["right"].set_color(BUN_RAW_COLOR)
-        raw_ax.set_ylim(bottom=0.0)
+    ax.set_ylabel(f"Normalized error{scale_note}")
     ax.set_title(
-        "Trial Variability of Worst-Case Error\n"
-        r"Mean $\pm$ one SD across trials after max over $t$ and strings $s$"
+        "Trial Distributions of Worst-Case Error\n"
+        f"{min(trial_counts)} trial trajectories per algorithm; "
+        "darker regions contain more trials"
+    )
+    mean_handles.append(
+        Line2D(
+            [0],
+            [0],
+            color="0.35",
+            marker="o",
+            markersize=3.5,
+            linewidth=1.0,
+            alpha=0.55,
+            label="Trials (dots jittered in x; darkness = density)",
+        )
+    )
+    ax.legend(
+        handles=mean_handles,
+        loc="best",
+        frameon=False,
+    )
+    ax.grid(True, which="both", linewidth=0.5, alpha=0.30)
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    output = config.OUTPUT_DIR / config.TRIAL_VARIABILITY_ERROR_FIGURE
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_trial_strip_chart(
+    trials: pd.DataFrame,
+    k: int,
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Plot every trial as a point, dodged by mechanism at each length."""
+
+    mechanisms = ordered_trial_mechanisms(trials, "Trial strip chart")
+    all_ell_values = sorted(trials["ell"].astype(int).unique())
+    all_values = trials["max_time_max_string_error"].to_numpy(
+        dtype=float
+    )
+    if not np.all(np.isfinite(all_values)) or np.any(all_values < 0):
+        raise ValueError("Normalized errors must be finite and nonnegative")
+
+    offsets = (
+        np.linspace(-0.24, 0.24, len(mechanisms))
+        if len(mechanisms) > 1
+        else np.array([0.0])
+    )
+    jitter_rng = np.random.default_rng(271828)
+    fig, ax = plt.subplots(figsize=(9.0, 5.8))
+    algorithm_handles = []
+
+    for offset, ((algorithm, mode), group) in zip(offsets, mechanisms):
+        color = algorithm_color(str(algorithm))
+        ell = group["ell"].to_numpy(dtype=float)
+        error = group["max_time_max_string_error"].to_numpy(dtype=float)
+        x = ell + offset + jitter_rng.uniform(-0.055, 0.055, len(group))
+        ax.scatter(
+            x,
+            error,
+            s=11,
+            color=color,
+            alpha=0.32,
+            linewidths=0,
+            zorder=2,
+        )
+
+        means = (
+            group.groupby("ell", sort=True)[
+                "max_time_max_string_error"
+            ]
+            .mean()
+            .sort_index()
+        )
+        mean_x = means.index.to_numpy(dtype=float) + offset
+        ax.hlines(
+            means.to_numpy(dtype=float),
+            mean_x - 0.065,
+            mean_x + 0.065,
+            color=color,
+            linewidth=2.6,
+            zorder=4,
+        )
+        ax.plot(
+            mean_x,
+            means.to_numpy(dtype=float),
+            color=color,
+            linewidth=2.2,
+            zorder=3,
+        )
+        algorithm_handles.append(
+            Line2D(
+                [0],
+                [0],
+                color=color,
+                marker="o",
+                linewidth=2.2,
+                markersize=5,
+                label=str(algorithm),
+            )
+        )
+
+    if np.all(all_values > 0):
+        ax.set_yscale("log")
+        scale_note = " (log scale)"
+    else:
+        positive = all_values[all_values > 0]
+        linthresh = float(positive.min() / 10) if positive.size else 1e-6
+        ax.set_yscale("symlog", linthresh=linthresh)
+        scale_note = " (symmetric log scale)"
+
+    algorithm_handles.append(
+        Line2D(
+            [0],
+            [0],
+            color="0.25",
+            linewidth=2.6,
+            label="Trial mean",
+        )
+    )
+    ax.set_xticks(all_ell_values)
+    ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
+    ax.set_xlabel(r"String length $\ell$")
+    ax.set_ylabel(f"Normalized error{scale_note}")
+    ax.set_title(
+        "Strip Chart of Per-Trial Worst-Case Error\n"
+        r"Each point is one trial after max over $t$ and strings $s$; "
+        "solid lines connect means"
+    )
+    ax.legend(handles=algorithm_handles, loc="best", frameon=False)
+    ax.grid(True, which="both", linewidth=0.5, alpha=0.30)
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    output = config.OUTPUT_DIR / config.TRIAL_STRIP_ERROR_FIGURE
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_trial_violin(
+    trials: pd.DataFrame,
+    k: int,
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Plot trial densities as dodged violins on a shared error scale."""
+
+    mechanisms = ordered_trial_mechanisms(trials, "Trial violin plot")
+    all_ell_values = sorted(trials["ell"].astype(int).unique())
+    all_values = trials["max_time_max_string_error"].to_numpy(
+        dtype=float
+    )
+    if not np.all(np.isfinite(all_values)) or np.any(all_values < 0):
+        raise ValueError("Normalized errors must be finite and nonnegative")
+
+    use_log = bool(np.all(all_values > 0))
+    plotted_all_values = np.log10(all_values) if use_log else all_values
+    offsets = (
+        np.linspace(-0.24, 0.24, len(mechanisms))
+        if len(mechanisms) > 1
+        else np.array([0.0])
+    )
+    fig, ax = plt.subplots(figsize=(9.0, 5.8))
+    algorithm_handles = []
+
+    for offset, ((algorithm, mode), group) in zip(offsets, mechanisms):
+        color = algorithm_color(str(algorithm))
+        mean_positions = []
+        plotted_means = []
+        for ell, ell_group in group.groupby("ell", sort=True):
+            values = ell_group[
+                "max_time_max_string_error"
+            ].to_numpy(dtype=float)
+            plotted_values = np.log10(values) if use_log else values
+            position = float(ell) + offset
+            if np.unique(plotted_values).size >= 2:
+                parts = ax.violinplot(
+                    [plotted_values],
+                    positions=[position],
+                    widths=0.20,
+                    showmeans=False,
+                    showmedians=False,
+                    showextrema=False,
+                    bw_method="scott",
+                )
+                for body in parts["bodies"]:
+                    body.set_facecolor(color)
+                    body.set_edgecolor(color)
+                    body.set_alpha(0.38)
+                    body.set_linewidth(0.9)
+                    body.set_zorder(2)
+            else:
+                ax.hlines(
+                    plotted_values[0],
+                    position - 0.10,
+                    position + 0.10,
+                    color=color,
+                    linewidth=1.2,
+                    zorder=2,
+                )
+
+            mean = float(values.mean())
+            plotted_mean = np.log10(mean) if use_log else mean
+            mean_positions.append(position)
+            plotted_means.append(plotted_mean)
+            ax.hlines(
+                plotted_mean,
+                position - 0.075,
+                position + 0.075,
+                color=color,
+                linewidth=2.4,
+                zorder=4,
+            )
+
+        ax.plot(
+            mean_positions,
+            plotted_means,
+            color=color,
+            linewidth=2.2,
+            zorder=3,
+        )
+
+        algorithm_handles.append(
+            Line2D(
+                [0],
+                [0],
+                color=color,
+                linewidth=5,
+                alpha=0.55,
+                label=str(algorithm),
+            )
+        )
+
+    if use_log:
+        min_exponent = int(np.floor(plotted_all_values.min()))
+        max_exponent = int(np.ceil(plotted_all_values.max()))
+        exponents = np.arange(min_exponent, max_exponent + 1)
+        ax.set_yticks(
+            exponents,
+            labels=[rf"$10^{{{value}}}$" for value in exponents],
+        )
+        ax.set_ylim(
+            plotted_all_values.min() - 0.12,
+            plotted_all_values.max() + 0.12,
+        )
+        scale_note = " (log scale)"
+    else:
+        positive = all_values[all_values > 0]
+        linthresh = float(positive.min() / 10) if positive.size else 1e-6
+        ax.set_yscale("symlog", linthresh=linthresh)
+        scale_note = " (symmetric log scale)"
+
+    algorithm_handles.append(
+        Line2D(
+            [0],
+            [0],
+            color="0.25",
+            linewidth=2.4,
+            label="Trial mean",
+        )
+    )
+    ax.set_xticks(all_ell_values)
+    ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
+    ax.set_xlabel(r"String length $\ell$")
+    ax.set_ylabel(f"Normalized error{scale_note}")
+    ax.set_title(
+        "Violin Plot of Per-Trial Worst-Case Error\n"
+        "Violin width shows trial density; solid lines connect means"
+    )
+    ax.legend(handles=algorithm_handles, loc="best", frameon=False)
+    ax.grid(True, axis="y", linewidth=0.5, alpha=0.30)
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    output = config.OUTPUT_DIR / config.TRIAL_VIOLIN_ERROR_FIGURE
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_trial_percentile_band(
+    trials: pd.DataFrame,
+    k: int,
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Plot trial means with empirical 5th--95th percentile envelopes."""
+
+    mechanisms = ordered_trial_mechanisms(
+        trials, "Trial percentile-band plot"
+    )
+    all_ell_values = sorted(trials["ell"].astype(int).unique())
+    all_values = trials["max_time_max_string_error"].to_numpy(
+        dtype=float
+    )
+    if not np.all(np.isfinite(all_values)) or np.any(all_values < 0):
+        raise ValueError("Normalized errors must be finite and nonnegative")
+
+    fig, ax = plt.subplots(figsize=(9.0, 5.8))
+    algorithm_handles = []
+    percentile_bands = [
+        (0.05, 0.95, 0.05),
+        (0.10, 0.90, 0.12),
+        (0.20, 0.80, 0.22),
+        (0.30, 0.70, 0.38),
+        (0.40, 0.60, 0.72),
+    ]
+    for (algorithm, mode), group in mechanisms:
+        color = algorithm_color(str(algorithm))
+        grouped = group.groupby("ell", sort=True)[
+            "max_time_max_string_error"
+        ]
+        ell = np.array(sorted(grouped.groups), dtype=int)
+        means = grouped.mean().reindex(ell).to_numpy(dtype=float)
+        for lower_q, upper_q, alpha in percentile_bands:
+            lower = (
+                grouped.quantile(lower_q)
+                .reindex(ell)
+                .to_numpy(dtype=float)
+            )
+            upper = (
+                grouped.quantile(upper_q)
+                .reindex(ell)
+                .to_numpy(dtype=float)
+            )
+            ax.fill_between(
+                ell,
+                lower,
+                upper,
+                color=color,
+                alpha=alpha,
+                linewidth=0,
+                zorder=1,
+            )
+        ax.plot(
+            ell,
+            means,
+            color=color,
+            linewidth=2.4,
+            zorder=3,
+        )
+        algorithm_handles.append(
+            Line2D(
+                [0],
+                [0],
+                color=color,
+                linewidth=2.4,
+                label=str(algorithm),
+            )
+        )
+
+    if np.all(all_values > 0):
+        ax.set_yscale("log")
+        scale_note = " (log scale)"
+    else:
+        positive = all_values[all_values > 0]
+        linthresh = float(positive.min() / 10) if positive.size else 1e-6
+        ax.set_yscale("symlog", linthresh=linthresh)
+        scale_note = " (symmetric log scale)"
+
+    algorithm_handles.append(
+        Line2D(
+            [0],
+            [0],
+            color="0.35",
+            linewidth=8,
+            alpha=0.75,
+            label="5th--95th percentile fan (darker = more central)",
+        )
+    )
+    ax.set_xticks(all_ell_values)
+    ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
+    ax.set_xlabel(r"String length $\ell$")
+    ax.set_ylabel(f"Normalized error{scale_note}")
+    ax.set_title(
+        "Mean Worst-Case Error with Trial Percentile Fan\n"
+        "Outer band spans 5th--95th percentiles; shading darkens inward"
+    )
+    ax.legend(handles=algorithm_handles, loc="best", frameon=False)
+    ax.grid(
+        True,
+        which="major",
+        linestyle=(0, (1, 3)),
+        linewidth=0.7,
+        color="0.35",
+        alpha=0.65,
     )
     fig.text(
         0.5,
@@ -248,16 +731,10 @@ def plot_trial_variability(
         ha="center",
         fontsize=9,
     )
-    ax.grid(True, linewidth=0.5, alpha=0.35)
-    handles, labels = ax.get_legend_handles_labels()
-    if raw_ax is not None:
-        raw_handles, raw_labels = raw_ax.get_legend_handles_labels()
-        handles += raw_handles
-        labels += raw_labels
-    ax.legend(handles, labels, frameon=False)
-    ax.set_ylim(bottom=0.0)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    output = config.OUTPUT_DIR / config.TRIAL_VARIABILITY_ERROR_FIGURE
+    output = (
+        config.OUTPUT_DIR / config.TRIAL_PERCENTILE_BAND_ERROR_FIGURE
+    )
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -526,7 +1003,25 @@ def run_error_experiment(data, n_users, horizon, ell_values, compute_trial_max, 
             )
     if config.EVALUATE_TRIAL_VARIABILITY:
         plot_trial_variability(
-            trial_variability_summary,
+            error_by_length_trials,
+            config.K,
+            horizon,
+            n_users,
+        )
+        plot_trial_strip_chart(
+            error_by_length_trials,
+            config.K,
+            horizon,
+            n_users,
+        )
+        plot_trial_violin(
+            error_by_length_trials,
+            config.K,
+            horizon,
+            n_users,
+        )
+        plot_trial_percentile_band(
+            error_by_length_trials,
             config.K,
             horizon,
             n_users,

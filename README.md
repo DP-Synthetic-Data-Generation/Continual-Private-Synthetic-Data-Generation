@@ -279,7 +279,7 @@ materialized array with one user per row and one time step per column.
 | `EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS` | Enable average over trials, maximum over time, and average over strings |
 | `EVALUATE_ALL_AVERAGE` | Enable average over trials, times, and strings |
 | `EVALUATE_WORST_CASE_OVER_TIME` | Enable the time plot maximizing over trials, lengths, and strings |
-| `EVALUATE_TRIAL_VARIABILITY` | Enable the mean and one-standard-deviation band for per-trial worst cases |
+| `EVALUATE_TRIAL_VARIABILITY` | Enable trajectory-density, strip, violin, and percentile-band plots of per-trial worst-case errors |
 
 For either mechanism, the reported conversion from $\rho$-zCDP is
 
@@ -302,11 +302,14 @@ Running `main.py` produces:
 | `error_average_trials_max_time_average_strings_vs_string_length.png` | Average over trials of the maximum-time, average-string error |
 | `error_all_average_vs_string_length.png` | Average over trials, times, and strings |
 | `error_worst_case_over_time.png` | At each time, maximum over trials, lengths, and strings |
-| `error_trial_variability_vs_string_length.png` | Trial mean and one-standard-deviation band after maximizing over times and strings |
+| `error_trial_variability_vs_string_length.png` | Per-trial distributions after maximizing over times and strings |
+| `error_trial_strip_vs_string_length.png` | Strip chart with one point per trial and dodged algorithm groups |
+| `error_trial_violin_vs_string_length.png` | Violin densities with dodged algorithm groups |
+| `error_trial_percentile_band_vs_string_length.png` | Mean curves with shaded 5th--95th percentile trial envelopes |
 | `padding_results.csv` | Per-bin and total padding calculations |
 | `error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `error_by_length_summary.csv` | Combined data for enabled length-based figures |
-| `error_trial_variability_summary.csv` | Mean, variance, standard deviation, and plotted band by mechanism and length |
+| `error_trial_variability_summary.csv` | Mean, variance, standard deviation, quantiles, and range by mechanism and length |
 | `worst_case_error_over_time_trials.csv` | Per-trial maxima over lengths and strings at each time |
 | `worst_case_error_over_time_summary.csv` | Maxima over trials for the time figure |
 | `mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
@@ -388,8 +391,28 @@ Let $R$ be the number of successful trials. The supported definitions are:
    \mu_\ell=\frac1R\sum_r M_{r,\ell}.
    \]
 
-   The solid line is $\mu_\ell$. The shaded region is
-   $\mu_\ell\pm\sigma_\ell$, clipped below at zero, where
+   Each translucent line follows one successful trial across string lengths,
+   and overlapping trajectories become darker where the trial density is
+   higher. Small trial markers are jittered horizontally so tightly
+   concentrated distributions remain visible without changing their error
+   values. A bold solid line shows $\mu_\ell$ for each algorithm. All algorithms
+   appear together on one shared logarithmic y-axis (or symmetric-log axis if a
+   zero occurs), so both their error magnitudes and trial distributions can be
+   compared directly.
+
+   The accompanying strip chart shows every $M_{r,\ell}$ as a point, with the
+   algorithms slightly offset around each integer $\ell$. The violin chart uses
+   the same offsets and estimates density on the log-error scale. Both plots use
+   solid colored lines to connect $\mu_\ell$ across lengths, with a short bar at
+   each mean, and retain the common y-scale across all three algorithms.
+
+   The percentile-band figure plots the same mean curves over a nested empirical
+   percentile fan. The outer band spans the 5th--95th percentiles, with
+   progressively darker 10--90, 20--80, 30--70, and 40--60 bands toward the
+   center. This avoids a distributional normality assumption; the darkness
+   represents percentile centrality rather than a kernel-density estimate.
+
+   The supporting CSV also reports the population variance
 
    \[
    \sigma_\ell^2=\frac1R\sum_r(M_{r,\ell}-\mu_\ell)^2.

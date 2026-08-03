@@ -391,7 +391,7 @@ def summarize_error_by_length(
 def summarize_trial_variability(
     frame: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Summarize per-trial worst-case error by length as mean plus/minus one SD."""
+    """Summarize moments and quantiles of per-trial worst-case error."""
 
     columns = [
         "definition",
@@ -403,8 +403,13 @@ def summarize_trial_variability(
         "mean_normalized_error",
         "trial_variance",
         "trial_standard_deviation",
-        "band_lower",
-        "band_upper",
+        "minimum_normalized_error",
+        "q05_normalized_error",
+        "q25_normalized_error",
+        "median_normalized_error",
+        "q75_normalized_error",
+        "q95_normalized_error",
+        "maximum_normalized_error",
     ]
     if frame.empty:
         return pd.DataFrame(columns=columns)
@@ -424,6 +429,10 @@ def summarize_trial_variability(
         mean = float(values.mean())
         variance = float(values.var(ddof=0))
         standard_deviation = math.sqrt(variance)
+        quantiles = np.quantile(
+            values,
+            [0.05, 0.25, 0.50, 0.75, 0.95],
+        )
         rows.append(
             {
                 "definition": TRIAL_VARIABILITY,
@@ -435,8 +444,13 @@ def summarize_trial_variability(
                 "mean_normalized_error": mean,
                 "trial_variance": variance,
                 "trial_standard_deviation": standard_deviation,
-                "band_lower": max(0.0, mean - standard_deviation),
-                "band_upper": mean + standard_deviation,
+                "minimum_normalized_error": float(values.min()),
+                "q05_normalized_error": float(quantiles[0]),
+                "q25_normalized_error": float(quantiles[1]),
+                "median_normalized_error": float(quantiles[2]),
+                "q75_normalized_error": float(quantiles[3]),
+                "q95_normalized_error": float(quantiles[4]),
+                "maximum_normalized_error": float(values.max()),
             }
         )
 

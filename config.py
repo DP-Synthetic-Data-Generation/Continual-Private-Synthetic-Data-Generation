@@ -49,7 +49,7 @@ ELL_VALUES = None
 RHO = 0.05       # Total zCDP privacy budget.
 BETA = 0.05      # Failure probability in the padding guarantee.
 DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
-N_TRIALS = 50     # Independent runs; Bun et al. use 1000.
+N_TRIALS = 250    # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
 # Bun fixed-window padding per length-K bin:
@@ -71,13 +71,37 @@ INCLUDE_RAW_BASELINE = True
 RAW_BASELINE_ESTIMAND = "normalized-count"
 # Valid choices: "normalized-count" or "paper-proportion".
 
-# Each switch controls one error summary and figure over times K through T.
-EVALUATE_ALL_MAX = True  # Maximum over trials, times, and strings.
-EVALUATE_AVERAGE_TRIALS_REST_MAX = True  # Trial-average of within-trial maxima.
-EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True  # Average strings first.
-EVALUATE_ALL_AVERAGE = True  # Average over trials, times, and strings.
-EVALUATE_WORST_CASE_OVER_TIME = True  # Per-time maximum over trials and queries.
-EVALUATE_TRIAL_VARIABILITY = True  # Mean +/- one SD of per-trial worst cases.
+# Each switch controls one error summary and figure over times t = K,...,T.
+# For a successful trial r, time t, and length-ell string s, let
+#   e[r,t,s] = |estimated_count[r,t,s] - true_count[t,s]| / n.
+# estimated_count is the released count for Algorithm 1, the padded count for
+# the raw baseline, and the padding-subtracted count for the debiased baseline.
+# Here R is the number of successful trials and s ranges over {0,1}^ell.
+# For the paper-proportion raw baseline only, e[r,t,s] is instead
+#   |released_padded_count[r,t,s] / n_star - true_count[t,s] / n|.
+
+# E_ell = max_{1<=r<=R} max_{K<=t<=T} max_{s in {0,1}^ell} e[r,t,s].
+EVALUATE_ALL_MAX = True
+
+# E_ell = (1/R) sum_{r=1}^R max_{K<=t<=T}
+#         max_{s in {0,1}^ell} e[r,t,s].
+EVALUATE_AVERAGE_TRIALS_REST_MAX = True
+
+# E_ell = (1/R) sum_{r=1}^R max_{K<=t<=T}
+#         ((1/2^ell) sum_{s in {0,1}^ell} e[r,t,s]).
+EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True
+
+# E_ell = (1/(R*(T-K+1)*2^ell)) sum_{r=1}^R sum_{t=K}^T
+#         sum_{s in {0,1}^ell} e[r,t,s].
+EVALUATE_ALL_AVERAGE = True
+
+# E_t = max_{1<=r<=R} max_{ell in ELL_VALUES}
+#       max_{s in {0,1}^ell} e[r,t,s].
+EVALUATE_WORST_CASE_OVER_TIME = True
+
+# M[r,ell] = max_{K<=t<=T} max_{s in {0,1}^ell} e[r,t,s]; the plots show
+# the distribution of M[r,ell] across successful trials r.
+EVALUATE_TRIAL_VARIABILITY = True
 
 # ---------------------------------------------------------------------------
 # Results are separated by dataset mode under OUTPUT_ROOT.
@@ -96,6 +120,11 @@ ALL_AVERAGE_ERROR_FIGURE = "error_all_average_vs_string_length.png"
 WORST_CASE_OVER_TIME_ERROR_FIGURE = "error_worst_case_over_time.png"
 TRIAL_VARIABILITY_ERROR_FIGURE = (
     "error_trial_variability_vs_string_length.png"
+)
+TRIAL_STRIP_ERROR_FIGURE = "error_trial_strip_vs_string_length.png"
+TRIAL_VIOLIN_ERROR_FIGURE = "error_trial_violin_vs_string_length.png"
+TRIAL_PERCENTILE_BAND_ERROR_FIGURE = (
+    "error_trial_percentile_band_vs_string_length.png"
 )
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.

@@ -117,10 +117,25 @@ class ErrorDefinitionTests(unittest.TestCase):
             ell_one_variability["trial_standard_deviation"], 0.05
         )
         self.assertAlmostEqual(
-            ell_one_variability["band_lower"], 0.10
+            ell_one_variability["minimum_normalized_error"], 0.10
         )
         self.assertAlmostEqual(
-            ell_one_variability["band_upper"], 0.20
+            ell_one_variability["q05_normalized_error"], 0.105
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["q25_normalized_error"], 0.125
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["median_normalized_error"], 0.15
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["q75_normalized_error"], 0.175
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["q95_normalized_error"], 0.195
+        )
+        self.assertAlmostEqual(
+            ell_one_variability["maximum_normalized_error"], 0.20
         )
         self.assertEqual(
             ell_one_variability["successful_trials"], 2
