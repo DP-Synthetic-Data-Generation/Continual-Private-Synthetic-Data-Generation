@@ -271,13 +271,20 @@ materialized array with one user per row and one time step per column.
 | `DELTA` | Used only to report the equivalent $(\epsilon,\delta)$-DP value |
 | `N_TRIALS` | Independent repetitions |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
-| `INCLUDE_RAW_BASELINE` | Include the raw Bun baseline selected below |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `MAX_USERS` | Optional reproducible user subsample |
 | `EVALUATE_AVERAGE_TRIALS_REST_MAX` | Enable average over trials after maximizing over times and strings |
 | `EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS` | Enable average over trials, maximum over time, and average over strings |
 | `EVALUATE_ALL_AVERAGE` | Enable average over trials, times, and strings |
 | `EVALUATE_TRIAL_VARIABILITY` | Enable strip and violin plots for both per-trial error statistics described below |
+| `PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE` | Vertical scale for ours vs. private synopsis figures; `False` is linear and `True` is log |
+| `PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE` | Vertical scale for ours vs. private synthetic dataset figures; `False` is linear and `True` is log |
+| `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of mean string error across trials |
+| `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
+
+Linear is the default scale and is not repeated in the y-axis label. When a
+pair's scale switch is `True`, the label states that the scale is logarithmic;
+symmetric-log is used and identified if the plotted errors include zero.
 
 For either mechanism, the reported conversion from $\rho$-zCDP is
 
@@ -295,21 +302,28 @@ Running `main.py` produces:
 Figures are saved directly under `outputs/<mode>/`. CSV files are saved under
 `outputs/<mode>/csv/` (for example, `outputs/demo/csv/`). Every figure footer
 reports $k$, $T$, $n$, the configured number of trials, $\rho$, and $\beta$.
+Every error metric produces two separate figures. In the filenames below,
+`<comparison>` is either `ours_vs_private_synopsis` or
+`ours_vs_private_synthetic_data`; no error figure combines all three modes.
+The title above each error plot is its exact aggregation formula, while the
+y-axis uses a short verbal description of the plotted error.
 
 | File | Contents |
 |---|---|
 | `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins |
-| `error_average_trials_rest_max_vs_string_length.png` | Mean across trials after maximizing within each trial over times and strings |
-| `error_average_trials_max_time_average_strings_vs_string_length.png` | Mean across trials after averaging strings and maximizing over time within each trial |
-| `error_all_average_vs_string_length.png` | Mean absolute error across trials, times, and strings |
-| `error_trial_strip_vs_string_length.png` | Strip plot of each trial's maximum over times and strings |
-| `error_trial_violin_vs_string_length.png` | Violin plot of each trial's maximum over times and strings |
-| `error_average_time_max_string_trial_strip_vs_string_length.png` | Strip plot of each trial's time-average after maximizing over strings |
-| `error_average_time_max_string_trial_violin_vs_string_length.png` | Violin plot of each trial's time-average after maximizing over strings |
+| `error_average_trials_rest_max_vs_string_length_<comparison>.png` | Mean across trials after maximizing within each trial over times and strings |
+| `error_average_trials_max_time_average_strings_vs_string_length_<comparison>.png` | Mean across trials after averaging strings and maximizing over time within each trial |
+| `error_all_average_vs_string_length_<comparison>.png` | Mean absolute error across trials, times, and strings |
+| `error_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's maximum over times and strings |
+| `error_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's maximum over times and strings |
+| `error_average_time_max_string_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's time-average after maximizing over strings |
+| `error_average_time_max_string_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's time-average after maximizing over strings |
+| `error_average_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin at every time for one selected string length |
 | `csv/padding_results.csv` | Per-bin and total padding calculations |
 | `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
+| `csv/error_average_string_by_time_trials.csv` | Per-trial mean string error at each time and selected string length |
 | `csv/mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
 | `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
 
@@ -402,6 +416,23 @@ individual trial values:
    \[
    (\sigma^A_\ell)^2=\frac1R\sum_r(A_{r,\ell}-\mu^A_\ell)^2.
    \]
+
+5. **Trial variability over time**
+
+   For each selected string length, the time-indexed violin plots use one value
+   per successful trial at every comparable time:
+
+   \[
+   B_{r,t,\ell}=\frac1{2^\ell}
+   \sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   \]
+
+   The x-axis is $t$, and each violin is the across-trial distribution of
+   $B_{r,t,\ell}$. Solid lines connect the means across trials. By default,
+   representative beginning, middle, and end lengths are selected independently
+   of `ELL_VALUES`; for $k=16$, these are $\ell\in\{3,8,15\}$. Set
+   `TIME_VARIABILITY_ELL_VALUES` to choose different lengths explicitly. As in
+   every comparison, the displayed time range is $t=k,\ldots,T$.
 
 All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
 implementation does not release comparable suffix histograms before $t=k$.

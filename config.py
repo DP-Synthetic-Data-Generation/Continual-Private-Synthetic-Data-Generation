@@ -48,7 +48,7 @@ ELL_VALUES = None
 RHO = 0.05       # Total zCDP privacy budget.
 BETA = 0.05      # Failure probability in the padding guarantee.
 DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
-N_TRIALS = 250    # Independent runs; Bun et al. use 1000.
+N_TRIALS = 50    # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
 # Bun fixed-window padding per length-K bin:
@@ -61,12 +61,11 @@ FIXED_PADDING_PER_BIN = None
 # Window sizes included in the padding plot; values above HORIZON are skipped.
 PADDING_K_VALUES = list(range(1, 17))
 
-# Include padding-inclusive Bun counts in the shared normalized-error plots.
+# Padding-inclusive Bun counts are included in the pairwise error plots.
 # This uses |released padded count - true count| / n, so every plotted
 # mechanism has the same original-population denominator. Bun et al.'s
 # paper instead studies |p/n* - C/n| for the raw synthetic-data proportions;
 # select "paper-proportion" below to evaluate that distinct estimand instead.
-INCLUDE_RAW_BASELINE = True
 RAW_BASELINE_ESTIMAND = "normalized-count"
 # Valid choices: "normalized-count" or "paper-proportion".
 
@@ -97,6 +96,17 @@ EVALUATE_ALL_AVERAGE = True
 #   A[r,ell] = (1/(T-K+1)) sum_{t=K}^T max_{s in {0,1}^ell} e[r,t,s].
 EVALUATE_TRIAL_VARIABILITY = True
 
+# Vertical scale for the two pairwise error-plot families. False uses the
+# default linear axis. True uses log, or symmetric-log if an error is zero.
+PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE = False
+PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = True
+
+# At each selected ell and time t, show the across-trial distribution of the
+# error averaged over all length-ell strings. None chooses representative
+# beginning/middle/end lengths; for K=16 this gives [3, 8, 15].
+EVALUATE_TIME_VARIABILITY = True
+TIME_VARIABILITY_ELL_VALUES = None
+
 # ---------------------------------------------------------------------------
 # Results are separated by dataset mode under OUTPUT_ROOT.
 # ---------------------------------------------------------------------------
@@ -122,6 +132,9 @@ AVERAGE_TIME_MAX_STRING_TRIAL_STRIP_FIGURE = (
 )
 AVERAGE_TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE = (
     "error_average_time_max_string_trial_violin_vs_string_length.png"
+)
+TIME_AVERAGE_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE = (
+    "error_average_string_trial_violin_ell_{ell}_vs_time.png"
 )
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.

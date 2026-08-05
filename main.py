@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from numbers import Integral
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,7 @@ from metrics import (
     ALL_AVERAGE,
     AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
+    TIME_VARIABILITY,
     TRIAL_VARIABILITY,
     evaluate_error_metrics,
     padding_per_bin,
@@ -30,16 +32,43 @@ from metrics import (
 OUR_COLOR = "tab:orange"
 BUN_COLOR = "tab:blue"
 BUN_RAW_COLOR = "tab:cyan"
+ERROR_PLOT_TITLE_PAD = 16
 RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
     "paper-proportion": "bun-raw-proportion",
 }
-RAW_ERROR_MODES = frozenset(RAW_BASELINE_MODES.values())
+
+# The normalized-count padding-inclusive baseline shares the left axis with
+# ours. Only the optional paper-proportion estimand needs a separate scale.
+RAW_ERROR_MODES = frozenset({"bun-raw-proportion"})
+
+AVERAGE_TRIALS_REST_MAX_FORMULA = (
+    r"$\text{avg}_{r\in\text{trials}}\,"
+    r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+)
+AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_FORMULA = (
+    r"$\text{avg}_{r\in\text{trials}}\,\max_{k\leq t\leq T}\,"
+    r"\text{avg}_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+)
+ALL_AVERAGE_FORMULA = (
+    r"$\text{avg}_{r\in\text{trials}}\,"
+    r"\text{avg}_{k\leq t\leq T}\,"
+    r"\text{avg}_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+)
+MAX_TIME_MAX_STRING_FORMULA = (
+    r"$M_{r,\ell}=\max_{k\leq t\leq T}"
+    r"\max_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+)
+AVERAGE_TIME_MAX_STRING_FORMULA = (
+    r"$A_{r,\ell}=\text{avg}_{k\leq t\leq T}\,"
+    r"\max_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+)
 
 
 @dataclass(frozen=True)
 class ExperimentModes:
     ell_values: list[int]
+    time_variability_ell_values: list[int]
     enabled_definitions: dict[str, bool]
     compute_max_time_max_string: bool
     compute_average_time_max_string: bool
@@ -70,6 +99,16 @@ class TrialPlotSpec:
     violin_filename: str
 
 
+@dataclass(frozen=True)
+class PairwiseComparison:
+    """One required two-mechanism comparison used by every error plot."""
+
+    key: str
+    modes: tuple[str, str]
+    caption: str
+    use_log_scale: bool
+
+
 def algorithm_color(label: str) -> str:
     """Return a stable color for each mechanism across all figures."""
     if label.startswith("Algorithm 1"):
@@ -89,6 +128,130 @@ def raw_error_axis_label(mode: str) -> str:
     if mode == "bun-raw-proportion":
         return "raw proportion error"
     return "normalized error (padding included)"
+
+
+def pairwise_comparisons() -> tuple[PairwiseComparison, PairwiseComparison]:
+    """Return the two canonical comparisons for every error metric."""
+    raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
+    raw_caption = (
+        "Ours vs. private synthetic dataset"
+        if raw_mode == "bun-raw"
+        else "Ours vs. private synthetic dataset (raw proportions)"
+    )
+    return (
+        PairwiseComparison(
+            key="ours_vs_private_synopsis",
+            modes=("ours", "bun-debiased"),
+            caption="Ours vs. private synopsis",
+            use_log_scale=config.PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE,
+        ),
+        PairwiseComparison(
+            key="ours_vs_private_synthetic_data",
+            modes=("ours", raw_mode),
+            caption=raw_caption,
+            use_log_scale=(
+                config.PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE
+            ),
+        ),
+    )
+
+
+def pairwise_comparison_frames(
+    frame: pd.DataFrame,
+) -> list[tuple[PairwiseComparison, pd.DataFrame]]:
+    """Split metric data into the two canonical comparison pairs."""
+    if "mode" not in frame.columns:
+        raise ValueError("Pairwise comparison data is missing column: mode")
+
+    available_modes = set(frame["mode"].astype(str))
+    result: list[tuple[PairwiseComparison, pd.DataFrame]] = []
+    for comparison in pairwise_comparisons():
+        missing = set(comparison.modes).difference(available_modes)
+        if missing:
+            raise ValueError(
+                f"Cannot plot {comparison.caption}: missing mode(s) "
+                + ", ".join(sorted(missing))
+            )
+        selected = frame.loc[frame["mode"].isin(comparison.modes)].copy()
+        result.append((comparison, selected))
+    return result
+
+
+def time_average_string_formula(ell: int) -> str:
+    """Return the exact per-trial error formula for a fixed length."""
+    return (
+        rf"$B_{{r,t,\ell}}=\text{{avg}}_{{s,\,|s|=\ell}}"
+        rf"|e_{{r,s}}^{{t}}|,\quad \ell={ell}$"
+    )
+
+
+def comparison_filename(
+    filename: str, comparison: PairwiseComparison
+) -> str:
+    """Give each pairwise figure a stable, collision-free filename."""
+    path = Path(filename)
+    return str(
+        path.with_name(f"{path.stem}_{comparison.key}{path.suffix}")
+    )
+
+
+def comparison_trial_plot_spec(
+    spec: TrialPlotSpec, comparison: PairwiseComparison
+) -> TrialPlotSpec:
+    """Apply a canonical comparison caption and suffix to a trial plot."""
+    return TrialPlotSpec(
+        value_column=spec.value_column,
+        y_label=spec.y_label,
+        strip_title=spec.strip_title,
+        violin_title=spec.violin_title,
+        strip_filename=comparison_filename(
+            spec.strip_filename, comparison
+        ),
+        violin_filename=comparison_filename(
+            spec.violin_filename, comparison
+        ),
+    )
+
+
+def comparison_axis_scale(
+    values: np.ndarray, comparison: PairwiseComparison
+) -> str:
+    """Choose the vertical scale configured for one comparison family."""
+    if not comparison.use_log_scale:
+        return "linear"
+    return "log" if np.all(values > 0) else "symlog"
+
+
+def axis_scale_note(scale: str) -> str:
+    """Describe only nondefault vertical scales in an axis label."""
+    if scale == "log":
+        return " (log scale)"
+    if scale == "symlog":
+        return " (symmetric log scale)"
+    return ""
+
+
+def apply_comparison_axis_scale(
+    ax: plt.Axes,
+    values: np.ndarray,
+    comparison: PairwiseComparison,
+) -> str:
+    """Apply a comparison's linear/log policy to a standard plot axis."""
+    scale = comparison_axis_scale(values, comparison)
+    if scale == "log":
+        ax.set_yscale("log")
+    elif scale == "symlog":
+        positive = values[values > 0]
+        linthresh = float(positive.min() / 10) if positive.size else 1e-6
+        ax.set_yscale("symlog", linthresh=linthresh)
+    else:
+        ax.set_ylim(bottom=0.0)
+    return scale
+
+
+def set_error_plot_title(ax: plt.Axes, title: str) -> None:
+    """Set a formula title with consistent separation from the axes."""
+    ax.set_title(title, pad=ERROR_PLOT_TITLE_PAD)
 
 
 def parameter_text(k: int, horizon: int, n_users: int) -> str:
@@ -153,11 +316,14 @@ def plot_error_by_length(
     filename: str,
     horizon: int,
     n_users: int,
+    comparison: PairwiseComparison,
 ) -> None:
     selected = summary.loc[summary["definition"] == definition]
     fig, ax = plt.subplots(figsize=(7.2, 4.8))
     raw_ax = None
     raw_mode = None
+    left_errors = []
+    raw_errors = []
     for algorithm, group in selected.groupby("algorithm", sort=False):
         group = group.sort_values("ell")
         x = group["ell"].to_numpy(dtype=float)
@@ -169,6 +335,9 @@ def plot_error_by_length(
                 raw_ax = ax.twinx()
             plot_ax = raw_ax
             raw_mode = mode
+            raw_errors.append(error)
+        else:
+            left_errors.append(error)
         plot_ax.plot(
             x,
             error,
@@ -182,16 +351,22 @@ def plot_error_by_length(
     ax.axvline(k, linestyle="--", linewidth=1)
     ax.set_xticks(sorted(selected["ell"].unique()))
     ax.set_xlabel(r"String length $\ell$")
-    ax.set_ylabel("Normalized error (ours and debiased)")
+    left_scale = apply_comparison_axis_scale(
+        ax, np.concatenate(left_errors), comparison
+    )
+    ax.set_ylabel(f"Normalized error{axis_scale_note(left_scale)}")
     if raw_ax is not None and raw_mode is not None:
+        raw_scale = apply_comparison_axis_scale(
+            raw_ax, np.concatenate(raw_errors), comparison
+        )
         raw_ax.set_ylabel(
-            raw_error_axis_label(raw_mode),
+            f"{raw_error_axis_label(raw_mode)}"
+            f"{axis_scale_note(raw_scale)}",
             color=BUN_RAW_COLOR,
         )
         raw_ax.tick_params(axis="y", colors=BUN_RAW_COLOR)
         raw_ax.spines["right"].set_color(BUN_RAW_COLOR)
-        raw_ax.set_ylim(bottom=0.0)
-    ax.set_title(title)
+    set_error_plot_title(ax, title)
     fig.text(
         0.5,
         0.01,
@@ -206,7 +381,6 @@ def plot_error_by_length(
         handles += raw_handles
         labels += raw_labels
     ax.legend(handles, labels, frameon=False)
-    ax.set_ylim(bottom=0.0)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = config.OUTPUT_DIR / filename
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
@@ -219,34 +393,17 @@ def trial_plot_specs() -> tuple[TrialPlotSpec, ...]:
     return (
         TrialPlotSpec(
             value_column="max_time_max_string_error",
-            y_label=(
-                r"Per-trial $\max_t\max_{|s|=\ell}|e_{r,t,s}|$"
-            ),
-            strip_title=(
-                "Per-Trial Maximum Error over Time and Strings\n"
-                "Each point is one trial; lines connect means across trials"
-            ),
-            violin_title=(
-                "Trial Distribution of Maximum Error over Time and Strings\n"
-                r"Within each trial: max over $t=k,\ldots,T$ and $|s|=\ell$"
-            ),
+            y_label="Worst-case error per trial",
+            strip_title=MAX_TIME_MAX_STRING_FORMULA,
+            violin_title=MAX_TIME_MAX_STRING_FORMULA,
             strip_filename=config.MAX_TIME_MAX_STRING_TRIAL_STRIP_FIGURE,
             violin_filename=config.MAX_TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE,
         ),
         TrialPlotSpec(
             value_column="average_time_max_string_error",
-            y_label=(
-                r"Per-trial $\mathrm{avg}_t\max_{|s|=\ell}|e_{r,t,s}|$"
-            ),
-            strip_title=(
-                "Per-Trial Time-Average of Maximum String Error\n"
-                r"Each point averages $t=k,\ldots,T$ after max over $|s|=\ell$"
-            ),
-            violin_title=(
-                "Trial Distribution of Time-Averaged Maximum String Error\n"
-                r"Within each trial: avg over $t=k,\ldots,T$ after max over "
-                r"$|s|=\ell$"
-            ),
+            y_label="Time-averaged worst-string error per trial",
+            strip_title=AVERAGE_TIME_MAX_STRING_FORMULA,
+            violin_title=AVERAGE_TIME_MAX_STRING_FORMULA,
             strip_filename=(
                 config.AVERAGE_TIME_MAX_STRING_TRIAL_STRIP_FIGURE
             ),
@@ -257,17 +414,34 @@ def trial_plot_specs() -> tuple[TrialPlotSpec, ...]:
     )
 
 
+def time_variability_ell_values(k: int) -> list[int]:
+    """Return configured or representative lengths for time violin plots."""
+    configured = config.TIME_VARIABILITY_ELL_VALUES
+    if configured is None:
+        if k <= 3:
+            return list(range(1, k + 1))
+        return sorted({max(1, k // 5), max(1, k // 2), k - 1})
+
+    ell_values = sorted({int(value) for value in configured})
+    if not ell_values or ell_values[0] < 1 or ell_values[-1] > k:
+        raise ValueError(
+            "TIME_VARIABILITY_ELL_VALUES must be contained in {1, ..., K}"
+        )
+    return ell_values
+
+
 def ordered_trial_mechanisms(
     trials: pd.DataFrame,
     plot_name: str,
     value_column: str,
+    x_column: str,
 ) -> list[tuple[tuple[object, object], pd.DataFrame]]:
     """Validate trial data and return mechanisms in a stable order."""
     required = {
         "trial",
         "algorithm",
         "mode",
-        "ell",
+        x_column,
         value_column,
     }
     missing = required.difference(trials.columns)
@@ -301,11 +475,12 @@ def plot_trial_strip_chart(
     horizon: int,
     n_users: int,
     spec: TrialPlotSpec,
+    comparison: PairwiseComparison,
 ) -> None:
     """Plot every trial as a point, dodged by mechanism at each length."""
 
     mechanisms = ordered_trial_mechanisms(
-        trials, "Trial strip chart", spec.value_column
+        trials, "Trial strip chart", spec.value_column, "ell"
     )
     all_ell_values = sorted(trials["ell"].astype(int).unique())
     all_values = trials[spec.value_column].to_numpy(dtype=float)
@@ -365,14 +540,8 @@ def plot_trial_strip_chart(
             )
         )
 
-    if np.all(all_values > 0):
-        ax.set_yscale("log")
-        scale_note = " (log scale)"
-    else:
-        positive = all_values[all_values > 0]
-        linthresh = float(positive.min() / 10) if positive.size else 1e-6
-        ax.set_yscale("symlog", linthresh=linthresh)
-        scale_note = " (symmetric log scale)"
+    scale = apply_comparison_axis_scale(ax, all_values, comparison)
+    scale_note = axis_scale_note(scale)
 
     algorithm_handles.append(
         Line2D(
@@ -387,7 +556,7 @@ def plot_trial_strip_chart(
     ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
     ax.set_xlabel(r"String length $\ell$")
     ax.set_ylabel(f"{spec.y_label}{scale_note}")
-    ax.set_title(spec.strip_title)
+    set_error_plot_title(ax, spec.strip_title)
     ax.legend(handles=algorithm_handles, loc="best", frameon=False)
     ax.grid(True, which="both", linewidth=0.5, alpha=0.30)
     fig.text(
@@ -409,19 +578,27 @@ def plot_trial_violin(
     k: int,
     horizon: int,
     n_users: int,
-    spec: TrialPlotSpec,
+    *,
+    x_column: str,
+    value_column: str,
+    x_label: str,
+    y_label: str,
+    title: str,
+    filename: str,
+    comparison: PairwiseComparison,
 ) -> None:
-    """Plot trial densities as dodged violins on a shared error scale."""
+    """Plot trial densities as dodged violins over a chosen x variable."""
 
     mechanisms = ordered_trial_mechanisms(
-        trials, "Trial violin plot", spec.value_column
+        trials, "Trial violin plot", value_column, x_column
     )
-    all_ell_values = sorted(trials["ell"].astype(int).unique())
-    all_values = trials[spec.value_column].to_numpy(dtype=float)
+    all_x_values = sorted(trials[x_column].astype(int).unique())
+    all_values = trials[value_column].to_numpy(dtype=float)
     if not np.all(np.isfinite(all_values)) or np.any(all_values < 0):
         raise ValueError("Normalized errors must be finite and nonnegative")
 
-    use_log = bool(np.all(all_values > 0))
+    scale = comparison_axis_scale(all_values, comparison)
+    use_log = scale == "log"
     plotted_all_values = np.log10(all_values) if use_log else all_values
     offsets = (
         np.linspace(-0.24, 0.24, len(mechanisms))
@@ -435,10 +612,10 @@ def plot_trial_violin(
         color = algorithm_color(str(algorithm))
         mean_positions = []
         plotted_means = []
-        for ell, ell_group in group.groupby("ell", sort=True):
-            values = ell_group[spec.value_column].to_numpy(dtype=float)
+        for x_value, x_group in group.groupby(x_column, sort=True):
+            values = x_group[value_column].to_numpy(dtype=float)
             plotted_values = np.log10(values) if use_log else values
-            position = float(ell) + offset
+            position = float(x_value) + offset
             if np.unique(plotted_values).size >= 2:
                 parts = ax.violinplot(
                     [plotted_values],
@@ -497,7 +674,7 @@ def plot_trial_violin(
             )
         )
 
-    if use_log:
+    if scale == "log":
         min_exponent = int(np.floor(plotted_all_values.min()))
         max_exponent = int(np.ceil(plotted_all_values.max()))
         exponents = np.arange(min_exponent, max_exponent + 1)
@@ -509,12 +686,15 @@ def plot_trial_violin(
             plotted_all_values.min() - 0.12,
             plotted_all_values.max() + 0.12,
         )
-        scale_note = " (log scale)"
-    else:
+        scale_note = axis_scale_note(scale)
+    elif scale == "symlog":
         positive = all_values[all_values > 0]
         linthresh = float(positive.min() / 10) if positive.size else 1e-6
         ax.set_yscale("symlog", linthresh=linthresh)
-        scale_note = " (symmetric log scale)"
+        scale_note = axis_scale_note(scale)
+    else:
+        ax.set_ylim(bottom=0.0)
+        scale_note = ""
 
     algorithm_handles.append(
         Line2D(
@@ -525,11 +705,11 @@ def plot_trial_violin(
             label="Mean across trials",
         )
     )
-    ax.set_xticks(all_ell_values)
-    ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
-    ax.set_xlabel(r"String length $\ell$")
-    ax.set_ylabel(f"{spec.y_label}{scale_note}")
-    ax.set_title(spec.violin_title)
+    ax.set_xticks(all_x_values)
+    ax.set_xlim(min(all_x_values) - 0.6, max(all_x_values) + 0.6)
+    ax.set_xlabel(x_label)
+    ax.set_ylabel(f"{y_label}{scale_note}")
+    set_error_plot_title(ax, title)
     ax.legend(handles=algorithm_handles, loc="best", frameon=False)
     ax.grid(True, axis="y", linewidth=0.5, alpha=0.30)
     fig.text(
@@ -540,13 +720,49 @@ def plot_trial_violin(
         fontsize=9,
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    output = config.OUTPUT_DIR / spec.violin_filename
+    output = config.OUTPUT_DIR / filename
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
 
+def plot_time_average_string_violin(
+    trials: pd.DataFrame,
+    ell: int,
+    k: int,
+    horizon: int,
+    n_users: int,
+    comparison: PairwiseComparison,
+) -> None:
+    """Plot trial distributions of mean string error at each time."""
+    selected = trials.loc[trials["ell"] == ell]
+    filename = (
+        config.TIME_AVERAGE_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE.format(
+            ell=ell
+        )
+    )
+    plot_trial_violin(
+        selected,
+        k,
+        horizon,
+        n_users,
+        x_column="time",
+        value_column="average_string_error",
+        x_label=r"Time $t$",
+        y_label="Mean string error per trial",
+        title=time_average_string_formula(ell),
+        filename=comparison_filename(filename, comparison),
+        comparison=comparison,
+    )
+
+
 def validate_config():
+    for scale_setting in (
+        "PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE",
+        "PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE",
+    ):
+        if not isinstance(getattr(config, scale_setting), (bool, np.bool_)):
+            raise ValueError(f"{scale_setting} must be boolean")
     if (
         isinstance(config.N_TRIALS, (bool, np.bool_))
         or not isinstance(config.N_TRIALS, Integral)
@@ -599,6 +815,7 @@ def run_error_experiment(
     child_seeds = seed_sequence.spawn(2 * config.N_TRIALS)
     metric_options = modes.metric_options
     error_by_length_rows: list[dict[str, object]] = []
+    error_by_time_rows: list[dict[str, object]] = []
     tracking_rows: list[dict[str, object]] = []
 
     for trial in range(config.N_TRIALS):
@@ -608,7 +825,7 @@ def run_error_experiment(
         ours = run_algorithm_1(
             data, config.K, config.RHO, ours_rng, true_counts=true_counts
         )
-        ours_length_rows = evaluate_error_metrics(
+        ours_errors = evaluate_error_metrics(
             ours,
             true_counts,
             n_users,
@@ -616,9 +833,11 @@ def run_error_experiment(
             modes.ell_values,
             trial,
             "ours",
+            time_ell_values=modes.time_variability_ell_values,
             **metric_options,
         )
-        error_by_length_rows.extend(ours_length_rows)
+        error_by_length_rows.extend(ours_errors.by_length)
+        error_by_time_rows.extend(ours_errors.by_time)
         tracking_rows.append(tracking_record(ours, trial))
         del ours
 
@@ -631,7 +850,7 @@ def run_error_experiment(
                 bun_rng,
                 true_counts=true_counts,
             )
-            bun_length_rows = evaluate_error_metrics(
+            bun_errors = evaluate_error_metrics(
                 bun,
                 true_counts,
                 n_users,
@@ -639,24 +858,25 @@ def run_error_experiment(
                 modes.ell_values,
                 trial,
                 "bun-debiased",
+                time_ell_values=modes.time_variability_ell_values,
                 **metric_options,
             )
-            error_by_length_rows.extend(bun_length_rows)
-            if config.INCLUDE_RAW_BASELINE:
-                raw_mode = RAW_BASELINE_MODES[
-                    config.RAW_BASELINE_ESTIMAND
-                ]
-                raw_length_rows = evaluate_error_metrics(
-                    bun,
-                    true_counts,
-                    n_users,
-                    config.K,
-                    modes.ell_values,
-                    trial,
-                    raw_mode,
-                    **metric_options,
-                )
-                error_by_length_rows.extend(raw_length_rows)
+            error_by_length_rows.extend(bun_errors.by_length)
+            error_by_time_rows.extend(bun_errors.by_time)
+            raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
+            raw_errors = evaluate_error_metrics(
+                bun,
+                true_counts,
+                n_users,
+                config.K,
+                modes.ell_values,
+                trial,
+                raw_mode,
+                time_ell_values=modes.time_variability_ell_values,
+                **metric_options,
+            )
+            error_by_length_rows.extend(raw_errors.by_length)
+            error_by_time_rows.extend(raw_errors.by_time)
             tracking_rows.append(tracking_record(bun, trial))
             del bun
         except RuntimeError as error:
@@ -676,6 +896,7 @@ def run_error_experiment(
         print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
 
     error_by_length_trials = pd.DataFrame(error_by_length_rows)
+    error_by_time_trials = pd.DataFrame(error_by_time_rows)
     error_by_length_summary = (
         summarize_error_by_length(
             error_by_length_trials,
@@ -699,56 +920,83 @@ def run_error_experiment(
         (
             config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
             AVERAGE_TRIALS_REST_MAX,
-            "Mean Across Trials of Each Trial's Worst-Case Error\n"
-            r"Within each trial: max over release times $t$ and strings $s$",
+            AVERAGE_TRIALS_REST_MAX_FORMULA,
             config.AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE,
         ),
         (
             config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
             AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
-            "Mean Across Trials of Each Trial's Maximum Over Time\n"
-            r"At each time $t$, error is averaged across strings $s$ of length $\ell$",
+            AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_FORMULA,
             config.AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_ERROR_FIGURE,
         ),
         (
             config.EVALUATE_ALL_AVERAGE,
             ALL_AVERAGE,
-            "Mean Absolute Error Across Trials, Times, and Strings\n"
-            r"Shown separately for each string length $\ell$",
+            ALL_AVERAGE_FORMULA,
             config.ALL_AVERAGE_ERROR_FIGURE,
         ),
     ]
-    for enabled, definition, title, filename in length_plot_settings:
-        if enabled:
-            plot_error_by_length(
-                error_by_length_summary,
-                config.K,
-                definition,
-                title,
-                filename,
-                horizon,
-                n_users,
-            )
+    if any(enabled for enabled, *_ in length_plot_settings):
+        for comparison, comparison_summary in pairwise_comparison_frames(
+            error_by_length_summary
+        ):
+            for enabled, definition, title, filename in length_plot_settings:
+                if enabled:
+                    plot_error_by_length(
+                        comparison_summary,
+                        config.K,
+                        definition,
+                        title,
+                        comparison_filename(filename, comparison),
+                        horizon,
+                        n_users,
+                        comparison,
+                    )
     if config.EVALUATE_TRIAL_VARIABILITY:
-        for spec in trial_plot_specs():
-            plot_trial_strip_chart(
-                error_by_length_trials,
-                config.K,
-                horizon,
-                n_users,
-                spec,
-            )
-            plot_trial_violin(
-                error_by_length_trials,
-                config.K,
-                horizon,
-                n_users,
-                spec,
-            )
+        for comparison, comparison_trials in pairwise_comparison_frames(
+            error_by_length_trials
+        ):
+            for spec in trial_plot_specs():
+                pair_spec = comparison_trial_plot_spec(spec, comparison)
+                plot_trial_strip_chart(
+                    comparison_trials,
+                    config.K,
+                    horizon,
+                    n_users,
+                    pair_spec,
+                    comparison,
+                )
+                plot_trial_violin(
+                    comparison_trials,
+                    config.K,
+                    horizon,
+                    n_users,
+                    x_column="ell",
+                    value_column=spec.value_column,
+                    x_label=r"String length $\ell$",
+                    y_label=spec.y_label,
+                    title=pair_spec.violin_title,
+                    filename=pair_spec.violin_filename,
+                    comparison=comparison,
+                )
+    if config.EVALUATE_TIME_VARIABILITY:
+        for comparison, comparison_trials in pairwise_comparison_frames(
+            error_by_time_trials
+        ):
+            for ell in modes.time_variability_ell_values:
+                plot_time_average_string_violin(
+                    comparison_trials,
+                    ell,
+                    config.K,
+                    horizon,
+                    n_users,
+                    comparison,
+                )
     csv_error_experiment_results(
         n_users,
         horizon,
         error_by_length_trials,
+        error_by_time_trials,
         error_by_length_summary,
         trial_variability_summary,
         tracking,
@@ -764,14 +1012,14 @@ def print_error_experiment_results(
     privacy,
     length_plot_settings,
 ):
-    for enabled, definition, title, _ in length_plot_settings:
+    for enabled, definition, _, _ in length_plot_settings:
         if not enabled:
             continue
         selected = error_by_length_summary.loc[
             error_by_length_summary["definition"] == definition
         ]
         if not selected.empty:
-            print(f"\n{title.replace(chr(10), ' ')}:")
+            print(f"\n{definition.replace('_', ' ').title()}:")
             print(
                 selected[
                     [
@@ -791,6 +1039,7 @@ def csv_error_experiment_results(
     n_users,
     horizon,
     error_by_length_trials,
+    error_by_time_trials,
     error_by_length_summary,
     trial_variability_summary,
     tracking,
@@ -819,6 +1068,14 @@ def csv_error_experiment_results(
             ).to_csv(
                 config.CSV_OUTPUT_DIR
                 / "error_trial_variability_summary.csv",
+                index=False,
+            )
+        if config.EVALUATE_TIME_VARIABILITY:
+            add_parameters(
+                error_by_time_trials, config.K, horizon, n_users
+            ).to_csv(
+                config.CSV_OUTPUT_DIR
+                / "error_average_string_by_time_trials.csv",
                 index=False,
             )
         add_parameters(tracking, config.K, horizon, n_users).to_csv(
@@ -860,6 +1117,11 @@ def get_experiment_modes() -> ExperimentModes:
     )
     if not ell_values or ell_values[0] < 1 or ell_values[-1] > config.K:
         raise ValueError("ELL_VALUES must be contained in {1, ..., K}")
+    selected_time_ell_values = (
+        time_variability_ell_values(config.K)
+        if config.EVALUATE_TIME_VARIABILITY
+        else []
+    )
 
     enabled_definitions = {
         AVERAGE_TRIALS_REST_MAX: (
@@ -870,6 +1132,7 @@ def get_experiment_modes() -> ExperimentModes:
         ),
         ALL_AVERAGE: config.EVALUATE_ALL_AVERAGE,
         TRIAL_VARIABILITY: config.EVALUATE_TRIAL_VARIABILITY,
+        TIME_VARIABILITY: config.EVALUATE_TIME_VARIABILITY,
     }
     if not any(enabled_definitions.values()):
         raise ValueError("Enable at least one EVALUATE_* error definition")
@@ -883,6 +1146,7 @@ def get_experiment_modes() -> ExperimentModes:
     )
     return ExperimentModes(
         ell_values=ell_values,
+        time_variability_ell_values=selected_time_ell_values,
         enabled_definitions=enabled_definitions,
         compute_max_time_max_string=compute_max_time_max_string,
         compute_average_time_max_string=config.EVALUATE_TRIAL_VARIABILITY,

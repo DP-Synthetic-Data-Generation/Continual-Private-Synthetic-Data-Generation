@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from dataclasses import dataclass
 from numbers import Integral
 
 import numpy as np
@@ -102,6 +103,7 @@ AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = (
 )
 ALL_AVERAGE = "all_average"
 TRIAL_VARIABILITY = "trial_variability"
+TIME_VARIABILITY = "time_variability"
 
 
 ESTIMATOR_DEFINITIONS = {
@@ -110,6 +112,12 @@ ESTIMATOR_DEFINITIONS = {
     "bun-raw-proportion": "released_padded_count / n_star",
     "bun-debiased": "(released_padded_count - padding_count) / n",
 }
+
+
+@dataclass(frozen=True)
+class EvaluatedErrors:
+    by_length: list[dict[str, object]]
+    by_time: list[dict[str, object]]
 
 
 def evaluate_error_metrics(
@@ -121,16 +129,17 @@ def evaluate_error_metrics(
     trial: int,
     mode: str,
     *,
+    time_ell_values: Iterable[int] = (),
     compute_max_time_max_string: bool,
     compute_average_time_max_string: bool,
     compute_max_time_average_strings: bool,
     compute_all_average: bool,
-) -> list[dict[str, object]]:
+) -> EvaluatedErrors:
     """Compute only the per-trial statistics needed by enabled definitions.
 
     Every statistic uses the common comparison range t = k,...,T. Returned
-    rows contain per-trial, per-length values that are later averaged over
-    trials.
+    rows contain per-trial values used by length summaries and time-indexed
+    trial-distribution plots.
     """
 
     if (
@@ -154,7 +163,10 @@ def evaluate_error_metrics(
         label = "Algorithm 1 (ours)"
         released_population = n_users
     elif mode == "bun-raw":
-        label = "Bun fixed-window (padding included)"
+        label = (
+            "Bun fixed-window private synthetic dataset "
+            "(padding included)"
+        )
         population_value = result["population_size"]
         if (
             isinstance(population_value, (bool, np.bool_))
@@ -163,7 +175,10 @@ def evaluate_error_metrics(
             raise ValueError("population_size must be an integer")
         released_population = int(population_value)
     elif mode == "bun-raw-proportion":
-        label = "Bun fixed-window (paper raw proportion)"
+        label = (
+            "Bun fixed-window private synthetic dataset "
+            "(paper raw proportion)"
+        )
         population_value = result["population_size"]
         if (
             isinstance(population_value, (bool, np.bool_))
@@ -172,7 +187,7 @@ def evaluate_error_metrics(
             raise ValueError("population_size must be an integer")
         released_population = int(population_value)
     elif mode == "bun-debiased":
-        label = "Bun fixed-window (debiased)"
+        label = "Bun fixed-window private synopsis (debiased)"
         population_value = result["population_size"]
         if (
             isinstance(population_value, (bool, np.bool_))
@@ -186,9 +201,12 @@ def evaluate_error_metrics(
         raise ValueError("released population must be positive")
     estimator = ESTIMATOR_DEFINITIONS[mode]
 
+    length_ell_values = {int(ell) for ell in ell_values}
+    time_ell_values = {int(ell) for ell in time_ell_values}
+    requested_ell_values = sorted(length_ell_values | time_ell_values)
     length_rows: list[dict[str, object]] = []
-    for ell in ell_values:
-        ell = int(ell)
+    time_rows: list[dict[str, object]] = []
+    for ell in requested_ell_values:
         if not 1 <= ell <= k:
             raise ValueError("ell values must lie in [1, k]")
         if ell not in counts or ell not in true_counts:
@@ -251,10 +269,13 @@ def evaluate_error_metrics(
                 "Paper raw proportion error must lie in [0, 1]"
             )
         if (
-            compute_max_time_max_string
-            or compute_average_time_max_string
-            or compute_max_time_average_strings
-            or compute_all_average
+            ell in length_ell_values
+            and (
+                compute_max_time_max_string
+                or compute_average_time_max_string
+                or compute_max_time_average_strings
+                or compute_all_average
+            )
         ):
             row: dict[str, object] = {
                 "trial": trial,
@@ -278,7 +299,21 @@ def evaluate_error_metrics(
                     absolute.mean()
                 )
             length_rows.append(row)
-    return length_rows
+        if ell in time_ell_values:
+            average_string_error = absolute.mean(axis=1)
+            time_rows.extend(
+                {
+                    "trial": trial,
+                    "algorithm": label,
+                    "mode": mode,
+                    "estimator": estimator,
+                    "ell": ell,
+                    "time": time,
+                    "average_string_error": float(value),
+                }
+                for time, value in enumerate(average_string_error, start=k)
+            )
+    return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
 
 
 def summarize_error_by_length(

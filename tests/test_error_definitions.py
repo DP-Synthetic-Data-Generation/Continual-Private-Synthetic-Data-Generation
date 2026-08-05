@@ -46,8 +46,9 @@ class ErrorDefinitionTests(unittest.TestCase):
 
     def test_average_over_trials_definitions_and_variability(self) -> None:
         length_rows: list[dict[str, object]] = []
+        time_rows: list[dict[str, object]] = []
         for trial, result in enumerate(self.results):
-            trial_lengths = evaluate_error_metrics(
+            trial_errors = evaluate_error_metrics(
                 result,
                 self.truth,
                 self.n_users,
@@ -55,12 +56,20 @@ class ErrorDefinitionTests(unittest.TestCase):
                 [1, 2],
                 trial,
                 "ours",
+                time_ell_values=[1],
                 compute_max_time_max_string=True,
                 compute_average_time_max_string=True,
                 compute_max_time_average_strings=True,
                 compute_all_average=True,
             )
-            length_rows.extend(trial_lengths)
+            length_rows.extend(trial_errors.by_length)
+            time_rows.extend(trial_errors.by_time)
+
+        np.testing.assert_allclose(
+            [row["average_string_error"] for row in time_rows],
+            [0.1, 0.2, 0.0, 0.1],
+        )
+        self.assertEqual([row["time"] for row in time_rows], [2, 3, 2, 3])
 
         summary = summarize_error_by_length(
             pd.DataFrame(length_rows),
@@ -163,7 +172,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             compute_average_time_max_string=False,
             compute_max_time_average_strings=False,
             compute_all_average=True,
-        )
+        ).by_length
 
         self.assertEqual(len(length_rows), 2)
         self.assertIn(
@@ -175,6 +184,29 @@ class ErrorDefinitionTests(unittest.TestCase):
         )
         self.assertNotIn(
             "max_time_average_string_error", length_rows[0]
+        )
+
+    def test_time_plot_lengths_are_independent_of_length_summaries(self) -> None:
+        evaluated = evaluate_error_metrics(
+            self.results[0],
+            self.truth,
+            self.n_users,
+            self.k,
+            [1],
+            0,
+            "ours",
+            time_ell_values=[2],
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=False,
+            compute_max_time_average_strings=False,
+            compute_all_average=False,
+        )
+
+        self.assertEqual({row["ell"] for row in evaluated.by_length}, {1})
+        self.assertEqual({row["ell"] for row in evaluated.by_time}, {2})
+        np.testing.assert_allclose(
+            [row["average_string_error"] for row in evaluated.by_time],
+            [0.15, 0.20],
         )
 
     def test_trial_variability_requires_both_plotted_statistics(self) -> None:
@@ -222,7 +254,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             compute_average_time_max_string=True,
             compute_max_time_average_strings=True,
             compute_all_average=True,
-        )
+        ).by_length
 
         for row in length_rows:
             self.assertEqual(row["max_time_max_string_error"], 0.0)
@@ -259,7 +291,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             compute_average_time_max_string=True,
             compute_max_time_average_strings=True,
             compute_all_average=True,
-        )
+        ).by_length
 
         self.assertEqual(
             length_rows[0]["estimator"],
@@ -296,7 +328,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             compute_average_time_max_string=True,
             compute_max_time_average_strings=True,
             compute_all_average=True,
-        )
+        ).by_length
 
         self.assertEqual(
             length_rows[0]["estimator"],
@@ -333,7 +365,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             compute_average_time_max_string=False,
             compute_max_time_average_strings=False,
             compute_all_average=False,
-        )
+        ).by_length
 
         self.assertEqual(
             length_rows[0]["estimator"],
