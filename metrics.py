@@ -96,13 +96,11 @@ def padding_table(
     return pd.DataFrame(rows)
 
 
-ALL_MAX = "all_max"
 AVERAGE_TRIALS_REST_MAX = "average_trials_rest_max"
 AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = (
     "average_trials_max_time_average_strings"
 )
 ALL_AVERAGE = "all_average"
-WORST_CASE_OVER_TIME = "worst_case_over_time"
 TRIAL_VARIABILITY = "trial_variability"
 
 
@@ -122,16 +120,17 @@ def evaluate_error_metrics(
     ell_values: Iterable[int],
     trial: int,
     mode: str,
-    compute_trial_max: bool,
+    *,
+    compute_max_time_max_string: bool,
+    compute_average_time_max_string: bool,
     compute_max_time_average_strings: bool,
     compute_all_average: bool,
-    compute_worst_case_over_time: bool,
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+) -> list[dict[str, object]]:
     """Compute only the per-trial statistics needed by enabled definitions.
 
-    Every statistic uses the common comparison range t = k,...,T. The
-    per-length rows are later aggregated over trials. The per-time rows have
-    already been maximized over all evaluated lengths and strings.
+    Every statistic uses the common comparison range t = k,...,T. Returned
+    rows contain per-trial, per-length values that are later averaged over
+    trials.
     """
 
     if (
@@ -188,8 +187,6 @@ def evaluate_error_metrics(
     estimator = ESTIMATOR_DEFINITIONS[mode]
 
     length_rows: list[dict[str, object]] = []
-    worst_by_time: np.ndarray | None = None
-
     for ell in ell_values:
         ell = int(ell)
         if not 1 <= ell <= k:
@@ -254,7 +251,8 @@ def evaluate_error_metrics(
                 "Paper raw proportion error must lie in [0, 1]"
             )
         if (
-            compute_trial_max
+            compute_max_time_max_string
+            or compute_average_time_max_string
             or compute_max_time_average_strings
             or compute_all_average
         ):
@@ -265,8 +263,12 @@ def evaluate_error_metrics(
                 "estimator": estimator,
                 "ell": ell,
             }
-            if compute_trial_max:
+            if compute_max_time_max_string:
                 row["max_time_max_string_error"] = float(absolute.max())
+            if compute_average_time_max_string:
+                row["average_time_max_string_error"] = float(
+                    absolute.max(axis=1).mean()
+                )
             if compute_max_time_average_strings:
                 row["max_time_average_string_error"] = float(
                     absolute.mean(axis=1).max()
@@ -276,36 +278,12 @@ def evaluate_error_metrics(
                     absolute.mean()
                 )
             length_rows.append(row)
-
-        if compute_worst_case_over_time:
-            ell_worst_by_time = absolute.max(axis=1)
-            if worst_by_time is None:
-                worst_by_time = ell_worst_by_time
-            else:
-                np.maximum(
-                    worst_by_time, ell_worst_by_time, out=worst_by_time
-                )
-
-    time_rows: list[dict[str, object]] = []
-    if worst_by_time is not None:
-        time_rows = [
-            {
-                "trial": trial,
-                "algorithm": label,
-                "mode": mode,
-                "estimator": estimator,
-                "time": time,
-                "max_length_max_string_error": float(value),
-            }
-            for time, value in enumerate(worst_by_time, start=k)
-        ]
-    return length_rows, time_rows
+    return length_rows
 
 
 def summarize_error_by_length(
     frame: pd.DataFrame,
     n_users: int,
-    enable_all_max: bool,
     enable_average_trials_rest_max: bool,
     enable_average_trials_max_time_average_strings: bool,
     enable_all_average: bool,
@@ -320,17 +298,12 @@ def summarize_error_by_length(
         if len(estimators) != 1:
             raise ValueError("Each mode must use exactly one estimator")
         estimator = str(estimators.iloc[0])
-        definitions: list[tuple[str, str, str]] = []
-        if enable_all_max:
-            definitions.append(
-                (ALL_MAX, "max_time_max_string_error", "max")
-            )
+        definitions: list[tuple[str, str]] = []
         if enable_average_trials_rest_max:
             definitions.append(
                 (
                     AVERAGE_TRIALS_REST_MAX,
                     "max_time_max_string_error",
-                    "mean",
                 )
             )
         if enable_average_trials_max_time_average_strings:
@@ -338,7 +311,6 @@ def summarize_error_by_length(
                 (
                     AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
                     "max_time_average_string_error",
-                    "mean",
                 )
             )
         if enable_all_average:
@@ -346,16 +318,11 @@ def summarize_error_by_length(
                 (
                     ALL_AVERAGE,
                     "average_time_average_string_error",
-                    "mean",
                 )
             )
 
-        for definition, column, trial_aggregation in definitions:
-            values = group[column].astype(float)
-            if trial_aggregation == "max":
-                normalized_error = float(values.max())
-            else:
-                normalized_error = float(values.mean())
+        for definition, column in definitions:
+            normalized_error = float(group[column].astype(float).mean())
             rows.append(
                 {
                     "definition": definition,
@@ -391,10 +358,11 @@ def summarize_error_by_length(
 def summarize_trial_variability(
     frame: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Summarize moments and quantiles of per-trial worst-case error."""
+    """Summarize both per-trial error statistics shown as distributions."""
 
     columns = [
         "definition",
+        "statistic",
         "algorithm",
         "mode",
         "estimator",
@@ -409,13 +377,18 @@ def summarize_trial_variability(
         "median_normalized_error",
         "q75_normalized_error",
         "q95_normalized_error",
-        "maximum_normalized_error",
     ]
     if frame.empty:
         return pd.DataFrame(columns=columns)
-    if "max_time_max_string_error" not in frame:
+    statistics = {
+        "max_time_max_string": "max_time_max_string_error",
+        "average_time_max_string": "average_time_max_string_error",
+    }
+    missing = set(statistics.values()).difference(frame.columns)
+    if missing:
         raise ValueError(
-            "Trial variability requires max_time_max_string_error"
+            "Trial variability requires columns: "
+            + ", ".join(sorted(missing))
         )
 
     rows: list[dict[str, object]] = []
@@ -425,86 +398,39 @@ def summarize_trial_variability(
         estimators = group["estimator"].drop_duplicates()
         if len(estimators) != 1:
             raise ValueError("Each mode must use exactly one estimator")
-        values = group["max_time_max_string_error"].to_numpy(dtype=float)
-        mean = float(values.mean())
-        variance = float(values.var(ddof=0))
-        standard_deviation = math.sqrt(variance)
-        quantiles = np.quantile(
-            values,
-            [0.05, 0.25, 0.50, 0.75, 0.95],
-        )
-        rows.append(
-            {
-                "definition": TRIAL_VARIABILITY,
-                "algorithm": algorithm,
-                "mode": mode,
-                "estimator": str(estimators.iloc[0]),
-                "ell": int(ell),
-                "successful_trials": int(group["trial"].nunique()),
-                "mean_normalized_error": mean,
-                "trial_variance": variance,
-                "trial_standard_deviation": standard_deviation,
-                "minimum_normalized_error": float(values.min()),
-                "q05_normalized_error": float(quantiles[0]),
-                "q25_normalized_error": float(quantiles[1]),
-                "median_normalized_error": float(quantiles[2]),
-                "q75_normalized_error": float(quantiles[3]),
-                "q95_normalized_error": float(quantiles[4]),
-                "maximum_normalized_error": float(values.max()),
-            }
-        )
+        for statistic, value_column in statistics.items():
+            values = group[value_column].to_numpy(dtype=float)
+            mean = float(values.mean())
+            variance = float(values.var(ddof=0))
+            standard_deviation = math.sqrt(variance)
+            quantiles = np.quantile(
+                values,
+                [0.05, 0.25, 0.50, 0.75, 0.95],
+            )
+            rows.append(
+                {
+                    "definition": TRIAL_VARIABILITY,
+                    "statistic": statistic,
+                    "algorithm": algorithm,
+                    "mode": mode,
+                    "estimator": str(estimators.iloc[0]),
+                    "ell": int(ell),
+                    "successful_trials": int(group["trial"].nunique()),
+                    "mean_normalized_error": mean,
+                    "trial_variance": variance,
+                    "trial_standard_deviation": standard_deviation,
+                    "minimum_normalized_error": float(values.min()),
+                    "q05_normalized_error": float(quantiles[0]),
+                    "q25_normalized_error": float(quantiles[1]),
+                    "median_normalized_error": float(quantiles[2]),
+                    "q75_normalized_error": float(quantiles[3]),
+                    "q95_normalized_error": float(quantiles[4]),
+                }
+            )
 
     return (
         pd.DataFrame(rows, columns=columns)
-        .sort_values(["mode", "ell"])
-        .reset_index(drop=True)
-    )
-
-
-def summarize_worst_case_over_time(
-    frame: pd.DataFrame, n_users: int
-) -> pd.DataFrame:
-    """For each time, maximize absolute error over trials, lengths, and strings."""
-
-    rows: list[dict[str, object]] = []
-    for (algorithm, mode, time), group in frame.groupby(
-        ["algorithm", "mode", "time"], sort=False
-    ):
-        estimators = group["estimator"].drop_duplicates()
-        if len(estimators) != 1:
-            raise ValueError("Each mode must use exactly one estimator")
-        estimator = str(estimators.iloc[0])
-        normalized_error = float(
-            group["max_length_max_string_error"].astype(float).max()
-        )
-        rows.append(
-            {
-                "definition": WORST_CASE_OVER_TIME,
-                "algorithm": algorithm,
-                "mode": mode,
-                "estimator": estimator,
-                "time": int(time),
-                "successful_trials": int(group["trial"].nunique()),
-                "normalized_error": normalized_error,
-                "n_scaled_error": normalized_error * n_users,
-            }
-        )
-
-    columns = [
-        "definition",
-        "algorithm",
-        "mode",
-        "estimator",
-        "time",
-        "successful_trials",
-        "normalized_error",
-        "n_scaled_error",
-    ]
-    if not rows:
-        return pd.DataFrame(columns=columns)
-    return (
-        pd.DataFrame(rows, columns=columns)
-        .sort_values(["mode", "time"])
+        .sort_values(["mode", "statistic", "ell"])
         .reset_index(drop=True)
     )
 

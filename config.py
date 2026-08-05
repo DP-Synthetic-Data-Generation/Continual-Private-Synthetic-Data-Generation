@@ -36,7 +36,6 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # Demo generates this many steps; matrix uses this many leading columns.
 # SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
 HORIZON = 30
-
 # Maximum suffix length and Bun et al. window size; require 1 <= K <= HORIZON.
 # For a clear, tractable demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
@@ -71,7 +70,7 @@ INCLUDE_RAW_BASELINE = True
 RAW_BASELINE_ESTIMAND = "normalized-count"
 # Valid choices: "normalized-count" or "paper-proportion".
 
-# Each switch controls one error summary and figure over times t = K,...,T.
+# Each switch controls related error outputs over times t = K,...,T.
 # For a successful trial r, time t, and length-ell string s, let
 #   e[r,t,s] = |estimated_count[r,t,s] - true_count[t,s]| / n.
 # estimated_count is the released count for Algorithm 1, the padded count for
@@ -79,9 +78,6 @@ RAW_BASELINE_ESTIMAND = "normalized-count"
 # Here R is the number of successful trials and s ranges over {0,1}^ell.
 # For the paper-proportion raw baseline only, e[r,t,s] is instead
 #   |released_padded_count[r,t,s] / n_star - true_count[t,s] / n|.
-
-# E_ell = max_{1<=r<=R} max_{K<=t<=T} max_{s in {0,1}^ell} e[r,t,s].
-EVALUATE_ALL_MAX = True
 
 # E_ell = (1/R) sum_{r=1}^R max_{K<=t<=T}
 #         max_{s in {0,1}^ell} e[r,t,s].
@@ -95,12 +91,10 @@ EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True
 #         sum_{s in {0,1}^ell} e[r,t,s].
 EVALUATE_ALL_AVERAGE = True
 
-# E_t = max_{1<=r<=R} max_{ell in ELL_VALUES}
-#       max_{s in {0,1}^ell} e[r,t,s].
-EVALUATE_WORST_CASE_OVER_TIME = True
-
-# M[r,ell] = max_{K<=t<=T} max_{s in {0,1}^ell} e[r,t,s]; the plots show
-# the distribution of M[r,ell] across successful trials r.
+# The strip and violin plots show the across-trial distributions of
+#   M[r,ell] = max_{K<=t<=T} max_{s in {0,1}^ell} e[r,t,s]
+# and
+#   A[r,ell] = (1/(T-K+1)) sum_{t=K}^T max_{s in {0,1}^ell} e[r,t,s].
 EVALUATE_TRIAL_VARIABILITY = True
 
 # ---------------------------------------------------------------------------
@@ -108,8 +102,8 @@ EVALUATE_TRIAL_VARIABILITY = True
 # ---------------------------------------------------------------------------
 OUTPUT_ROOT = ROOT / "outputs"
 OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
+CSV_OUTPUT_DIR = OUTPUT_DIR / "csv"
 PADDING_FIGURE = "padding_size_vs_k.png"
-ALL_MAX_ERROR_FIGURE = "error_all_max_vs_string_length.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (
     "error_average_trials_rest_max_vs_string_length.png"
 )
@@ -117,14 +111,17 @@ AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_ERROR_FIGURE = (
     "error_average_trials_max_time_average_strings_vs_string_length.png"
 )
 ALL_AVERAGE_ERROR_FIGURE = "error_all_average_vs_string_length.png"
-WORST_CASE_OVER_TIME_ERROR_FIGURE = "error_worst_case_over_time.png"
-TRIAL_VARIABILITY_ERROR_FIGURE = (
-    "error_trial_variability_vs_string_length.png"
+MAX_TIME_MAX_STRING_TRIAL_STRIP_FIGURE = (
+    "error_trial_strip_vs_string_length.png"
 )
-TRIAL_STRIP_ERROR_FIGURE = "error_trial_strip_vs_string_length.png"
-TRIAL_VIOLIN_ERROR_FIGURE = "error_trial_violin_vs_string_length.png"
-TRIAL_PERCENTILE_BAND_ERROR_FIGURE = (
-    "error_trial_percentile_band_vs_string_length.png"
+MAX_TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE = (
+    "error_trial_violin_vs_string_length.png"
+)
+AVERAGE_TIME_MAX_STRING_TRIAL_STRIP_FIGURE = (
+    "error_average_time_max_string_trial_strip_vs_string_length.png"
+)
+AVERAGE_TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE = (
+    "error_average_time_max_string_trial_violin_vs_string_length.png"
 )
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.

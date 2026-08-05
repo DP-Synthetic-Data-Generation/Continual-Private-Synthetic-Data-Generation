@@ -5,14 +5,12 @@ import pandas as pd
 
 from metrics import (
     ALL_AVERAGE,
-    ALL_MAX,
     AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
     TRIAL_VARIABILITY,
     evaluate_error_metrics,
     summarize_error_by_length,
     summarize_trial_variability,
-    summarize_worst_case_over_time,
 )
 
 
@@ -46,11 +44,10 @@ class ErrorDefinitionTests(unittest.TestCase):
             for differences in (first_differences, second_differences)
         ]
 
-    def test_error_definitions_and_trial_variability(self) -> None:
+    def test_average_over_trials_definitions_and_variability(self) -> None:
         length_rows: list[dict[str, object]] = []
-        time_rows: list[dict[str, object]] = []
         for trial, result in enumerate(self.results):
-            trial_lengths, trial_times = evaluate_error_metrics(
+            trial_lengths = evaluate_error_metrics(
                 result,
                 self.truth,
                 self.n_users,
@@ -58,13 +55,12 @@ class ErrorDefinitionTests(unittest.TestCase):
                 [1, 2],
                 trial,
                 "ours",
-                True,
-                True,
-                True,
-                True,
+                compute_max_time_max_string=True,
+                compute_average_time_max_string=True,
+                compute_max_time_average_strings=True,
+                compute_all_average=True,
             )
             length_rows.extend(trial_lengths)
-            time_rows.extend(trial_times)
 
         summary = summarize_error_by_length(
             pd.DataFrame(length_rows),
@@ -72,14 +68,16 @@ class ErrorDefinitionTests(unittest.TestCase):
             True,
             True,
             True,
-            True,
-        )
-        time_summary = summarize_worst_case_over_time(
-            pd.DataFrame(time_rows), self.n_users
         )
         variability = summarize_trial_variability(
             pd.DataFrame(length_rows)
         )
+        ell_one_trial_values = [
+            row["average_time_max_string_error"]
+            for row in length_rows
+            if row["ell"] == 1
+        ]
+        np.testing.assert_allclose(ell_one_trial_values, [0.15, 0.05])
 
         def value(definition: str, ell: int) -> float:
             selected = summary.loc[
@@ -89,7 +87,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             ]
             return float(selected.iloc[0])
 
-        self.assertAlmostEqual(value(ALL_MAX, 1), 0.2)
         self.assertAlmostEqual(
             value(AVERAGE_TRIALS_REST_MAX, 1), 0.15
         )
@@ -97,11 +94,13 @@ class ErrorDefinitionTests(unittest.TestCase):
             value(AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS, 1), 0.15
         )
         self.assertAlmostEqual(value(ALL_AVERAGE, 1), 0.1)
-        np.testing.assert_allclose(
-            time_summary["normalized_error"], [0.3, 0.4]
-        )
         ell_one_variability = variability.loc[
-            variability["ell"] == 1
+            (variability["ell"] == 1)
+            & (variability["statistic"] == "max_time_max_string")
+        ].iloc[0]
+        ell_one_time_average = variability.loc[
+            (variability["ell"] == 1)
+            & (variability["statistic"] == "average_time_max_string")
         ].iloc[0]
         self.assertEqual(
             ell_one_variability["definition"],
@@ -135,8 +134,15 @@ class ErrorDefinitionTests(unittest.TestCase):
             ell_one_variability["q95_normalized_error"], 0.195
         )
         self.assertAlmostEqual(
-            ell_one_variability["maximum_normalized_error"], 0.20
+            ell_one_time_average["mean_normalized_error"], 0.10
         )
+        self.assertAlmostEqual(
+            ell_one_time_average["trial_standard_deviation"], 0.05
+        )
+        self.assertAlmostEqual(
+            ell_one_time_average["minimum_normalized_error"], 0.05
+        )
+        self.assertNotIn("maximum_normalized_error", variability.columns)
         self.assertEqual(
             ell_one_variability["successful_trials"], 2
         )
@@ -145,7 +151,7 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertNotIn("absolute_count_error", summary.columns)
 
     def test_disabled_definitions_are_not_computed(self) -> None:
-        length_rows, time_rows = evaluate_error_metrics(
+        length_rows = evaluate_error_metrics(
             self.results[0],
             self.truth,
             self.n_users,
@@ -153,23 +159,25 @@ class ErrorDefinitionTests(unittest.TestCase):
             [1, 2],
             0,
             "ours",
-            False,
-            False,
-            True,
-            False,
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+            compute_max_time_average_strings=False,
+            compute_all_average=True,
         )
 
-        self.assertFalse(time_rows)
         self.assertEqual(len(length_rows), 2)
         self.assertIn(
             "average_time_average_string_error", length_rows[0]
         )
         self.assertNotIn("max_time_max_string_error", length_rows[0])
         self.assertNotIn(
+            "average_time_max_string_error", length_rows[0]
+        )
+        self.assertNotIn(
             "max_time_average_string_error", length_rows[0]
         )
 
-    def test_trial_variability_requires_per_trial_worst_case(self) -> None:
+    def test_trial_variability_requires_both_plotted_statistics(self) -> None:
         frame = pd.DataFrame(
             [
                 {
@@ -183,7 +191,7 @@ class ErrorDefinitionTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(
-            ValueError, "max_time_max_string_error"
+            ValueError, "average_time_max_string_error"
         ):
             summarize_trial_variability(frame)
 
@@ -202,7 +210,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             "population_size": self.n_users + (1 << self.k) * n_pad,
         }
 
-        length_rows, time_rows = evaluate_error_metrics(
+        length_rows = evaluate_error_metrics(
             result,
             self.truth,
             self.n_users,
@@ -210,10 +218,10 @@ class ErrorDefinitionTests(unittest.TestCase):
             [1, 2],
             0,
             "bun-debiased",
-            True,
-            True,
-            True,
-            True,
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=True,
+            compute_max_time_average_strings=True,
+            compute_all_average=True,
         )
 
         for row in length_rows:
@@ -224,9 +232,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             self.assertEqual(
                 row["average_time_average_string_error"], 0.0
             )
-        self.assertTrue(
-            all(row["max_length_max_string_error"] == 0.0 for row in time_rows)
-        )
         for ell in raw_counts:
             np.testing.assert_array_equal(raw_counts[ell], unchanged[ell])
 
@@ -242,7 +247,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             "population_size": self.n_users + (1 << self.k) * n_pad,
         }
 
-        length_rows, time_rows = evaluate_error_metrics(
+        length_rows = evaluate_error_metrics(
             result,
             self.truth,
             self.n_users,
@@ -250,10 +255,10 @@ class ErrorDefinitionTests(unittest.TestCase):
             [1, 2],
             0,
             "bun-raw",
-            True,
-            True,
-            True,
-            True,
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=True,
+            compute_max_time_average_strings=True,
+            compute_all_average=True,
         )
 
         self.assertEqual(
@@ -266,10 +271,6 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertAlmostEqual(
             length_rows[1]["max_time_max_string_error"], 6 / 10
         )
-        for row in time_rows:
-            self.assertAlmostEqual(
-                row["max_length_max_string_error"], 12 / 10
-            )
 
     def test_paper_raw_proportion_is_available_as_a_separate_mode(self) -> None:
         n_pad = 3
@@ -283,7 +284,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             "population_size": self.n_users + (1 << self.k) * n_pad,
         }
 
-        length_rows, time_rows = evaluate_error_metrics(
+        length_rows = evaluate_error_metrics(
             result,
             self.truth,
             self.n_users,
@@ -291,10 +292,10 @@ class ErrorDefinitionTests(unittest.TestCase):
             [1, 2],
             0,
             "bun-raw-proportion",
-            True,
-            True,
-            True,
-            True,
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=True,
+            compute_max_time_average_strings=True,
+            compute_all_average=True,
         )
 
         self.assertEqual(
@@ -308,12 +309,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             length_rows[1]["max_time_max_string_error"],
             3 / 110,
         )
-        self.assertTrue(
-            all(
-                0.0 <= row["max_length_max_string_error"] <= 1.0
-                for row in time_rows
-            )
-        )
 
     def test_debiased_total_may_differ_from_n(self) -> None:
         n_pad = 3
@@ -326,7 +321,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             "population_size": self.n_users + (1 << self.k) * n_pad + 1,
         }
 
-        length_rows, _ = evaluate_error_metrics(
+        length_rows = evaluate_error_metrics(
             result,
             self.truth,
             self.n_users,
@@ -334,10 +329,10 @@ class ErrorDefinitionTests(unittest.TestCase):
             [2],
             0,
             "bun-debiased",
-            True,
-            False,
-            False,
-            False,
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=False,
+            compute_max_time_average_strings=False,
+            compute_all_average=False,
         )
 
         self.assertEqual(
@@ -368,10 +363,10 @@ class ErrorDefinitionTests(unittest.TestCase):
                 [1, 2],
                 0,
                 "bun-raw",
-                True,
-                False,
-                False,
-                False,
+                compute_max_time_max_string=True,
+                compute_average_time_max_string=False,
+                compute_max_time_average_strings=False,
+                compute_all_average=False,
             )
 
 

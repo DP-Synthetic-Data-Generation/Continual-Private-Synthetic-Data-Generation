@@ -11,6 +11,10 @@ class OutputConfigurationTests(unittest.TestCase):
             config.OUTPUT_DIR,
             config.OUTPUT_ROOT / config.DATASET_MODE.strip().lower(),
         )
+        self.assertEqual(
+            config.CSV_OUTPUT_DIR,
+            config.OUTPUT_DIR / "csv",
+        )
 
     def test_algorithm_colors_are_stable_across_figures(self) -> None:
         self.assertEqual(
@@ -35,18 +39,23 @@ class OutputConfigurationTests(unittest.TestCase):
             "normalized error (padding included)",
         )
         self.assertEqual(
-            main.raw_error_axis_label(
-                "bun-raw-proportion",
-                maximum=True,
-            ),
-            "Maximum raw proportion error",
+            main.raw_error_axis_label("bun-raw-proportion"),
+            "raw proportion error",
         )
+
+    def test_figure_footer_includes_number_of_trials(self) -> None:
+        with patch.object(main.config, "N_TRIALS", 17):
+            footer = main.parameter_text(k=4, horizon=12, n_users=2000)
+
+        self.assertIn("k=4", footer)
+        self.assertIn("T=12", footer)
+        self.assertIn("n=2000", footer)
+        self.assertIn("trials=17", footer)
 
 
 class MainValidationTests(unittest.TestCase):
     def test_trial_variability_enables_per_trial_worst_case(self) -> None:
         with (
-            patch.object(main.config, "EVALUATE_ALL_MAX", False),
             patch.object(
                 main.config,
                 "EVALUATE_AVERAGE_TRIALS_REST_MAX",
@@ -60,21 +69,28 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main.config, "EVALUATE_ALL_AVERAGE", False),
             patch.object(
                 main.config,
-                "EVALUATE_WORST_CASE_OVER_TIME",
-                False,
-            ),
-            patch.object(
-                main.config,
                 "EVALUATE_TRIAL_VARIABILITY",
                 True,
             ),
         ):
-            _, enabled, compute_trial_max, _, _ = (
-                main.get_experiment_modes()
-            )
+            modes = main.get_experiment_modes()
 
-        self.assertTrue(enabled[main.TRIAL_VARIABILITY])
-        self.assertTrue(compute_trial_max)
+        self.assertTrue(modes.enabled_definitions[main.TRIAL_VARIABILITY])
+        self.assertTrue(modes.compute_max_time_max_string)
+        self.assertTrue(modes.compute_average_time_max_string)
+
+    def test_variability_uses_only_strip_and_violin_plot_specs(self) -> None:
+        specs = main.trial_plot_specs()
+
+        self.assertEqual(
+            [spec.value_column for spec in specs],
+            [
+                "max_time_max_string_error",
+                "average_time_max_string_error",
+            ],
+        )
+        self.assertTrue(all(spec.strip_filename for spec in specs))
+        self.assertTrue(all(spec.violin_filename for spec in specs))
 
     def test_rejects_nonpositive_trial_count_before_loading_data(self) -> None:
         with (

@@ -29,12 +29,12 @@ The comparison focuses on two questions:
 
 1. **How much artificial padding does the Bun et al. construction require as
    $k$ grows?**
-2. **How does suffix-frequency error change under maximum and average
-   aggregations over trials, times, strings, and query lengths?**
+2. **How does suffix-frequency error change when trial results are averaged
+   under different aggregations over times, strings, and query lengths?**
 
 The implementation also records runtime, mechanism-specific operation counts,
-privacy parameters, failures caused by insufficient padding, and separate
-length-based and time-based error summaries.
+privacy parameters, failures caused by insufficient padding, and length-based
+error summaries.
 
 ## Methodology
 
@@ -274,12 +274,10 @@ materialized array with one user per row and one time step per column.
 | `INCLUDE_RAW_BASELINE` | Include the raw Bun baseline selected below |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `MAX_USERS` | Optional reproducible user subsample |
-| `EVALUATE_ALL_MAX` | Enable maximum over trials, times, and strings |
 | `EVALUATE_AVERAGE_TRIALS_REST_MAX` | Enable average over trials after maximizing over times and strings |
 | `EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS` | Enable average over trials, maximum over time, and average over strings |
 | `EVALUATE_ALL_AVERAGE` | Enable average over trials, times, and strings |
-| `EVALUATE_WORST_CASE_OVER_TIME` | Enable the time plot maximizing over trials, lengths, and strings |
-| `EVALUATE_TRIAL_VARIABILITY` | Enable trajectory-density, strip, violin, and percentile-band plots of per-trial worst-case errors |
+| `EVALUATE_TRIAL_VARIABILITY` | Enable strip and violin plots for both per-trial error statistics described below |
 
 For either mechanism, the reported conversion from $\rho$-zCDP is
 
@@ -294,26 +292,26 @@ mechanisms.
 
 Running `main.py` produces:
 
+Figures are saved directly under `outputs/<mode>/`. CSV files are saved under
+`outputs/<mode>/csv/` (for example, `outputs/demo/csv/`). Every figure footer
+reports $k$, $T$, $n$, the configured number of trials, $\rho$, and $\beta$.
+
 | File | Contents |
 |---|---|
-| `padding_size_vs_k.png` | Total planned padding versus $k$ |
-| `error_all_max_vs_string_length.png` | Maximum over trials, times, and strings |
-| `error_average_trials_rest_max_vs_string_length.png` | Average over trials of each trial's maximum |
-| `error_average_trials_max_time_average_strings_vs_string_length.png` | Average over trials of the maximum-time, average-string error |
-| `error_all_average_vs_string_length.png` | Average over trials, times, and strings |
-| `error_worst_case_over_time.png` | At each time, maximum over trials, lengths, and strings |
-| `error_trial_variability_vs_string_length.png` | Per-trial distributions after maximizing over times and strings |
-| `error_trial_strip_vs_string_length.png` | Strip chart with one point per trial and dodged algorithm groups |
-| `error_trial_violin_vs_string_length.png` | Violin densities with dodged algorithm groups |
-| `error_trial_percentile_band_vs_string_length.png` | Mean curves with shaded 5th--95th percentile trial envelopes |
-| `padding_results.csv` | Per-bin and total padding calculations |
-| `error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
-| `error_by_length_summary.csv` | Combined data for enabled length-based figures |
-| `error_trial_variability_summary.csv` | Mean, variance, standard deviation, quantiles, and range by mechanism and length |
-| `worst_case_error_over_time_trials.csv` | Per-trial maxima over lengths and strings at each time |
-| `worst_case_error_over_time_summary.csv` | Maxima over trials for the time figure |
-| `mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
-| `privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
+| `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins |
+| `error_average_trials_rest_max_vs_string_length.png` | Mean across trials after maximizing within each trial over times and strings |
+| `error_average_trials_max_time_average_strings_vs_string_length.png` | Mean across trials after averaging strings and maximizing over time within each trial |
+| `error_all_average_vs_string_length.png` | Mean absolute error across trials, times, and strings |
+| `error_trial_strip_vs_string_length.png` | Strip plot of each trial's maximum over times and strings |
+| `error_trial_violin_vs_string_length.png` | Violin plot of each trial's maximum over times and strings |
+| `error_average_time_max_string_trial_strip_vs_string_length.png` | Strip plot of each trial's time-average after maximizing over strings |
+| `error_average_time_max_string_trial_violin_vs_string_length.png` | Violin plot of each trial's time-average after maximizing over strings |
+| `csv/padding_results.csv` | Per-bin and total padding calculations |
+| `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
+| `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
+| `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
+| `csv/mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
+| `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
 
 Let
 
@@ -342,30 +340,25 @@ proportions, so their errors are not bounded by $1$. Selecting
 $p_{r,t,s}/n_r^*$ and is bounded by $1$, because it compares two valid
 proportions.
 
-Let $R$ be the number of successful trials. The supported definitions are:
+Let $R$ be the number of successful trials. Every summary curve uses an
+average over trials; the strip and violin plots additionally retain the
+individual trial values:
 
-1. **All max**
-
-   \[
-   E_\ell=\max_r\max_{k\le t\le T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
-   \]
-
-2. **Average over trials, the rest max**
+1. **Average over trials, the rest max**
 
    \[
    E_\ell=\frac1R\sum_r\max_{k\le t\le T}
    \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
    \]
 
-3. **Average over trials and strings, max over time**
+2. **Average over trials and strings, max over time**
 
    \[
    E_\ell=\frac1R\sum_r\max_{k\le t\le T}
    \frac1{2^\ell}\sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
    \]
 
-4. **All average**
+3. **All average**
 
    \[
    E_\ell=\frac1R\sum_r\frac1{T-k+1}
@@ -373,49 +366,41 @@ Let $R$ be the number of successful trials. The supported definitions are:
    \sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
    \]
 
-5. **Worst-case error over time**
-
-   \[
-   E_t=\max_r\max_{\ell\in L}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|,
-   \]
-
-   where $L$ is the set selected by `ELL_VALUES`.
-
-6. **Trial variability of the per-trial worst case**
+4. **Trial variability**
 
    \[
    M_{r,\ell}=\max_{k\le t\le T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|,
-   \qquad
-   \mu_\ell=\frac1R\sum_r M_{r,\ell}.
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|
    \]
 
-   Each translucent line follows one successful trial across string lengths,
-   and overlapping trajectories become darker where the trial density is
-   higher. Small trial markers are jittered horizontally so tightly
-   concentrated distributions remain visible without changing their error
-   values. A bold solid line shows $\mu_\ell$ for each algorithm. All algorithms
-   appear together on one shared logarithmic y-axis (or symmetric-log axis if a
-   zero occurs), so both their error magnitudes and trial distributions can be
-   compared directly.
-
-   The accompanying strip chart shows every $M_{r,\ell}$ as a point, with the
-   algorithms slightly offset around each integer $\ell$. The violin chart uses
-   the same offsets and estimates density on the log-error scale. Both plots use
-   solid colored lines to connect $\mu_\ell$ across lengths, with a short bar at
-   each mean, and retain the common y-scale across all three algorithms.
-
-   The percentile-band figure plots the same mean curves over a nested empirical
-   percentile fan. The outer band spans the 5th--95th percentiles, with
-   progressively darker 10--90, 20--80, 30--70, and 40--60 bands toward the
-   center. This avoids a distributional normality assumption; the darkness
-   represents percentile centrality rather than a kernel-density estimate.
-
-   The supporting CSV also reports the population variance
+   and
 
    \[
-   \sigma_\ell^2=\frac1R\sum_r(M_{r,\ell}-\mu_\ell)^2.
+   A_{r,\ell}=\frac1{T-k+1}\sum_{t=k}^{T}
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   \]
+
+   The dataset is fixed across trials, so these distributions reflect the
+   mechanisms' internal randomness. Failed mechanism runs are excluded. For
+   each successful trial and each $\ell$, one value of $M_{r,\ell}$ and one
+   value of $A_{r,\ell}$ are computed. The strip plots show those values as
+   individual points, while the violin plots estimate their across-trial
+   densities. Solid lines connect the across-trial means
+
+   \[
+   \mu^M_\ell=\frac1R\sum_r M_{r,\ell},
+   \qquad
+   \mu^A_\ell=\frac1R\sum_r A_{r,\ell}.
+   \]
+
+   Thus $\mu^A_\ell$ is exactly the requested
+   average-over-trials, average-over-time, maximum-over-strings statistic; the
+   violin and strip plots show its individual per-trial inputs instead of
+   collapsing them to that mean. The supporting CSV also reports the population
+   variance for each statistic, for example
+
+   \[
+   (\sigma^A_\ell)^2=\frac1R\sum_r(A_{r,\ell}-\mu^A_\ell)^2.
    \]
 
 All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
@@ -444,9 +429,8 @@ only when the associated `EVALUATE_*` switch is `True`.
 
 - All pseudo-randomness is derived from `RANDOM_SEED`.
 - Each trial uses separate child random-number streams for the two algorithms.
-- Keep `N_TRIALS` fixed when comparing configurations. Maximum-over-trials
-  definitions generally increase with more trials, while average-over-trials
-  definitions estimate an expectation.
+- Keep `N_TRIALS` fixed when comparing configurations so the average-over-trials
+  estimates have comparable Monte Carlo precision.
 - `bun-original` reproduces the padding expression attributed to Bun et al.;
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.
