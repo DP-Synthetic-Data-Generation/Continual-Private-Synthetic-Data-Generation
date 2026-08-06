@@ -1,7 +1,7 @@
 # Continual Differentially Private Synthetic Data
 
-Minimal experimental code for comparing the continual synthetic-data mechanism
-in our paper, **Continual Synthetic Data Generation**, with the fixed-window
+Experimental code for comparing the continual synthetic-data mechanism
+in our paper, Continual Synthetic Data Generation, with the fixed-window
 mechanism of Bun, Gaboardi, Neunhoeffer, and Zhang (2024).
 
 The setting is a longitudinal binary dataset with one row per user and one
@@ -10,26 +10,23 @@ counts for binary suffix queries of length at most $k$. These counts represent
 a continually updated synthetic longitudinal dataset while protecting each
 user's complete trajectory.
 
-> This repository accompanies our evolving research paper. It is intended for
-> experiments and comparison, not as a production differential privacy library.
 
-## What this repository compares
+## How the two algorithms compare
 
 | Property | Algorithm 1 (ours) | Bun et al. fixed-window mechanism |
 |---|---|---|
 | Main randomization | Recursive exponential mechanism | Discrete Gaussian noise |
-| Released population | Exactly $n$ synthetic users | Padded population, generally larger than $n$ |
-| Consistency | Enforced while recursively selecting counts | Enforced by reconciling consecutive noisy histograms |
+| Released population | Exactly $n$ synthetic users | Padded population, much larger than $n$ |
+| Consistency | Enforced while recursively selecting counts | Enforced by clipping noisy histograms |
 | Artificial records | None | Padding in each of the $2^k$ bins |
 | Query lengths | Directly maintains all suffix lengths $1,\ldots,k$ | Releases length-$k$ counts; shorter counts are aggregated |
 | Privacy accounting | $\rho$-zCDP through composition of exponential-mechanism calls | $\rho$-zCDP through discrete Gaussian releases |
-| Main cost highlighted here | Exponential-mechanism candidate evaluations | Exponential padding growth with $k$ |
 
 The comparison focuses on two questions:
 
 1. **How much artificial padding does the Bun et al. construction require as
    $k$ grows?**
-2. **How does suffix-frequency error change when trial results are averaged
+2. **How does the error change when trial results are averaged
    under different aggregations over times, strings, and query lengths?**
 
 The implementation also records runtime, mechanism-specific operation counts,
@@ -42,11 +39,6 @@ Let $D \in \{0,1\}^{n \times T}$, where each row is a user's full trajectory.
 For a binary string $s$ of length $\ell$, the query at time $t$ counts
 users whose most recent $\ell$ bits equal $s$.
 
-Both implementations operate in **count space**. They store the complete family
-of suffix histograms needed by the benchmark instead of materializing every
-synthetic row. For Algorithm 1, the consistency result in our paper guarantees
-that these nonnegative integer counts correspond to a valid synthetic
-longitudinal dataset.
 
 ### Algorithm 1: continual recursive exponential mechanism
 
@@ -66,34 +58,27 @@ does not add artificial users.
 
 The baseline:
 
-- adds independent discrete Gaussian noise to all $2^k$ length-$k$
+- adds independent discrete Gaussian noise to all $2^k$ length $k$
   histogram bins;
 - adds a common nonnegative padding value to every bin; and
 - reconciles each new histogram with the preceding release using randomized
   rounding.
 
-Our paper uses fixed-size, replace-one user adjacency. A length-$k$ histogram
-therefore has squared $\ell_2$ sensitivity $2$. For
-$R=T-k+1$ releases, this implementation uses
-$\sigma^2=R/\rho$. The variance $R/(2\rho)$ printed in Bun et al.'s
-Algorithm 1 would give
-$2\rho$-zCDP under that neighboring relation, rather than the stated
-$\rho$-zCDP.
 
 Padding is essential because reconciliation is only valid when the resulting
 counts remain nonnegative. This repository supports both the bound stated in
 Bun et al. and the corrected high-probability padding bound analyzed in our
 paper, recalibrated to the replace-one variance:
 
-\[
+$$
 n_{\mathrm{pad}} =
 \left\lceil
 2\sqrt{\left(\frac{2T}{\rho}+9\right)
 \left(k+\log T+\log\frac{4}{\beta}\right)}
 \right\rceil.
-\]
+$$
 
-Since padding is applied to every length-$k$ bin, the planned number of
+Since padding is applied to every length $k$ bin, the planned number of
 artificial records is $2^k n_{\mathrm{pad}}$.
 
 The shared normalized-count benchmark reports the baseline in two forms:
@@ -111,30 +96,8 @@ $n^*$. Set `RAW_BASELINE_ESTIMAND = "paper-proportion"` to select it instead;
 only one raw estimand is plotted at a time, so the two are never presented as
 the same metric.
 
-When a raw baseline is included, figures place it on a separate right-hand
-y-axis. The left-hand scale remains shared by our method and the debiased Bun
-baseline, so the padding-inclusive values cannot flatten the informative
-curves near zero.
 
-For a suffix of length $\ell<k$, the debiased estimate sums
-$m=2^{k-\ell}$ released length-$k$ bins. Its error is therefore the signed sum
-of the $m$ constituent errors. The deterministic triangle-inequality bound can
-grow as $m$, but at the initial release the independent centered Gaussian
-terms typically cancel and have standard deviation proportional to
-$\sqrt{m}$. The output figures show realized errors, not the worst-case
-triangle bound. Later reconciliation makes the errors dependent, although the
-signed-sum identity remains exact.
 
-This does not imply that Algorithm 1 must have smaller realized error at every
-length. Its uniform parameter
-$\varepsilon_0=\sqrt{\rho/(kT)}$ gives the level-1 exponential mechanism a
-typical interior error scale of approximately
-$2/\varepsilon_0=2\sqrt{kT/\rho}$. At the initial Bun baseline release, the
-corresponding length-$\ell$ Gaussian mean absolute error is approximately
-$\sqrt{2/\pi}\sqrt{2^{k-\ell}(T-k+1)/\rho}$. Which mechanism is smaller at
-finite $k,T$ depends on these constants and on error propagated through the
-higher recursive levels. Ordering loose theoretical upper bounds does not
-imply the same ordering of empirical errors.
 
 ## Installation
 
@@ -282,18 +245,10 @@ materialized array with one user per row and one time step per column.
 | `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of mean string error across trials |
 | `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
 
-Linear is the default scale and is not repeated in the y-axis label. When a
+Linear is the default scale in the y-axis label. When a
 pair's scale switch is `True`, the label states that the scale is logarithmic;
 symmetric-log is used and identified if the plotted errors include zero.
 
-For either mechanism, the reported conversion from $\rho$-zCDP is
-
-\[
-\epsilon = \rho + 2\sqrt{\rho\log(1/\delta)}.
-\]
-
-Use the same `RHO`, dataset, $k$, and query-time range when comparing the two
-mechanisms.
 
 ## Outputs
 
@@ -329,13 +284,13 @@ y-axis uses a short verbal description of the plotted error.
 
 Let
 
-\[
+$$
 e_{r,t,s}=\widehat f_{r,t,s}-f_{t,s}
-\]
+$$
 
 The estimate $\widehat f$ depends on the reported mode:
 
-\[
+$$
 \widehat f_{r,t,s} =
 \begin{cases}
 \widehat C_{r,t,s}/n,
@@ -345,7 +300,7 @@ p_{r,t,s}/n,
 (p_{r,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
   & \text{debiased baseline}.
 \end{cases}
-\]
+$$
 
 Thus every curve in these figures uses the same original-population
 denominator. Padding-included and debiased estimates need not be valid
@@ -360,39 +315,40 @@ individual trial values:
 
 1. **Average over trials, the rest max**
 
-   \[
+   $$
    E_\ell=\frac1R\sum_r\max_{k\le t\le T}
    \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
-   \]
+   $$
 
 2. **Average over trials and strings, max over time**
 
-   \[
+   $$
    E_\ell=\frac1R\sum_r\max_{k\le t\le T}
    \frac1{2^\ell}\sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
-   \]
+   $$
 
 3. **All average**
 
-   \[
+   
+   $$
    E_\ell=\frac1R\sum_r\frac1{T-k+1}
    \sum_{t=k}^{T}\frac1{2^\ell}
    \sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
-   \]
+   $$
 
 4. **Trial variability**
 
-   \[
+   $$
    M_{r,\ell}=\max_{k\le t\le T}
    \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|
-   \]
+   $$
 
    and
 
-   \[
+   $$
    A_{r,\ell}=\frac1{T-k+1}\sum_{t=k}^{T}
    \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
-   \]
+   $$
 
    The dataset is fixed across trials, so these distributions reflect the
    mechanisms' internal randomness. Failed mechanism runs are excluded. For
@@ -401,11 +357,11 @@ individual trial values:
    individual points, while the violin plots estimate their across-trial
    densities. Solid lines connect the across-trial means
 
-   \[
+   $$
    \mu^M_\ell=\frac1R\sum_r M_{r,\ell},
    \qquad
    \mu^A_\ell=\frac1R\sum_r A_{r,\ell}.
-   \]
+   $$
 
    Thus $\mu^A_\ell$ is exactly the requested
    average-over-trials, average-over-time, maximum-over-strings statistic; the
@@ -413,19 +369,19 @@ individual trial values:
    collapsing them to that mean. The supporting CSV also reports the population
    variance for each statistic, for example
 
-   \[
+   $$
    (\sigma^A_\ell)^2=\frac1R\sum_r(A_{r,\ell}-\mu^A_\ell)^2.
-   \]
+   $$
 
 5. **Trial variability over time**
 
    For each selected string length, the time-indexed violin plots use one value
    per successful trial at every comparable time:
 
-   \[
+   $$
    B_{r,t,\ell}=\frac1{2^\ell}
    \sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
-   \]
+   $$
 
    The x-axis is $t$, and each violin is the across-trial distribution of
    $B_{r,t,\ell}$. Solid lines connect the means across trials. By default,

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 # "sipp": 2021 SIPP household-poverty panel (at most 12 months).
 # "matrix": preprocessed binary users-by-time matrix.
 # "demo": reproducible binary Markov panel.
-DATASET_MODE = "demo"
+DATASET_MODE = "sipp"
 
 # Input file for sipp/matrix mode; ignored in demo mode.
 DATASET_PATH = ROOT / "pu2021.csv"
@@ -35,11 +35,11 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # ---------------------------------------------------------------------------
 # Demo generates this many steps; matrix uses this many leading columns.
 # SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
-HORIZON = 30
+HORIZON = 12
 # Maximum suffix length and Bun et al. window size; require 1 <= K <= HORIZON.
 # For a clear, tractable demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 16
+K = 11
 
 # Evaluated query lengths; None uses every ell in {1, ..., K}.
 # Short-query demo plots are clearest when max(ELL_VALUES) <= K - 10.
