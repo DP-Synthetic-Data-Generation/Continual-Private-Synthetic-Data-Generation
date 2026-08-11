@@ -611,7 +611,7 @@ def plot_trial_strip_chart(
     spec: TrialPlotSpec,
     comparison: PairwiseComparison,
 ) -> None:
-    """Plot every trial as a point, dodged by mechanism at each length."""
+    """Plot every trial as a point around its exact integer length."""
 
     mechanisms = ordered_trial_mechanisms(
         trials, "Trial strip chart", spec.value_column, "ell"
@@ -621,11 +621,7 @@ def plot_trial_strip_chart(
     if not np.all(np.isfinite(all_values)) or np.any(all_values < 0):
         raise ValueError("Normalized errors must be finite and nonnegative")
 
-    offsets = (
-        np.linspace(-0.24, 0.24, len(mechanisms))
-        if len(mechanisms) > 1
-        else np.array([0.0])
-    )
+    offsets = trial_plot_mechanism_offsets("ell", len(mechanisms))
     jitter_rng = np.random.default_rng(271828)
     fig, ax = plt.subplots(figsize=(9.0, 5.8))
     algorithm_handles = []
@@ -707,6 +703,16 @@ def plot_trial_strip_chart(
     print(f"Saved {output}")
 
 
+def trial_plot_mechanism_offsets(
+    x_column: str, mechanism_count: int
+) -> np.ndarray:
+    """Return horizontal positions for overlaid or dodged trial plots."""
+
+    if x_column == "ell" or mechanism_count == 1:
+        return np.zeros(mechanism_count, dtype=float)
+    return np.linspace(-0.24, 0.24, mechanism_count)
+
+
 def plot_trial_violin(
     trials: pd.DataFrame,
     k: int,
@@ -721,7 +727,7 @@ def plot_trial_violin(
     filename: str,
     comparison: PairwiseComparison,
 ) -> None:
-    """Plot trial densities as dodged violins over a chosen x variable."""
+    """Plot trial densities over a chosen x variable."""
 
     mechanisms = ordered_trial_mechanisms(
         trials, "Trial violin plot", value_column, x_column
@@ -734,11 +740,7 @@ def plot_trial_violin(
     scale = comparison_axis_scale(all_values, comparison)
     use_log = scale == "log"
     plotted_all_values = np.log10(all_values) if use_log else all_values
-    offsets = (
-        np.linspace(-0.24, 0.24, len(mechanisms))
-        if len(mechanisms) > 1
-        else np.array([0.0])
-    )
+    offsets = trial_plot_mechanism_offsets(x_column, len(mechanisms))
     fig, ax = plt.subplots(figsize=(9.0, 5.8))
     algorithm_handles = []
 
