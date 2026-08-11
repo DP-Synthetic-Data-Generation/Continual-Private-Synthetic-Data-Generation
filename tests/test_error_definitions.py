@@ -267,6 +267,43 @@ class ErrorDefinitionTests(unittest.TestCase):
         for ell in raw_counts:
             np.testing.assert_array_equal(raw_counts[ell], unchanged[ell])
 
+    def test_private_synopsis_counts_need_not_sum_to_population(self) -> None:
+        result = {
+            "counts": {
+                2: np.array(
+                    [
+                        [0, 0, 0, 0],
+                        [3, 0, 0, 0],
+                        [0, 4, 0, 0],
+                    ]
+                )
+            },
+            "population_size": self.n_users,
+        }
+
+        rows = evaluate_error_metrics(
+            result,
+            self.truth,
+            self.n_users,
+            self.k,
+            [2],
+            0,
+            "our-private-synopsis",
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=False,
+            compute_max_time_average_strings=False,
+            compute_all_average=True,
+        ).by_length
+
+        self.assertEqual(rows[0]["algorithm"], "Our Private Synopsis")
+        self.assertEqual(
+            rows[0]["estimator"], "thresholded_clipped_count / n"
+        )
+        self.assertAlmostEqual(rows[0]["max_time_max_string_error"], 0.3)
+        self.assertAlmostEqual(
+            rows[0]["average_time_average_string_error"], 0.2125
+        )
+
     def test_raw_padded_mode_uses_shared_original_population_scale(self) -> None:
         n_pad = 6
         raw_counts = {

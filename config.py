@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 # "sipp": 2021 SIPP household-poverty panel (at most 12 months).
 # "matrix": preprocessed binary users-by-time matrix.
 # "demo": reproducible binary Markov panel.
-DATASET_MODE = "sipp"
+DATASET_MODE = "demo"
 
 # Input file for sipp/matrix mode; ignored in demo mode.
 DATASET_PATH = ROOT / "pu2021.csv"
@@ -26,8 +26,8 @@ MAX_USERS = None
 
 # Demo population size and Markov transition probabilities.
 DEMO_N_USERS = 2000
-DEMO_INITIAL_ONE_PROBABILITY = 0.10
-DEMO_ZERO_TO_ONE_PROBABILITY = 0.02
+DEMO_INITIAL_ONE_PROBABILITY = 0.20
+DEMO_ZERO_TO_ONE_PROBABILITY = 0.30
 DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 
 # ---------------------------------------------------------------------------
@@ -35,11 +35,11 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # ---------------------------------------------------------------------------
 # Demo generates this many steps; matrix uses this many leading columns.
 # SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
-HORIZON = 12
+HORIZON = 30
 # Maximum suffix length and Bun et al. window size; require 1 <= K <= HORIZON.
 # For a clear, tractable demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 11
+K = 16
 
 # Evaluated query lengths; None uses every ell in {1, ..., K}.
 # Short-query demo plots are clearest when max(ELL_VALUES) <= K - 10.
@@ -61,7 +61,7 @@ FIXED_PADDING_PER_BIN = None
 # Window sizes included in the padding plot; values above HORIZON are skipped.
 PADDING_K_VALUES = list(range(1, 17))
 
-# Padding-inclusive Bun counts are included in the pairwise error plots.
+# Padding-inclusive Bun counts can be included in the error plots.
 # This uses |released padded count - true count| / n, so every plotted
 # mechanism has the same original-population denominator. Bun et al.'s
 # paper instead studies |p/n* - C/n| for the raw synthetic-data proportions;
@@ -72,8 +72,9 @@ RAW_BASELINE_ESTIMAND = "normalized-count"
 # Each switch controls related error outputs over times t = K,...,T.
 # For a successful trial r, time t, and length-ell string s, let
 #   e[r,t,s] = |estimated_count[r,t,s] - true_count[t,s]| / n.
-# estimated_count is the released count for Algorithm 1, the padded count for
-# the raw baseline, and the padding-subtracted count for the debiased baseline.
+# estimated_count is the released count for Algorithm 1 or Our Private
+# Synopsis, the padded count for the raw baseline, or the padding-subtracted
+# count for the debiased baseline.
 # Here R is the number of successful trials and s ranges over {0,1}^ell.
 # For the paper-proportion raw baseline only, e[r,t,s] is instead
 #   |released_padded_count[r,t,s] / n_star - true_count[t,s] / n|.
@@ -96,14 +97,39 @@ EVALUATE_ALL_AVERAGE = True
 #   A[r,ell] = (1/(T-K+1)) sum_{t=K}^T max_{s in {0,1}^ell} e[r,t,s].
 EVALUATE_TRIAL_VARIABILITY = True
 
-# Vertical scale for the two pairwise error-plot families. False uses the
+# Vertical scale for the two error-plot families. False uses the
 # default linear axis. True uses log, or symmetric-log if an error is zero.
 PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE = False
 PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = True
 
+# ---------------------------------------------------------------------------
+# Algorithms shown in each plot family
+# ---------------------------------------------------------------------------
+# Algorithms included in each family of error figures. Remove entries to hide
+# a mechanism from that family; the order here is also the legend order. These
+# lists affect plots only; every mechanism is still run and written to CSV.
+private_synopsis_plot_options = [
+    "bun_et_al_debiased",
+    "algorithm_1_ours",
+    "our_private_synopsis",
+]
+# Valid entries: bun_et_al_debiased, algorithm_1_ours,
+# and our_private_synopsis.
+
+synthetic_dataset_plot_options = [
+    "bun_et_al_padding_included",
+    # "bun_et_al_debiased",
+    "algorithm_1_ours",
+]
+# Valid entries: bun_et_al_padding_included, bun_et_al_debiased,
+# and algorithm_1_ours.
+# bun_et_al_padding_included uses the estimator selected above by
+# RAW_BASELINE_ESTIMAND.
+
 # At each selected ell and time t, show the across-trial distribution of the
 # error averaged over all length-ell strings. None chooses representative
-# beginning/middle/end lengths; for K=16 this gives [3, 8, 15].
+# processed lengths when Our Private Synopsis is plotted; for K=16 this gives
+# [1, 4, 16].
 EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 
@@ -113,6 +139,8 @@ TIME_VARIABILITY_ELL_VALUES = None
 OUTPUT_ROOT = ROOT / "outputs"
 OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
 CSV_OUTPUT_DIR = OUTPUT_DIR / "csv"
+PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "private_synopsis"
+PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "private_synthetic_data"
 PADDING_FIGURE = "padding_size_vs_k.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (
     "error_average_trials_rest_max_vs_string_length.png"

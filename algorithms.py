@@ -1,4 +1,4 @@
-"""Count-space implementations of our method and Bun et al.'s baseline."""
+"""Count-space implementations of the three private mechanisms."""
 
 from __future__ import annotations
 
@@ -103,6 +103,285 @@ def _aggregate_k_histogram(
         return k_counts.copy()
     shape = (*k_counts.shape[:-1], 1 << (k - ell), 1 << ell)
     return k_counts.reshape(shape).sum(axis=-2, dtype=np.int64)
+
+
+def _concatenate_candidates(
+    left: np.ndarray,
+    right: np.ndarray,
+    half_length: int,
+) -> np.ndarray:
+    """Concatenate every code in two sorted active-pattern sets."""
+
+    if left.size == 0 or right.size == 0:
+        return np.empty(0, dtype=np.int64)
+
+    candidates = np.empty(left.size * right.size, dtype=np.int64)
+    for index, prefix in enumerate(left):
+        start = index * right.size
+        candidates[start : start + right.size] = (
+            int(prefix) << half_length
+        ) | right
+    return candidates
+
+
+def _overlapping_block_candidates(
+    prefixes: np.ndarray,
+    suffixes: np.ndarray,
+    block_length: int,
+    total_length: int,
+) -> np.ndarray:
+    """Join two active blocks whose overlap must agree bit-for-bit.
+
+    ``prefixes`` and ``suffixes`` encode the first and last ``block_length``
+    bits of a ``total_length`` pattern. The implementation joins on the
+    overlapping bits rather than forming their full Cartesian product.
+    """
+
+    if not block_length < total_length < 2 * block_length:
+        raise ValueError(
+            "Require block_length < total_length < 2 * block_length"
+        )
+
+    prefixes = np.unique(np.asarray(prefixes, dtype=np.int64))
+    suffixes = np.unique(np.asarray(suffixes, dtype=np.int64))
+    if prefixes.size == 0 or suffixes.size == 0:
+        return np.empty(0, dtype=np.int64)
+
+    appended_length = total_length - block_length
+    overlap_length = 2 * block_length - total_length
+    overlap_mask = (1 << overlap_length) - 1
+    appended_mask = (1 << appended_length) - 1
+    suffix_keys = suffixes >> appended_length
+
+    match_ranges: list[tuple[int, int, int]] = []
+    candidate_count = 0
+    for prefix in prefixes:
+        key = int(prefix) & overlap_mask
+        lower = int(np.searchsorted(suffix_keys, key, side="left"))
+        upper = int(np.searchsorted(suffix_keys, key, side="right"))
+        if lower < upper:
+            match_ranges.append((int(prefix), lower, upper))
+            candidate_count += upper - lower
+
+    candidates = np.empty(candidate_count, dtype=np.int64)
+    position = 0
+    for prefix, lower, upper in match_ranges:
+        count = upper - lower
+        candidates[position : position + count] = (
+            prefix << appended_length
+        ) | (suffixes[lower:upper] & appended_mask)
+        position += count
+    return candidates
+
+
+def private_synopsis_processed_lengths(k: int) -> tuple[int, ...]:
+    """Return powers of two through ``L`` and append ``k`` when needed."""
+
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or k <= 0
+    ):
+        raise ValueError("k must be a positive integer")
+    k = int(k)
+    m = k.bit_length()
+    power_lengths = tuple(1 << exponent for exponent in range(m))
+    return power_lengths if power_lengths[-1] == k else (*power_lengths, k)
+
+
+def run_our_private_synopsis(
+    data: np.ndarray,
+    k: int,
+    rho: float,
+    beta: float,
+    rng: np.random.Generator,
+    true_counts: dict[int, np.ndarray] | None = None,
+) -> dict[str, object]:
+    """Run the sparse private suffix synopsis from our paper.
+
+    The synopsis directly releases only powers-of-two lengths through the
+    largest power of two ``L <= k``, together with length ``k`` when ``k`` is
+    not itself a power of two. Within those lengths, unpublished patterns have
+    implicit count zero. The released bins are independently thresholded and
+    clipped, so they are a synopsis rather than a consistent histogram and
+    need not sum to the source population. Candidate and active sets remain
+    sparse in ``sparse_counts``; ``counts`` uses dense arrays only as an adapter
+    for the repository's existing exhaustive error metrics and plots.
+    """
+
+    data = validate_binary_matrix(data)
+    n_users, horizon = data.shape
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or not 1 <= k <= horizon
+    ):
+        raise ValueError("k must be an integer in [1, horizon]")
+    k = int(k)
+    if (
+        isinstance(rho, (bool, np.bool_))
+        or not math.isfinite(rho)
+        or rho <= 0
+    ):
+        raise ValueError("rho must be positive and finite")
+    if (
+        isinstance(beta, (bool, np.bool_))
+        or not math.isfinite(beta)
+        or not 0 < beta < 1
+    ):
+        raise ValueError("beta must lie in (0, 1)")
+
+    m = k.bit_length()
+    largest_power_of_two = 1 << (m - 1)
+    power_lengths = tuple(1 << exponent for exponent in range(m))
+    processed_lengths = private_synopsis_processed_lengths(k)
+
+    if true_counts is None:
+        true_counts = suffix_histograms(data, k)
+    processed_true_counts: dict[int, np.ndarray] = {}
+    for ell in processed_lengths:
+        if ell not in true_counts:
+            raise KeyError(f"Missing true length-{ell} histogram")
+        histogram = np.asarray(true_counts[ell])
+        expected_shape = (horizon, 1 << ell)
+        if histogram.shape != expected_shape:
+            raise ValueError(
+                f"True length-{ell} histogram must have shape "
+                f"{expected_shape}"
+            )
+        if not np.issubdtype(histogram.dtype, np.integer):
+            raise ValueError("True histograms must contain integer counts")
+        if np.any(histogram < 0):
+            raise ValueError("True histograms must be nonnegative")
+        if not np.all(
+            histogram[ell - 1 :].sum(axis=1, dtype=np.int64) == n_users
+        ):
+            raise ValueError(
+                "True histograms must sum to n_users at valid times"
+            )
+        processed_true_counts[ell] = histogram
+
+    sigma_squared = (m + 1) * horizon / rho
+    thresholds: dict[int, float] = {}
+    for ell in processed_lengths:
+        domain_bound = max(2, min(n_users * n_users, 1 << ell))
+        log_argument = (
+            math.log(2.0)
+            + math.log(m + 1)
+            + math.log(horizon)
+            + math.log(domain_bound)
+            - math.log(beta)
+        )
+        thresholds[ell] = math.sqrt(
+            2.0 * sigma_squared * log_argument
+        )
+
+    releases = {
+        ell: np.zeros((horizon, 1 << ell), dtype=np.int64)
+        for ell in processed_lengths
+    }
+    active_patterns = {
+        ell: [np.empty(0, dtype=np.int64) for _ in range(horizon)]
+        for ell in processed_lengths
+    }
+    sparse_releases: dict[int, list[dict[int, int]]] = {
+        ell: [{} for _ in range(horizon)] for ell in processed_lengths
+    }
+    noise_draws = 0
+    noisy_vectors = 0
+    published_bins = 0
+    start = time.perf_counter()
+
+    def evaluate_candidates(
+        ell: int,
+        time_index: int,
+        candidates: np.ndarray,
+    ) -> None:
+        nonlocal noise_draws, noisy_vectors, published_bins
+
+        candidates = np.asarray(candidates, dtype=np.int64)
+        noisy_vectors += 1
+        if candidates.size == 0:
+            return
+
+        noise = _sample_discrete_gaussian(
+            sigma_squared, candidates.size, rng
+        )
+        noisy = (
+            processed_true_counts[ell][time_index, candidates]
+            .astype(np.int64, copy=False)
+            + noise
+        )
+        active_mask = noisy > thresholds[ell]
+        active = candidates[active_mask]
+        active_patterns[ell][time_index] = active
+        if active.size:
+            published = np.clip(
+                noisy[active_mask], 0, n_users
+            )
+            releases[ell][time_index, active] = published
+            sparse_releases[ell][time_index] = {
+                int(code): int(value)
+                for code, value in zip(active, published)
+            }
+        noise_draws += candidates.size
+        published_bins += active.size
+
+    for time_index in range(horizon):
+        evaluate_candidates(
+            1,
+            time_index,
+            np.array([0, 1], dtype=np.int64),
+        )
+
+        for ell in power_lengths[1:]:
+            if time_index < ell - 1:
+                continue
+            half_length = ell // 2
+            candidates = _concatenate_candidates(
+                active_patterns[half_length][time_index - half_length],
+                active_patterns[half_length][time_index],
+                half_length,
+            )
+            evaluate_candidates(ell, time_index, candidates)
+
+        if k > largest_power_of_two and time_index >= k - 1:
+            candidates = _overlapping_block_candidates(
+                active_patterns[largest_power_of_two][
+                    time_index - k + largest_power_of_two
+                ],
+                active_patterns[largest_power_of_two][time_index],
+                largest_power_of_two,
+                k,
+            )
+            evaluate_candidates(k, time_index, candidates)
+
+    runtime = time.perf_counter() - start
+    return {
+        "name": "Our Private Synopsis",
+        "counts": releases,
+        "active_patterns": {
+            ell: tuple(by_time)
+            for ell, by_time in active_patterns.items()
+        },
+        "sparse_counts": {
+            ell: tuple(by_time)
+            for ell, by_time in sparse_releases.items()
+        },
+        "processed_lengths": processed_lengths,
+        "population_size": n_users,
+        "runtime_seconds": runtime,
+        "m": m,
+        "largest_power_of_two": largest_power_of_two,
+        "sigma_squared": sigma_squared,
+        "thresholds": thresholds,
+        "noisy_vectors": noisy_vectors,
+        "noise_draws": int(noise_draws),
+        "candidate_evaluations": int(noise_draws),
+        "published_bins": int(published_bins),
+        "padding_per_bin": 0,
+        "planned_padding": 0,
+    }
 
 
 def run_algorithm_1(

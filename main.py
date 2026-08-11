@@ -12,7 +12,13 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
 import config
-from algorithms import run_algorithm_1, run_algorithm_2, suffix_histograms
+from algorithms import (
+    private_synopsis_processed_lengths,
+    run_algorithm_1,
+    run_algorithm_2,
+    run_our_private_synopsis,
+    suffix_histograms,
+)
 from data_loader import load_dataset
 from metrics import (
     ALL_AVERAGE,
@@ -30,12 +36,23 @@ from metrics import (
 )
 
 OUR_COLOR = "tab:orange"
+OUR_PRIVATE_SYNOPSIS_COLOR = "tab:green"
 BUN_COLOR = "tab:blue"
 BUN_RAW_COLOR = "tab:cyan"
 ERROR_PLOT_TITLE_PAD = 16
 RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
     "paper-proportion": "bun-raw-proportion",
+}
+PRIVATE_SYNOPSIS_OPTION_MODES = {
+    "bun_et_al_debiased": "bun-debiased",
+    "algorithm_1_ours": "ours",
+    "our_private_synopsis": "our-private-synopsis",
+}
+SYNTHETIC_DATASET_OPTION_MODES = {
+    "bun_et_al_padding_included": "bun-padding-included",
+    "bun_et_al_debiased": "bun-debiased",
+    "algorithm_1_ours": "ours",
 }
 
 # The normalized-count padding-inclusive baseline shares the left axis with
@@ -101,10 +118,10 @@ class TrialPlotSpec:
 
 @dataclass(frozen=True)
 class PairwiseComparison:
-    """One required two-mechanism comparison used by every error plot."""
+    """One configurable mechanism family used by every error plot."""
 
     key: str
-    modes: tuple[str, str]
+    modes: tuple[str, ...]
     caption: str
     use_log_scale: bool
 
@@ -113,6 +130,8 @@ def algorithm_color(label: str) -> str:
     """Return a stable color for each mechanism across all figures."""
     if label.startswith("Algorithm 1"):
         return OUR_COLOR
+    if label == "Our Private Synopsis":
+        return OUR_PRIVATE_SYNOPSIS_COLOR
     if "padding included" in label or "raw proportion" in label:
         return BUN_RAW_COLOR
     return BUN_COLOR
@@ -130,30 +149,60 @@ def raw_error_axis_label(mode: str) -> str:
     return "normalized error (padding included)"
 
 
-def pairwise_comparisons() -> tuple[PairwiseComparison, PairwiseComparison]:
-    """Return the two canonical comparisons for every error metric."""
+def _configured_modes(
+    options: list[str], option_modes: dict[str, str]
+) -> tuple[str, ...]:
+    """Translate user-facing algorithm identifiers to metric modes."""
+
+    modes = []
+    for option in options:
+        mode = option_modes[option]
+        if mode == "bun-padding-included":
+            mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
+        modes.append(mode)
+    return tuple(modes)
+
+
+def pairwise_comparisons() -> tuple[PairwiseComparison, ...]:
+    """Return the configured private-output figure families."""
     raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
-    raw_caption = (
-        "Ours vs. private synthetic dataset"
+    synthetic_caption = (
+        "Private synthetic dataset comparison"
         if raw_mode == "bun-raw"
-        else "Ours vs. private synthetic dataset (raw proportions)"
+        else "Private synthetic dataset comparison (raw proportions)"
     )
-    return (
-        PairwiseComparison(
-            key="ours_vs_private_synopsis",
-            modes=("ours", "bun-debiased"),
-            caption="Ours vs. private synopsis",
-            use_log_scale=config.PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE,
-        ),
-        PairwiseComparison(
-            key="ours_vs_private_synthetic_data",
-            modes=("ours", raw_mode),
-            caption=raw_caption,
-            use_log_scale=(
-                config.PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE
-            ),
-        ),
+    comparisons = []
+    synopsis_modes = _configured_modes(
+        config.private_synopsis_plot_options,
+        PRIVATE_SYNOPSIS_OPTION_MODES,
     )
+    if synopsis_modes:
+        comparisons.append(
+            PairwiseComparison(
+                key="ours_vs_private_synopsis",
+                modes=synopsis_modes,
+                caption="Private synopsis comparison",
+                use_log_scale=(
+                    config.PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE
+                ),
+            )
+        )
+    synthetic_modes = _configured_modes(
+        config.synthetic_dataset_plot_options,
+        SYNTHETIC_DATASET_OPTION_MODES,
+    )
+    if synthetic_modes:
+        comparisons.append(
+            PairwiseComparison(
+                key="ours_vs_private_synthetic_data",
+                modes=synthetic_modes,
+                caption=synthetic_caption,
+                use_log_scale=(
+                    config.PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE
+                ),
+            )
+        )
+    return tuple(comparisons)
 
 
 def pairwise_comparison_frames(
@@ -172,7 +221,13 @@ def pairwise_comparison_frames(
                 f"Cannot plot {comparison.caption}: missing mode(s) "
                 + ", ".join(sorted(missing))
             )
-        selected = frame.loc[frame["mode"].isin(comparison.modes)].copy()
+        selected = pd.concat(
+            [
+                frame.loc[frame["mode"] == mode]
+                for mode in comparison.modes
+            ],
+            ignore_index=True,
+        )
         result.append((comparison, selected))
     return result
 
@@ -193,6 +248,34 @@ def comparison_filename(
     return str(
         path.with_name(f"{path.stem}_{comparison.key}{path.suffix}")
     )
+
+
+def comparison_output_dir(comparison: PairwiseComparison) -> Path:
+    """Return the dedicated image directory for one plot family."""
+
+    if comparison.key == "ours_vs_private_synopsis":
+        return config.PRIVATE_SYNOPSIS_OUTPUT_DIR
+    if comparison.key == "ours_vs_private_synthetic_data":
+        return config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
+    raise ValueError(f"Unknown comparison key: {comparison.key}")
+
+
+def clear_error_figure_outputs() -> None:
+    """Remove error figures managed by the current dataset-mode run.
+
+    Filenames can depend on configured query lengths, so overwriting only the
+    figures generated by the next run would leave obsolete images behind.
+    Restrict cleanup to ``error_*.png`` in the two dedicated figure folders;
+    padding figures, CSV results, and unrelated files are preserved.
+    """
+
+    for output_dir in (
+        config.PRIVATE_SYNOPSIS_OUTPUT_DIR,
+        config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR,
+    ):
+        for output in output_dir.glob("error_*.png"):
+            if output.is_file():
+                output.unlink()
 
 
 def comparison_trial_plot_spec(
@@ -252,6 +335,26 @@ def apply_comparison_axis_scale(
 def set_error_plot_title(ax: plt.Axes, title: str) -> None:
     """Set a formula title with consistent separation from the axes."""
     ax.set_title(title, pad=ERROR_PLOT_TITLE_PAD)
+
+
+def configured_legend_handles(
+    frame: pd.DataFrame,
+    *axes: plt.Axes,
+) -> tuple[list[object], list[str]]:
+    """Collect line handles in the algorithm order selected in config."""
+
+    handles_by_label = {}
+    for axis in axes:
+        handles, labels = axis.get_legend_handles_labels()
+        handles_by_label.update(zip(labels, handles))
+    ordered_labels = list(dict.fromkeys(frame["algorithm"].astype(str)))
+    ordered_labels = [
+        label for label in ordered_labels if label in handles_by_label
+    ]
+    return (
+        [handles_by_label[label] for label in ordered_labels],
+        ordered_labels,
+    )
 
 
 def parameter_text(k: int, horizon: int, n_users: int) -> str:
@@ -324,13 +427,17 @@ def plot_error_by_length(
     raw_mode = None
     left_errors = []
     raw_errors = []
+    selected_modes = set(selected["mode"].astype(str))
+    split_raw_axis = bool(selected_modes & RAW_ERROR_MODES) and bool(
+        selected_modes.difference(RAW_ERROR_MODES)
+    )
     for algorithm, group in selected.groupby("algorithm", sort=False):
         group = group.sort_values("ell")
         x = group["ell"].to_numpy(dtype=float)
         error = group["normalized_error"].to_numpy(dtype=float)
         mode = str(group["mode"].iloc[0])
         plot_ax = ax
-        if uses_raw_error_axis(mode):
+        if uses_raw_error_axis(mode) and split_raw_axis:
             if raw_ax is None:
                 raw_ax = ax.twinx()
             plot_ax = raw_ax
@@ -354,7 +461,20 @@ def plot_error_by_length(
     left_scale = apply_comparison_axis_scale(
         ax, np.concatenate(left_errors), comparison
     )
-    ax.set_ylabel(f"Normalized error{axis_scale_note(left_scale)}")
+    primary_raw_mode = next(
+        (
+            mode
+            for mode in selected_modes
+            if uses_raw_error_axis(mode)
+        ),
+        None,
+    )
+    primary_label = (
+        raw_error_axis_label(primary_raw_mode)
+        if primary_raw_mode is not None and not split_raw_axis
+        else "Normalized error"
+    )
+    ax.set_ylabel(f"{primary_label}{axis_scale_note(left_scale)}")
     if raw_ax is not None and raw_mode is not None:
         raw_scale = apply_comparison_axis_scale(
             raw_ax, np.concatenate(raw_errors), comparison
@@ -375,14 +495,11 @@ def plot_error_by_length(
         fontsize=9,
     )
     ax.grid(True, linewidth=0.5, alpha=0.35)
-    handles, labels = ax.get_legend_handles_labels()
-    if raw_ax is not None:
-        raw_handles, raw_labels = raw_ax.get_legend_handles_labels()
-        handles += raw_handles
-        labels += raw_labels
+    legend_axes = (ax,) if raw_ax is None else (ax, raw_ax)
+    handles, labels = configured_legend_handles(selected, *legend_axes)
     ax.legend(handles, labels, frameon=False)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    output = config.OUTPUT_DIR / filename
+    output = comparison_output_dir(comparison) / filename
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -417,16 +534,42 @@ def trial_plot_specs() -> tuple[TrialPlotSpec, ...]:
 def time_variability_ell_values(k: int) -> list[int]:
     """Return configured or representative lengths for time violin plots."""
     configured = config.TIME_VARIABILITY_ELL_VALUES
+    synopsis_is_plotted = (
+        "our_private_synopsis" in config.private_synopsis_plot_options
+    )
+    available = (
+        list(private_synopsis_processed_lengths(k))
+        if synopsis_is_plotted
+        else list(range(1, k + 1))
+    )
     if configured is None:
         if k <= 3:
-            return list(range(1, k + 1))
-        return sorted({max(1, k // 5), max(1, k // 2), k - 1})
+            return available
+        if not synopsis_is_plotted:
+            return sorted(
+                {max(1, k // 5), max(1, k // 2), k - 1}
+            )
+        return sorted(
+            {
+                available[0],
+                available[len(available) // 2],
+                available[-1],
+            }
+        )
 
     ell_values = sorted({int(value) for value in configured})
     if not ell_values or ell_values[0] < 1 or ell_values[-1] > k:
         raise ValueError(
             "TIME_VARIABILITY_ELL_VALUES must be contained in {1, ..., K}"
         )
+    if synopsis_is_plotted:
+        unprocessed = sorted(set(ell_values).difference(available))
+        if unprocessed:
+            raise ValueError(
+                "TIME_VARIABILITY_ELL_VALUES contains lengths not processed "
+                "by Our Private Synopsis: "
+                + ", ".join(str(value) for value in unprocessed)
+            )
     return ell_values
 
 
@@ -454,17 +597,8 @@ def ordered_trial_mechanisms(
     if trials.empty:
         raise ValueError(f"{plot_name} has no trial data")
 
-    mode_order = {
-        "ours": 0,
-        "bun-debiased": 1,
-        "bun-raw": 2,
-        "bun-raw-proportion": 2,
-    }
     mechanisms = list(
         trials.groupby(["algorithm", "mode"], sort=False)
-    )
-    mechanisms.sort(
-        key=lambda item: mode_order.get(str(item[0][1]), 99)
     )
     return mechanisms
 
@@ -567,7 +701,7 @@ def plot_trial_strip_chart(
         fontsize=9,
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    output = config.OUTPUT_DIR / spec.strip_filename
+    output = comparison_output_dir(comparison) / spec.strip_filename
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -720,7 +854,7 @@ def plot_trial_violin(
         fontsize=9,
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    output = config.OUTPUT_DIR / filename
+    output = comparison_output_dir(comparison) / filename
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -756,7 +890,43 @@ def plot_time_average_string_violin(
     )
 
 
+def _validate_plot_options(
+    setting: str,
+    valid_options: set[str],
+) -> None:
+    """Validate one exact, duplicate-free list of algorithm identifiers."""
+
+    options = getattr(config, setting)
+    if not isinstance(options, list):
+        raise ValueError(f"{setting} must be a list")
+    invalid = [
+        option
+        for option in options
+        if not isinstance(option, str) or option not in valid_options
+    ]
+    if invalid:
+        raise ValueError(
+            f"{setting} contains invalid option(s): "
+            + ", ".join(repr(option) for option in invalid)
+        )
+    if len(options) != len(set(options)):
+        raise ValueError(f"{setting} must not contain duplicates")
+
+
 def validate_config():
+    _validate_plot_options(
+        "private_synopsis_plot_options",
+        set(PRIVATE_SYNOPSIS_OPTION_MODES),
+    )
+    _validate_plot_options(
+        "synthetic_dataset_plot_options",
+        set(SYNTHETIC_DATASET_OPTION_MODES),
+    )
+    if not (
+        config.private_synopsis_plot_options
+        or config.synthetic_dataset_plot_options
+    ):
+        raise ValueError("Enable at least one algorithm plot option")
     for scale_setting in (
         "PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE",
         "PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE",
@@ -811,8 +981,11 @@ def run_error_experiment(
         f"{(1 << config.K) * n_pad:,} planned records in total"
     )
 
+    raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
     seed_sequence = np.random.SeedSequence(config.RANDOM_SEED)
-    child_seeds = seed_sequence.spawn(2 * config.N_TRIALS)
+    # Keep the original Algorithm 1 and Bun child-seed positions stable. New
+    # synopsis seeds occupy the appended block.
+    child_seeds = seed_sequence.spawn(3 * config.N_TRIALS)
     metric_options = modes.metric_options
     error_by_length_rows: list[dict[str, object]] = []
     error_by_time_rows: list[dict[str, object]] = []
@@ -821,9 +994,16 @@ def run_error_experiment(
     for trial in range(config.N_TRIALS):
         ours_rng = np.random.default_rng(child_seeds[2 * trial])
         bun_rng = np.random.default_rng(child_seeds[2 * trial + 1])
+        synopsis_rng = np.random.default_rng(
+            child_seeds[2 * config.N_TRIALS + trial]
+        )
 
         ours = run_algorithm_1(
-            data, config.K, config.RHO, ours_rng, true_counts=true_counts
+            data,
+            config.K,
+            config.RHO,
+            ours_rng,
+            true_counts=true_counts,
         )
         ours_errors = evaluate_error_metrics(
             ours,
@@ -841,6 +1021,39 @@ def run_error_experiment(
         tracking_rows.append(tracking_record(ours, trial))
         del ours
 
+        synopsis = run_our_private_synopsis(
+            data,
+            config.K,
+            config.RHO,
+            config.BETA,
+            synopsis_rng,
+            true_counts=true_counts,
+        )
+        processed_lengths = set(synopsis["processed_lengths"])
+        synopsis_errors = evaluate_error_metrics(
+            synopsis,
+            true_counts,
+            n_users,
+            config.K,
+            [
+                ell
+                for ell in modes.ell_values
+                if ell in processed_lengths
+            ],
+            trial,
+            "our-private-synopsis",
+            time_ell_values=[
+                ell
+                for ell in modes.time_variability_ell_values
+                if ell in processed_lengths
+            ],
+            **metric_options,
+        )
+        error_by_length_rows.extend(synopsis_errors.by_length)
+        error_by_time_rows.extend(synopsis_errors.by_time)
+        tracking_rows.append(tracking_record(synopsis, trial))
+        del synopsis
+
         try:
             bun = run_algorithm_2(
                 data,
@@ -850,33 +1063,20 @@ def run_error_experiment(
                 bun_rng,
                 true_counts=true_counts,
             )
-            bun_errors = evaluate_error_metrics(
-                bun,
-                true_counts,
-                n_users,
-                config.K,
-                modes.ell_values,
-                trial,
-                "bun-debiased",
-                time_ell_values=modes.time_variability_ell_values,
-                **metric_options,
-            )
-            error_by_length_rows.extend(bun_errors.by_length)
-            error_by_time_rows.extend(bun_errors.by_time)
-            raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
-            raw_errors = evaluate_error_metrics(
-                bun,
-                true_counts,
-                n_users,
-                config.K,
-                modes.ell_values,
-                trial,
-                raw_mode,
-                time_ell_values=modes.time_variability_ell_values,
-                **metric_options,
-            )
-            error_by_length_rows.extend(raw_errors.by_length)
-            error_by_time_rows.extend(raw_errors.by_time)
+            for evaluation_mode in ("bun-debiased", raw_mode):
+                bun_errors = evaluate_error_metrics(
+                    bun,
+                    true_counts,
+                    n_users,
+                    config.K,
+                    modes.ell_values,
+                    trial,
+                    evaluation_mode,
+                    time_ell_values=modes.time_variability_ell_values,
+                    **metric_options,
+                )
+                error_by_length_rows.extend(bun_errors.by_length)
+                error_by_time_rows.extend(bun_errors.by_time)
             tracking_rows.append(tracking_record(bun, trial))
             del bun
         except RuntimeError as error:
@@ -936,6 +1136,18 @@ def run_error_experiment(
             config.ALL_AVERAGE_ERROR_FIGURE,
         ),
     ]
+    # Persist trial/failure diagnostics even if a requested plotting mode has
+    # no successful runs and plotting must stop with an actionable error.
+    csv_error_experiment_results(
+        n_users,
+        horizon,
+        error_by_length_trials,
+        error_by_time_trials,
+        error_by_length_summary,
+        trial_variability_summary,
+        tracking,
+        privacy,
+    )
     if any(enabled for enabled, *_ in length_plot_settings):
         for comparison, comparison_summary in pairwise_comparison_frames(
             error_by_length_summary
@@ -992,16 +1204,6 @@ def run_error_experiment(
                     n_users,
                     comparison,
                 )
-    csv_error_experiment_results(
-        n_users,
-        horizon,
-        error_by_length_trials,
-        error_by_time_trials,
-        error_by_length_summary,
-        trial_variability_summary,
-        tracking,
-        privacy,
-    )
     print_error_experiment_results(
         error_by_length_summary, privacy, length_plot_settings
     )
@@ -1117,6 +1319,25 @@ def get_experiment_modes() -> ExperimentModes:
     )
     if not ell_values or ell_values[0] < 1 or ell_values[-1] > config.K:
         raise ValueError("ELL_VALUES must be contained in {1, ..., K}")
+    length_metrics_enabled = any(
+        (
+            config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
+            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
+            config.EVALUATE_ALL_AVERAGE,
+            config.EVALUATE_TRIAL_VARIABILITY,
+        )
+    )
+    if (
+        length_metrics_enabled
+        and "our_private_synopsis" in config.private_synopsis_plot_options
+    ):
+        processed = set(private_synopsis_processed_lengths(config.K))
+        if not processed.intersection(ell_values):
+            raise ValueError(
+                "ELL_VALUES must include at least one length processed by "
+                "Our Private Synopsis: "
+                + ", ".join(str(value) for value in sorted(processed))
+            )
     selected_time_ell_values = (
         time_variability_ell_values(config.K)
         if config.EVALUATE_TIME_VARIABILITY
@@ -1157,6 +1378,10 @@ def get_experiment_modes() -> ExperimentModes:
 
 def get_data():
     config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    config.PRIVATE_SYNOPSIS_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR.mkdir(
+        parents=True, exist_ok=True
+    )
     if config.SAVE_CSV_RESULTS:
         config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     data = load_dataset(
@@ -1184,6 +1409,7 @@ def main() -> None:
     data, n_users, horizon = get_data()
 
     modes = get_experiment_modes()
+    clear_error_figure_outputs()
 
     enabled = [
         name

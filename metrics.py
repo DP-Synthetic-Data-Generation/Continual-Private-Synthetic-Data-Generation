@@ -108,6 +108,7 @@ TIME_VARIABILITY = "time_variability"
 
 ESTIMATOR_DEFINITIONS = {
     "ours": "estimated_count / n",
+    "our-private-synopsis": "thresholded_clipped_count / n",
     "bun-raw": "released_padded_count / n",
     "bun-raw-proportion": "released_padded_count / n_star",
     "bun-debiased": "(released_padded_count - padding_count) / n",
@@ -161,6 +162,9 @@ def evaluate_error_metrics(
 
     if mode == "ours":
         label = "Algorithm 1 (ours)"
+        released_population = n_users
+    elif mode == "our-private-synopsis":
+        label = "Our Private Synopsis"
         released_population = n_users
     elif mode == "bun-raw":
         label = (
@@ -227,12 +231,15 @@ def evaluate_error_metrics(
             raise ValueError("Released and true histograms must be nonnegative")
         if not np.all(truth.sum(axis=1) == n_users):
             raise ValueError("True histograms must sum to n_users")
-        if not np.all(estimated.sum(axis=1) == released_population):
+        if (
+            mode != "our-private-synopsis"
+            and not np.all(estimated.sum(axis=1) == released_population)
+        ):
             raise ValueError(
                 "Released histograms must sum to the released population"
             )
 
-        if mode == "ours":
+        if mode in {"ours", "our-private-synopsis"}:
             error = estimated.astype(float)
             error -= truth
             error /= n_users
@@ -490,7 +497,9 @@ def tracking_record(
         ),
         "em_calls": result.get("em_calls", np.nan),
         "candidate_evaluations": result.get("candidate_evaluations", np.nan),
+        "noisy_vectors": result.get("noisy_vectors", np.nan),
         "noise_draws": result.get("noise_draws", np.nan),
+        "published_bins": result.get("published_bins", np.nan),
         "rounding_events": result.get("rounding_events", np.nan),
     }
 
@@ -507,8 +516,10 @@ def privacy_table(k: int, horizon: int, rho: float, delta: float) -> pd.DataFram
 
     epsilon_delta = rho + 2.0 * math.sqrt(rho * math.log(1.0 / delta))
     epsilon0 = math.sqrt(rho / (k * horizon))
+    m = int(k).bit_length()
     rounds = horizon - k + 1
     sigma_squared = rounds / rho
+    synopsis_sigma_squared = (m + 1) * horizon / rho
     return pd.DataFrame(
         [
             {
@@ -519,6 +530,17 @@ def privacy_table(k: int, horizon: int, rho: float, delta: float) -> pd.DataFram
                 "per_call_epsilon": epsilon0,
                 "max_privacy_relevant_calls": 2 * k * horizon,
                 "discrete_gaussian_sigma_squared": np.nan,
+            },
+            {
+                "algorithm": "Our Private Synopsis",
+                "zCDP_rho": rho,
+                "epsilon_at_delta": epsilon_delta,
+                "delta": delta,
+                "per_call_epsilon": np.nan,
+                "max_privacy_relevant_calls": (m + 1) * horizon,
+                "discrete_gaussian_sigma_squared": (
+                    synopsis_sigma_squared
+                ),
             },
             {
                 "algorithm": "Bun et al. fixed-window mechanism",
