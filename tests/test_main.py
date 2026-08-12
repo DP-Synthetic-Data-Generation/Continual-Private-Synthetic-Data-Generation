@@ -9,9 +9,15 @@ import main
 class OutputConfigurationTests(unittest.TestCase):
     def test_output_directory_is_scoped_by_dataset_mode(self) -> None:
         self.assertEqual(
-            config.OUTPUT_DIR,
+            config.DATASET_OUTPUT_DIR,
             config.OUTPUT_ROOT / config.DATASET_MODE.strip().lower(),
         )
+        expected_output = (
+            config.DATASET_OUTPUT_DIR / "multi_dataset"
+            if config.MULTI_DATASET_MODE
+            else config.DATASET_OUTPUT_DIR
+        )
+        self.assertEqual(config.OUTPUT_DIR, expected_output)
         self.assertEqual(
             config.CSV_OUTPUT_DIR,
             config.OUTPUT_DIR / "csv",
@@ -81,6 +87,23 @@ class OutputConfigurationTests(unittest.TestCase):
         self.assertIn("T=12", footer)
         self.assertIn("n=2000", footer)
         self.assertIn("trials=17", footer)
+
+    def test_multi_dataset_footer_and_csv_metadata_are_explicit(self) -> None:
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", True),
+            patch.object(main.config, "N_DATASETS", 3),
+        ):
+            footer = main.parameter_text(k=4, horizon=12, n_users=2000)
+            frame = main.add_parameters(
+                main.pd.DataFrame({"value": [1.0]}),
+                k=4,
+                horizon=12,
+                n_users=2000,
+            )
+
+        self.assertIn("datasets/trial=3", footer)
+        self.assertTrue(frame.iloc[0]["multi_dataset_mode"])
+        self.assertEqual(frame.iloc[0]["datasets_per_trial"], 3)
 
     def test_each_comparison_has_an_independent_scale_setting(self) -> None:
         positive = main.np.array([0.1, 0.2])
@@ -375,6 +398,265 @@ class MainValidationTests(unittest.TestCase):
         )
         csv_dir.mkdir.assert_called_once_with(parents=True, exist_ok=True)
 
+    def test_multi_dataset_collection_is_generated_once_per_seed(self) -> None:
+        datasets = [
+            main.np.full((2, 3), value, dtype=main.np.uint8)
+            for value in (0, 1, 0)
+        ]
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", True),
+            patch.object(main.config, "N_DATASETS", 3),
+            patch.object(
+                main,
+                "get_data",
+                side_effect=[(data, 2, 3) for data in datasets],
+            ) as get_data,
+        ):
+            loaded, n_users, horizon = main.get_datasets()
+
+        self.assertEqual(len(loaded), 3)
+        for actual, expected in zip(loaded, datasets):
+            main.np.testing.assert_array_equal(actual, expected)
+        self.assertEqual((n_users, horizon), (2, 3))
+        seeds = [call.kwargs["seed"] for call in get_data.call_args_list]
+        self.assertEqual(len(set(seeds)), 3)
+        self.assertEqual(
+            tuple(seeds), main.dataset_generation_seeds(config.RANDOM_SEED, 3)
+        )
+
+    def test_single_dataset_seed_layout_is_backward_compatible(self) -> None:
+        n_trials = 3
+        [grid] = main.mechanism_seed_grid(2025, n_trials, 1)
+        legacy = main.np.random.SeedSequence(2025).spawn(3 * n_trials)
+        expected = [
+            (
+                legacy[2 * trial],
+                legacy[2 * trial + 1],
+                legacy[2 * n_trials + trial],
+            )
+            for trial in range(n_trials)
+        ]
+
+        for actual_trial, expected_trial in zip(grid, expected):
+            for actual, legacy_seed in zip(actual_trial, expected_trial):
+                main.np.testing.assert_array_equal(
+                    actual.generate_state(4), legacy_seed.generate_state(4)
+                )
+        self.assertEqual(main.dataset_generation_seeds(2025, 1), (2025,))
+
+    def test_multi_dataset_mechanism_seeds_are_unique_and_reproducible(
+        self,
+    ) -> None:
+        def states(seed: int) -> list[tuple[int, ...]]:
+            grid = main.mechanism_seed_grid(seed, 3, 2)
+            return [
+                tuple(int(value) for value in mechanism.generate_state(4))
+                for dataset in grid
+                for trial in dataset
+                for mechanism in trial
+            ]
+
+        first = states(2025)
+        self.assertEqual(first, states(2025))
+        self.assertEqual(len(first), 3 * 3 * 2)
+        self.assertEqual(len(set(first)), len(first))
+        self.assertNotEqual(first, states(2026))
+
+    def test_multi_dataset_collection_requires_matching_shapes(self) -> None:
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", True),
+            patch.object(main.config, "N_DATASETS", 2),
+            patch.object(
+                main,
+                "get_data",
+                side_effect=[
+                    (main.np.zeros((2, 3), dtype=main.np.uint8), 2, 3),
+                    (main.np.zeros((4, 3), dtype=main.np.uint8), 4, 3),
+                ],
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "same user count"):
+                main.get_datasets()
+
+    def test_error_runner_requires_the_configured_dataset_count(self) -> None:
+        datasets = [
+            main.np.zeros((2, 3), dtype=main.np.uint8),
+            main.np.ones((2, 3), dtype=main.np.uint8),
+        ]
+        with patch.object(main.config, "MULTI_DATASET_MODE", False):
+            with self.assertRaisesRegex(
+                ValueError, "Expected 1 configured dataset"
+            ):
+                main.run_error_experiment(
+                    datasets,
+                    n_users=2,
+                    horizon=3,
+                    modes=Mock(),
+                )
+
+    def test_multi_dataset_runner_averages_trials_and_drops_full_failure(
+        self,
+    ) -> None:
+        datasets = [
+            main.np.zeros((2, 1), dtype=main.np.uint8),
+            main.np.ones((2, 1), dtype=main.np.uint8),
+        ]
+        labels = {
+            "ours": "Algorithm 1 (ours)",
+            "our-private-synopsis": "Our Private Synopsis",
+            "bun-debiased": "Bun debiased",
+            "bun-raw": "Bun padding included",
+        }
+        mode_bases = {
+            "ours": 0.0,
+            "our-private-synopsis": 10.0,
+            "bun-debiased": 20.0,
+            "bun-raw": 30.0,
+        }
+
+        def mechanism_result(data, name, *, synopsis=False):
+            result = {"dataset": int(data[0, 0]), "name": name}
+            if synopsis:
+                result["processed_lengths"] = [1]
+            return result
+
+        bun_dataset_calls = {0: 0, 1: 0}
+
+        def bun_result(data, *args, **kwargs):
+            dataset = int(data[0, 0])
+            trial = bun_dataset_calls[dataset]
+            bun_dataset_calls[dataset] += 1
+            if dataset == 1 and trial == 0:
+                raise RuntimeError("expected test failure")
+            return mechanism_result(
+                data, "Bun et al. fixed-window mechanism"
+            )
+
+        def evaluated(result, true_counts, n_users, k, ell_values, trial, mode,
+                      **kwargs):
+            value = mode_bases[mode] + trial + 2 * result["dataset"]
+            identity = {
+                "trial": trial,
+                "algorithm": labels[mode],
+                "mode": mode,
+                "estimator": mode,
+                "ell": 1,
+            }
+            return Mock(
+                by_length=[
+                    {
+                        **identity,
+                        "max_time_max_string_error": value,
+                        "average_time_max_string_error": value,
+                        "max_time_average_string_error": value,
+                        "average_time_average_string_error": value,
+                    }
+                ],
+                by_time=[
+                    {
+                        **identity,
+                        "time": 1,
+                        "average_string_error": value,
+                    }
+                ],
+            )
+
+        modes = main.ExperimentModes(
+            ell_values=[1],
+            time_variability_ell_values=[1],
+            enabled_definitions={},
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=True,
+            compute_max_time_average_strings=True,
+            compute_all_average=True,
+        )
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", True),
+            patch.object(main.config, "N_DATASETS", 2),
+            patch.object(main.config, "N_TRIALS", 2),
+            patch.object(main.config, "K", 1),
+            patch.object(main.config, "EVALUATE_AVERAGE_TRIALS_REST_MAX", False),
+            patch.object(
+                main.config,
+                "EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS",
+                False,
+            ),
+            patch.object(main.config, "EVALUATE_ALL_AVERAGE", False),
+            patch.object(main.config, "EVALUATE_TRIAL_VARIABILITY", False),
+            patch.object(main.config, "EVALUATE_TIME_VARIABILITY", False),
+            patch.object(main, "padding_per_bin", return_value=0),
+            patch.object(main, "suffix_histograms", return_value={}),
+            patch.object(
+                main,
+                "run_algorithm_1",
+                side_effect=lambda data, *args, **kwargs: mechanism_result(
+                    data, "Algorithm 1"
+                ),
+            ) as ours,
+            patch.object(
+                main,
+                "run_our_private_synopsis",
+                side_effect=lambda data, *args, **kwargs: mechanism_result(
+                    data, "Synopsis", synopsis=True
+                ),
+            ) as synopsis,
+            patch.object(main, "run_algorithm_2", side_effect=bun_result) as bun,
+            patch.object(main, "evaluate_error_metrics", side_effect=evaluated),
+            patch.object(main, "privacy_table", return_value=main.pd.DataFrame()),
+            patch.object(main, "csv_error_experiment_results") as save_results,
+        ):
+            main.run_error_experiment(datasets, 2, 1, modes)
+
+        self.assertEqual(ours.call_count, 4)
+        self.assertEqual(synopsis.call_count, 4)
+        self.assertEqual(bun.call_count, 4)
+        trial_rows = save_results.call_args.args[2]
+        time_rows = save_results.call_args.args[3]
+        tracking = save_results.call_args.args[6]
+        self.assertEqual(
+            trial_rows.groupby("mode").size().to_dict(),
+            {
+                "ours": 2,
+                "our-private-synopsis": 2,
+                "bun-debiased": 1,
+                "bun-raw": 1,
+            },
+        )
+        self.assertEqual(len(time_rows), len(trial_rows))
+        self.assertTrue((trial_rows["datasets_averaged"] == 2).all())
+        ours_values = trial_rows.loc[
+            trial_rows["mode"] == "ours",
+            "max_time_max_string_error",
+        ].to_list()
+        self.assertEqual(ours_values, [1.0, 2.0])
+        failed_bun = tracking.loc[
+            (tracking["algorithm"] == "Bun et al. fixed-window mechanism")
+            & (tracking["trial"] == 0)
+        ]
+        self.assertEqual(len(failed_bun), 2)
+        self.assertEqual(failed_bun["succeeded"].to_list(), [True, False])
+        self.assertFalse(failed_bun["logical_trial_succeeded"].any())
+
+    def test_rejects_invalid_multi_dataset_configuration(self) -> None:
+        with patch.object(main.config, "MULTI_DATASET_MODE", "yes"):
+            with self.assertRaisesRegex(ValueError, "must be boolean"):
+                main.validate_config()
+
+        for invalid_count in (True, 0, -1, 1.5):
+            with self.subTest(invalid_count=invalid_count):
+                with patch.object(main.config, "N_DATASETS", invalid_count):
+                    with self.assertRaisesRegex(
+                        ValueError, "positive integer"
+                    ):
+                        main.validate_config()
+
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", True),
+            patch.object(main.config, "DATASET_MODE", "matrix"),
+        ):
+            with self.assertRaisesRegex(ValueError, "requires.*demo"):
+                main.validate_config()
+
     def test_rejects_nonboolean_pairwise_scale_settings(self) -> None:
         for setting in (
             "PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE",
@@ -452,10 +734,23 @@ class MainValidationTests(unittest.TestCase):
         )
         self.assertNotIn(r"\sum", main.ALL_AVERAGE_FORMULA)
         self.assertNotIn(r"\frac", main.ALL_AVERAGE_FORMULA)
+        if config.MULTI_DATASET_MODE:
+            expected_time_formula = (
+                r"$B_{r,t,\ell}=\text{avg}_{d\in\text{datasets}}\,"
+                r"\text{avg}_{s,\,|s|=\ell}|e_{r,d,s}^{t}|,"
+                r"\quad \ell=8$"
+            )
+            self.assertIn(
+                r"\text{avg}_{d\in\text{datasets}}",
+                main.ALL_AVERAGE_FORMULA,
+            )
+        else:
+            expected_time_formula = (
+                r"$B_{r,t,\ell}=\text{avg}_{s,\,|s|=\ell}"
+                r"|e_{r,s}^{t}|,\quad \ell=8$"
+            )
         self.assertEqual(
-            main.time_average_string_formula(8),
-            r"$B_{r,t,\ell}=\text{avg}_{s,\,|s|=\ell}"
-            r"|e_{r,s}^{t}|,\quad \ell=8$",
+            main.time_average_string_formula(8), expected_time_formula
         )
 
     def test_error_formula_titles_have_extra_vertical_padding(self) -> None:

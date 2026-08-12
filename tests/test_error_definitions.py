@@ -8,6 +8,7 @@ from metrics import (
     AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
     TRIAL_VARIABILITY,
+    average_error_rows_across_datasets,
     evaluate_error_metrics,
     summarize_error_by_length,
     summarize_trial_variability,
@@ -43,6 +44,111 @@ class ErrorDefinitionTests(unittest.TestCase):
             }
             for differences in (first_differences, second_differences)
         ]
+
+    def test_dataset_metrics_are_averaged_within_each_trial(self) -> None:
+        rows = []
+        for trial, values in enumerate(((0.2, 0.6), (0.1, 0.3))):
+            for dataset, value in enumerate(values):
+                rows.append(
+                    {
+                        "dataset": dataset,
+                        "trial": trial,
+                        "algorithm": "Algorithm 1 (ours)",
+                        "mode": "ours",
+                        "estimator": "estimated_count / n",
+                        "ell": 1,
+                        "max_time_max_string_error": value,
+                        "average_time_max_string_error": value,
+                    }
+                )
+        # An incomplete trial must not become an average over only one dataset.
+        rows.append({**rows[0], "trial": 2, "dataset": 0})
+
+        with self.assertRaisesRegex(ValueError, "all configured datasets"):
+            average_error_rows_across_datasets(rows, 2)
+        averaged = average_error_rows_across_datasets(
+            rows,
+            2,
+            excluded_mode_trials={("ours", 2)},
+        )
+
+        self.assertEqual(len(averaged), 2)
+        np.testing.assert_allclose(
+            [row["max_time_max_string_error"] for row in averaged],
+            [0.4, 0.2],
+        )
+        self.assertEqual(
+            [row["datasets_averaged"] for row in averaged], [2, 2]
+        )
+        frame = pd.DataFrame(averaged)
+        summary = summarize_error_by_length(
+            frame,
+            self.n_users,
+            True,
+            False,
+            False,
+        )
+        variability = summarize_trial_variability(frame)
+        self.assertAlmostEqual(summary.iloc[0]["normalized_error"], 0.3)
+        selected = variability.loc[
+            variability["statistic"] == "max_time_max_string"
+        ].iloc[0]
+        self.assertEqual(selected["successful_trials"], 2)
+        self.assertAlmostEqual(selected["trial_variance"], 0.01)
+
+        time_rows = [
+            {
+                "dataset": dataset,
+                "trial": 0,
+                "algorithm": "Algorithm 1 (ours)",
+                "mode": "ours",
+                "estimator": "estimated_count / n",
+                "ell": 1,
+                "time": time,
+                "average_string_error": value,
+            }
+            for dataset, dataset_values in enumerate(
+                ((0.2, 0.4), (0.6, 0.8))
+            )
+            for time, value in enumerate(dataset_values, start=1)
+        ]
+        averaged_time = average_error_rows_across_datasets(time_rows, 2)
+        np.testing.assert_allclose(
+            [row["average_string_error"] for row in averaged_time],
+            [0.4, 0.6],
+        )
+
+    def test_nonlinear_error_is_computed_before_dataset_average(self) -> None:
+        truth = {1: np.array([[5, 5]])}
+        dataset_results = (
+            {"counts": {1: np.array([[10, 0]])}},
+            {"counts": {1: np.array([[0, 10]])}},
+        )
+        rows = []
+        for dataset, result in enumerate(dataset_results):
+            evaluated = evaluate_error_metrics(
+                result,
+                truth,
+                10,
+                1,
+                [1],
+                0,
+                "ours",
+                compute_max_time_max_string=True,
+                compute_average_time_max_string=False,
+                compute_max_time_average_strings=False,
+                compute_all_average=False,
+            )
+            rows.extend(
+                {**row, "dataset": dataset}
+                for row in evaluated.by_length
+            )
+
+        [averaged] = average_error_rows_across_datasets(rows, 2)
+
+        # Each dataset has max error 0.5. Averaging histograms first would
+        # incorrectly cancel the errors and produce zero.
+        self.assertAlmostEqual(averaged["max_time_max_string_error"], 0.5)
 
     def test_average_over_trials_definitions_and_variability(self) -> None:
         length_rows: list[dict[str, object]] = []

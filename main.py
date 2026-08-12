@@ -26,6 +26,7 @@ from metrics import (
     AVERAGE_TRIALS_REST_MAX,
     TIME_VARIABILITY,
     TRIAL_VARIABILITY,
+    average_error_rows_across_datasets,
     evaluate_error_metrics,
     padding_per_bin,
     padding_table,
@@ -58,27 +59,95 @@ SYNTHETIC_DATASET_OPTION_MODES = {
 # The normalized-count padding-inclusive baseline shares the left axis with
 # ours. Only the optional paper-proportion estimand needs a separate scale.
 RAW_ERROR_MODES = frozenset({"bun-raw-proportion"})
+DATASET_SEED_NAMESPACE = 0xD47A5E7
 
+
+def configured_dataset_count() -> int:
+    """Return the number of datasets averaged within each logical trial."""
+
+    return config.N_DATASETS if config.MULTI_DATASET_MODE else 1
+
+
+def dataset_generation_seeds(
+    random_seed: int, dataset_count: int
+) -> tuple[int, ...]:
+    """Return reproducible, independent seeds for generated datasets."""
+
+    if dataset_count == 1:
+        return (int(random_seed),)
+    root = np.random.SeedSequence([int(random_seed), DATASET_SEED_NAMESPACE])
+    return tuple(
+        int(child.generate_state(1, dtype=np.uint64)[0])
+        for child in root.spawn(dataset_count)
+    )
+
+
+def mechanism_seed_grid(
+    random_seed: int, n_trials: int, dataset_count: int
+) -> list[list[tuple[np.random.SeedSequence, ...]]]:
+    """Return one independent RNG seed per mechanism, trial, and dataset.
+
+    The indexing extends the original single-dataset layout, so M=1 is
+    bit-for-bit compatible with the previous mechanism random streams.
+    """
+
+    root = np.random.SeedSequence(random_seed)
+    child_seeds = root.spawn(3 * n_trials * dataset_count)
+    synopsis_offset = 2 * n_trials * dataset_count
+    return [
+        [
+            (
+                child_seeds[2 * (trial * dataset_count + dataset)],
+                child_seeds[2 * (trial * dataset_count + dataset) + 1],
+                child_seeds[
+                    synopsis_offset + trial * dataset_count + dataset
+                ],
+            )
+            for trial in range(n_trials)
+        ]
+        for dataset in range(dataset_count)
+    ]
+
+
+DATASET_AVERAGE_FORMULA = (
+    r"\text{avg}_{d\in\text{datasets}}\,"
+    if config.MULTI_DATASET_MODE
+    else ""
+)
+ERROR_FORMULA_SUBSCRIPT = (
+    "r,d,s" if config.MULTI_DATASET_MODE else "r,s"
+)
 AVERAGE_TRIALS_REST_MAX_FORMULA = (
     r"$\text{avg}_{r\in\text{trials}}\,"
-    r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+    + DATASET_AVERAGE_FORMULA
+    + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_FORMULA = (
-    r"$\text{avg}_{r\in\text{trials}}\,\max_{k\leq t\leq T}\,"
-    r"\text{avg}_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+    r"$\text{avg}_{r\in\text{trials}}\,"
+    + DATASET_AVERAGE_FORMULA
+    + r"\max_{k\leq t\leq T}\,\text{avg}_{s,\,|s|=\ell}"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 ALL_AVERAGE_FORMULA = (
     r"$\text{avg}_{r\in\text{trials}}\,"
-    r"\text{avg}_{k\leq t\leq T}\,"
-    r"\text{avg}_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+    + DATASET_AVERAGE_FORMULA
+    + r"\text{avg}_{k\leq t\leq T}\,"
+    + r"\text{avg}_{s,\,|s|=\ell}"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 MAX_TIME_MAX_STRING_FORMULA = (
-    r"$M_{r,\ell}=\max_{k\leq t\leq T}"
-    r"\max_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+    r"$M_{r,\ell}="
+    + DATASET_AVERAGE_FORMULA
+    + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 AVERAGE_TIME_MAX_STRING_FORMULA = (
-    r"$A_{r,\ell}=\text{avg}_{k\leq t\leq T}\,"
-    r"\max_{s,\,|s|=\ell}|e_{r,s}^{t}|$"
+    r"$A_{r,\ell}="
+    + DATASET_AVERAGE_FORMULA
+    + r"\text{avg}_{k\leq t\leq T}\,"
+    + r"\max_{s,\,|s|=\ell}"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 
 
@@ -235,8 +304,9 @@ def pairwise_comparison_frames(
 def time_average_string_formula(ell: int) -> str:
     """Return the exact per-trial error formula for a fixed length."""
     return (
-        rf"$B_{{r,t,\ell}}=\text{{avg}}_{{s,\,|s|=\ell}}"
-        rf"|e_{{r,s}}^{{t}}|,\quad \ell={ell}$"
+        rf"$B_{{r,t,\ell}}={DATASET_AVERAGE_FORMULA}"
+        rf"\text{{avg}}_{{s,\,|s|=\ell}}"
+        rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|,\quad \ell={ell}$"
     )
 
 
@@ -359,9 +429,14 @@ def configured_legend_handles(
 
 def parameter_text(k: int, horizon: int, n_users: int) -> str:
     """Return the core experiment parameters in a compact, reusable form."""
+    dataset_text = (
+        f", datasets/trial={configured_dataset_count()}"
+        if config.MULTI_DATASET_MODE
+        else ""
+    )
     return (
         f"k={k}, T={horizon}, n={n_users}, trials={config.N_TRIALS}, "
-        f"rho={config.RHO:g}, beta={config.BETA:g}"
+        f"rho={config.RHO:g}, beta={config.BETA:g}{dataset_text}"
     )
 
 
@@ -375,6 +450,8 @@ def add_parameters(
     result["n"] = n_users
     result["rho"] = config.RHO
     result["beta"] = config.BETA
+    result["multi_dataset_mode"] = config.MULTI_DATASET_MODE
+    result["datasets_per_trial"] = configured_dataset_count()
     return result
 
 
@@ -935,6 +1012,22 @@ def validate_config():
     ):
         if not isinstance(getattr(config, scale_setting), (bool, np.bool_)):
             raise ValueError(f"{scale_setting} must be boolean")
+    if not isinstance(config.MULTI_DATASET_MODE, (bool, np.bool_)):
+        raise ValueError("MULTI_DATASET_MODE must be boolean")
+    if (
+        isinstance(config.N_DATASETS, (bool, np.bool_))
+        or not isinstance(config.N_DATASETS, Integral)
+        or config.N_DATASETS <= 0
+    ):
+        raise ValueError("N_DATASETS must be a positive integer")
+    if (
+        config.MULTI_DATASET_MODE
+        and str(config.DATASET_MODE).strip().lower() != "demo"
+    ):
+        raise ValueError(
+            "MULTI_DATASET_MODE currently requires DATASET_MODE = 'demo'; "
+            "fixed SIPP/matrix inputs need an explicit resampling policy"
+        )
     if (
         isinstance(config.N_TRIALS, (bool, np.bool_))
         or not isinstance(config.N_TRIALS, Integral)
@@ -964,12 +1057,31 @@ def validate_config():
 
 
 def run_error_experiment(
-    data: np.ndarray,
+    datasets: list[np.ndarray] | np.ndarray,
     n_users: int,
     horizon: int,
     modes: ExperimentModes,
 ) -> None:
-    true_counts = suffix_histograms(data, config.K)
+    dataset_collection = (
+        [datasets] if isinstance(datasets, np.ndarray) else list(datasets)
+    )
+    if not dataset_collection:
+        raise ValueError("At least one dataset is required")
+    configured_count = configured_dataset_count()
+    if len(dataset_collection) != configured_count:
+        raise ValueError(
+            f"Expected {configured_count} configured dataset(s), received "
+            f"{len(dataset_collection)}"
+        )
+    expected_shape = (n_users, horizon)
+    for dataset, data in enumerate(dataset_collection):
+        if data.shape != expected_shape:
+            raise ValueError(
+                f"Dataset {dataset} has shape {data.shape}; expected "
+                f"{expected_shape}"
+            )
+
+    dataset_count = len(dataset_collection)
     n_pad = padding_per_bin(
         config.K,
         horizon,
@@ -984,118 +1096,172 @@ def run_error_experiment(
     )
 
     raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
-    seed_sequence = np.random.SeedSequence(config.RANDOM_SEED)
-    # Keep the original Algorithm 1 and Bun child-seed positions stable. New
-    # synopsis seeds occupy the appended block.
-    child_seeds = seed_sequence.spawn(3 * config.N_TRIALS)
+    seed_grid = mechanism_seed_grid(
+        config.RANDOM_SEED, config.N_TRIALS, dataset_count
+    )
     metric_options = modes.metric_options
-    error_by_length_rows: list[dict[str, object]] = []
-    error_by_time_rows: list[dict[str, object]] = []
+    dataset_length_rows: list[dict[str, object]] = []
+    dataset_time_rows: list[dict[str, object]] = []
     tracking_rows: list[dict[str, object]] = []
+    failed_mode_trials: set[tuple[str, int]] = set()
 
-    for trial in range(config.N_TRIALS):
-        ours_rng = np.random.default_rng(child_seeds[2 * trial])
-        bun_rng = np.random.default_rng(child_seeds[2 * trial + 1])
-        synopsis_rng = np.random.default_rng(
-            child_seeds[2 * config.N_TRIALS + trial]
-        )
+    for dataset, data in enumerate(dataset_collection):
+        true_counts = suffix_histograms(data, config.K)
+        for trial in range(config.N_TRIALS):
+            ours_seed, bun_seed, synopsis_seed = seed_grid[dataset][trial]
+            ours_rng = np.random.default_rng(ours_seed)
+            bun_rng = np.random.default_rng(bun_seed)
+            synopsis_rng = np.random.default_rng(synopsis_seed)
 
-        ours = run_algorithm_1(
-            data,
-            config.K,
-            config.RHO,
-            ours_rng,
-            true_counts=true_counts,
-        )
-        ours_errors = evaluate_error_metrics(
-            ours,
-            true_counts,
-            n_users,
-            config.K,
-            modes.ell_values,
-            trial,
-            "ours",
-            time_ell_values=modes.time_variability_ell_values,
-            **metric_options,
-        )
-        error_by_length_rows.extend(ours_errors.by_length)
-        error_by_time_rows.extend(ours_errors.by_time)
-        tracking_rows.append(tracking_record(ours, trial))
-        del ours
-
-        synopsis = run_our_private_synopsis(
-            data,
-            config.K,
-            config.RHO,
-            config.BETA,
-            synopsis_rng,
-            true_counts=true_counts,
-        )
-        processed_lengths = set(synopsis["processed_lengths"])
-        synopsis_errors = evaluate_error_metrics(
-            synopsis,
-            true_counts,
-            n_users,
-            config.K,
-            [
-                ell
-                for ell in modes.ell_values
-                if ell in processed_lengths
-            ],
-            trial,
-            "our-private-synopsis",
-            time_ell_values=[
-                ell
-                for ell in modes.time_variability_ell_values
-                if ell in processed_lengths
-            ],
-            **metric_options,
-        )
-        error_by_length_rows.extend(synopsis_errors.by_length)
-        error_by_time_rows.extend(synopsis_errors.by_time)
-        tracking_rows.append(tracking_record(synopsis, trial))
-        del synopsis
-
-        try:
-            bun = run_algorithm_2(
+            ours = run_algorithm_1(
                 data,
                 config.K,
                 config.RHO,
-                n_pad,
-                bun_rng,
+                ours_rng,
                 true_counts=true_counts,
             )
-            for evaluation_mode in ("bun-debiased", raw_mode):
-                bun_errors = evaluate_error_metrics(
-                    bun,
-                    true_counts,
-                    n_users,
-                    config.K,
-                    modes.ell_values,
-                    trial,
-                    evaluation_mode,
-                    time_ell_values=modes.time_variability_ell_values,
-                    **metric_options,
-                )
-                error_by_length_rows.extend(bun_errors.by_length)
-                error_by_time_rows.extend(bun_errors.by_time)
-            tracking_rows.append(tracking_record(bun, trial))
-            del bun
-        except RuntimeError as error:
-            print(
-                f"Trial {trial + 1}: Bun fixed-window mechanism failed: "
-                f"{error}"
+            ours_errors = evaluate_error_metrics(
+                ours,
+                true_counts,
+                n_users,
+                config.K,
+                modes.ell_values,
+                trial,
+                "ours",
+                time_ell_values=modes.time_variability_ell_values,
+                **metric_options,
+            )
+            dataset_length_rows.extend(
+                {**row, "dataset": dataset}
+                for row in ours_errors.by_length
+            )
+            dataset_time_rows.extend(
+                {**row, "dataset": dataset} for row in ours_errors.by_time
             )
             tracking_rows.append(
-                tracking_record(
-                    {"name": "Bun et al. fixed-window mechanism"},
-                    trial,
-                    succeeded=False,
-                    error=str(error),
-                )
+                {**tracking_record(ours, trial), "dataset": dataset}
             )
+            del ours
 
-        print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
+            synopsis = run_our_private_synopsis(
+                data,
+                config.K,
+                config.RHO,
+                config.BETA,
+                synopsis_rng,
+                true_counts=true_counts,
+            )
+            processed_lengths = set(synopsis["processed_lengths"])
+            synopsis_errors = evaluate_error_metrics(
+                synopsis,
+                true_counts,
+                n_users,
+                config.K,
+                [
+                    ell
+                    for ell in modes.ell_values
+                    if ell in processed_lengths
+                ],
+                trial,
+                "our-private-synopsis",
+                time_ell_values=[
+                    ell
+                    for ell in modes.time_variability_ell_values
+                    if ell in processed_lengths
+                ],
+                **metric_options,
+            )
+            dataset_length_rows.extend(
+                {**row, "dataset": dataset}
+                for row in synopsis_errors.by_length
+            )
+            dataset_time_rows.extend(
+                {**row, "dataset": dataset}
+                for row in synopsis_errors.by_time
+            )
+            tracking_rows.append(
+                {**tracking_record(synopsis, trial), "dataset": dataset}
+            )
+            del synopsis
+
+            try:
+                bun = run_algorithm_2(
+                    data,
+                    config.K,
+                    config.RHO,
+                    n_pad,
+                    bun_rng,
+                    true_counts=true_counts,
+                )
+                for evaluation_mode in ("bun-debiased", raw_mode):
+                    bun_errors = evaluate_error_metrics(
+                        bun,
+                        true_counts,
+                        n_users,
+                        config.K,
+                        modes.ell_values,
+                        trial,
+                        evaluation_mode,
+                        time_ell_values=modes.time_variability_ell_values,
+                        **metric_options,
+                    )
+                    dataset_length_rows.extend(
+                        {**row, "dataset": dataset}
+                        for row in bun_errors.by_length
+                    )
+                    dataset_time_rows.extend(
+                        {**row, "dataset": dataset}
+                        for row in bun_errors.by_time
+                    )
+                tracking_rows.append(
+                    {**tracking_record(bun, trial), "dataset": dataset}
+                )
+                del bun
+            except RuntimeError as error:
+                failed_mode_trials.update(
+                    (evaluation_mode, trial)
+                    for evaluation_mode in ("bun-debiased", raw_mode)
+                )
+                prefix = (
+                    f"Dataset {dataset + 1}/{dataset_count}, "
+                    if dataset_count > 1
+                    else ""
+                )
+                print(
+                    f"{prefix}trial {trial + 1}: Bun fixed-window "
+                    f"mechanism failed: {error}"
+                )
+                tracking_rows.append(
+                    {
+                        **tracking_record(
+                            {"name": "Bun et al. fixed-window mechanism"},
+                            trial,
+                            succeeded=False,
+                            error=str(error),
+                        ),
+                        "dataset": dataset,
+                    }
+                )
+
+            if dataset_count == 1:
+                print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
+            else:
+                print(
+                    f"Completed dataset {dataset + 1}/{dataset_count}, "
+                    f"trial {trial + 1}/{config.N_TRIALS}"
+                )
+        del true_counts
+
+    error_by_length_rows = average_error_rows_across_datasets(
+        dataset_length_rows,
+        dataset_count,
+        excluded_mode_trials=failed_mode_trials,
+    )
+    error_by_time_rows = average_error_rows_across_datasets(
+        dataset_time_rows,
+        dataset_count,
+        excluded_mode_trials=failed_mode_trials,
+    )
 
     error_by_length_trials = pd.DataFrame(error_by_length_rows)
     error_by_time_trials = pd.DataFrame(error_by_time_rows)
@@ -1116,6 +1282,18 @@ def run_error_experiment(
         else pd.DataFrame()
     )
     tracking = pd.DataFrame(tracking_rows)
+    if not tracking.empty:
+        tracking_groups = tracking.groupby(
+            ["algorithm", "trial"], sort=False
+        )["succeeded"]
+        execution_counts = tracking_groups.transform("size")
+        if not bool((execution_counts == dataset_count).all()):
+            raise RuntimeError(
+                "Mechanism tracking is missing a dataset execution"
+            )
+        tracking["logical_trial_succeeded"] = (
+            tracking_groups.transform("all").astype(bool)
+        )
     privacy = privacy_table(config.K, horizon, config.RHO, config.DELTA)
 
     length_plot_settings = [
@@ -1378,7 +1556,9 @@ def get_experiment_modes() -> ExperimentModes:
     )
 
 
-def get_data():
+def get_data(*, seed: int | None = None):
+    """Load or generate one configured dataset."""
+
     config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     config.PRIVATE_SYNOPSIS_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR.mkdir(
@@ -1386,13 +1566,15 @@ def get_data():
     )
     if config.SAVE_CSV_RESULTS:
         config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    if seed is None:
+        seed = config.RANDOM_SEED
     data = load_dataset(
         mode=config.DATASET_MODE,
         path=config.DATASET_PATH,
         auto_download_sipp=config.AUTO_DOWNLOAD_SIPP,
         sipp_chunk_rows=config.SIPP_CHUNK_ROWS,
         max_users=config.MAX_USERS,
-        seed=config.RANDOM_SEED,
+        seed=seed,
         demo_n_users=config.DEMO_N_USERS,
         demo_initial_one_probability=config.DEMO_INITIAL_ONE_PROBABILITY,
         demo_zero_to_one_probability=config.DEMO_ZERO_TO_ONE_PROBABILITY,
@@ -1405,10 +1587,34 @@ def get_data():
     return data, n_users, horizon
 
 
+def get_datasets() -> tuple[list[np.ndarray], int, int]:
+    """Load the fixed dataset collection used by every algorithm trial."""
+
+    dataset_count = configured_dataset_count()
+    seeds = dataset_generation_seeds(config.RANDOM_SEED, dataset_count)
+    datasets: list[np.ndarray] = []
+    expected_shape: tuple[int, int] | None = None
+    for dataset, seed in enumerate(seeds):
+        data, n_users, horizon = get_data(seed=seed)
+        if expected_shape is None:
+            expected_shape = (n_users, horizon)
+        elif (n_users, horizon) != expected_shape:
+            raise ValueError(
+                "All generated datasets must have the same user count and "
+                f"horizon; dataset 0 has {expected_shape}, dataset {dataset} "
+                f"has {(n_users, horizon)}"
+            )
+        datasets.append(data)
+
+    if expected_shape is None:
+        raise RuntimeError("No datasets were generated")
+    return datasets, expected_shape[0], expected_shape[1]
+
+
 def main() -> None:
     validate_config()
 
-    data, n_users, horizon = get_data()
+    datasets, n_users, horizon = get_datasets()
 
     modes = get_experiment_modes()
     clear_error_figure_outputs()
@@ -1419,15 +1625,18 @@ def main() -> None:
         if is_enabled
     ]
     print("Enabled error definitions: " + ", ".join(enabled))
-    print(f"Dataset shape: {n_users:,} users x {horizon} time steps")
+    print(
+        f"Dataset collection: {len(datasets)} x "
+        f"({n_users:,} users x {horizon} time steps)"
+    )
     print(
         f"k={config.K}, ell={modes.ell_values}, rho={config.RHO}, "
-        f"trials={config.N_TRIALS}"
+        f"trials={config.N_TRIALS}, datasets/trial={len(datasets)}"
     )
 
     run_padding_experiment(n_users, horizon)
 
-    run_error_experiment(data, n_users, horizon, modes)
+    run_error_experiment(datasets, n_users, horizon, modes)
 
     print("\nDone.")
 

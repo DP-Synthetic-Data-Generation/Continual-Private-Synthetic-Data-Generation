@@ -51,6 +51,12 @@ DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
 N_TRIALS = 50    # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
+# False: preserve the original experiment on one fixed dataset.
+# True: generate N_DATASETS independent demo panels once, then average their
+# separately computed error metrics within each algorithm trial.
+MULTI_DATASET_MODE = True
+N_DATASETS = 5  # Used only when MULTI_DATASET_MODE is True.
+
 # Bun fixed-window padding per length-K bin:
 # "corrected": our paper's sufficient bound for nonnegative reconciliation.
 # "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency.
@@ -70,31 +76,37 @@ RAW_BASELINE_ESTIMAND = "normalized-count"
 # Valid choices: "normalized-count" or "paper-proportion".
 
 # Each switch controls related error outputs over times t = K,...,T.
-# For a successful trial r, time t, and length-ell string s, let
-#   e[r,t,s] = |estimated_count[r,t,s] - true_count[t,s]| / n.
+# For a successful trial r, dataset d, time t, and length-ell string s, let
+#   e[r,d,t,s] = |estimated_count[r,d,t,s] - true_count[d,t,s]| / n.
 # estimated_count is the released count for Algorithm 1 or Our Private
 # Synopsis, the padded count for the raw baseline, or the padding-subtracted
 # count for the debiased baseline.
-# Here R is the number of successful trials and s ranges over {0,1}^ell.
-# For the paper-proportion raw baseline only, e[r,t,s] is instead
-#   |released_padded_count[r,t,s] / n_star - true_count[t,s] / n|.
+# Here R is the number of successful logical trials and s ranges over
+# {0,1}^ell. In multi-dataset mode, each displayed per-trial metric is first
+# computed separately on every dataset, then averaged over d. A trial is kept
+# only when that mechanism succeeds on all N_DATASETS panels.
+# Let D be N_DATASETS in multi-dataset mode and 1 otherwise. For the
+# paper-proportion raw baseline only, e[r,d,t,s] is instead
+#   |released_padded_count[r,d,t,s] / n_star - true_count[d,t,s] / n|.
 
-# E_ell = (1/R) sum_{r=1}^R max_{K<=t<=T}
-#         max_{s in {0,1}^ell} e[r,t,s].
+# E_ell = (1/R) sum_r (1/D) sum_d max_{K<=t<=T}
+#         max_{s in {0,1}^ell} e[r,d,t,s].
 EVALUATE_AVERAGE_TRIALS_REST_MAX = True
 
-# E_ell = (1/R) sum_{r=1}^R max_{K<=t<=T}
-#         ((1/2^ell) sum_{s in {0,1}^ell} e[r,t,s]).
+# E_ell = (1/R) sum_r (1/D) sum_d max_{K<=t<=T}
+#         ((1/2^ell) sum_{s in {0,1}^ell} e[r,d,t,s]).
 EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = True
 
-# E_ell = (1/(R*(T-K+1)*2^ell)) sum_{r=1}^R sum_{t=K}^T
-#         sum_{s in {0,1}^ell} e[r,t,s].
+# E_ell = (1/(R*D*(T-K+1)*2^ell)) sum_r sum_d sum_{t=K}^T
+#         sum_{s in {0,1}^ell} e[r,d,t,s].
 EVALUATE_ALL_AVERAGE = True
 
 # The strip and violin plots show the across-trial distributions of
-#   M[r,ell] = max_{K<=t<=T} max_{s in {0,1}^ell} e[r,t,s]
+#   M[r,ell] = (1/D) sum_d max_{K<=t<=T}
+#              max_{s in {0,1}^ell} e[r,d,t,s]
 # and
-#   A[r,ell] = (1/(T-K+1)) sum_{t=K}^T max_{s in {0,1}^ell} e[r,t,s].
+#   A[r,ell] = (1/(D*(T-K+1))) sum_d sum_{t=K}^T
+#              max_{s in {0,1}^ell} e[r,d,t,s].
 EVALUATE_TRIAL_VARIABILITY = True
 
 # Vertical scale for the two error-plot families. False uses the
@@ -134,10 +146,15 @@ EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 
 # ---------------------------------------------------------------------------
-# Results are separated by dataset mode under OUTPUT_ROOT.
+# Results are separated by dataset and evaluation mode under OUTPUT_ROOT.
 # ---------------------------------------------------------------------------
 OUTPUT_ROOT = ROOT / "outputs"
-OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
+DATASET_OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
+OUTPUT_DIR = (
+    DATASET_OUTPUT_DIR / "multi_dataset"
+    if MULTI_DATASET_MODE
+    else DATASET_OUTPUT_DIR
+)
 CSV_OUTPUT_DIR = OUTPUT_DIR / "csv"
 PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "private_synopsis"
 PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "private_synthetic_data"

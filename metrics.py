@@ -323,6 +323,105 @@ def evaluate_error_metrics(
     return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
 
 
+def average_error_rows_across_datasets(
+    rows: list[dict[str, object]],
+    dataset_count: int,
+    excluded_mode_trials: set[tuple[str, int]] | None = None,
+) -> list[dict[str, object]]:
+    """Average dataset-level metrics into one value per algorithm trial.
+
+    Expected mechanism failures may exclude complete ``(mode, trial)`` pairs.
+    Every remaining metric group must contain exactly one row from every
+    configured dataset; otherwise the rows are internally inconsistent.
+    """
+
+    if (
+        isinstance(dataset_count, (bool, np.bool_))
+        or not isinstance(dataset_count, Integral)
+        or dataset_count <= 0
+    ):
+        raise ValueError("dataset_count must be a positive integer")
+    if not rows:
+        return []
+
+    frame = pd.DataFrame(rows)
+    identity_columns = [
+        "trial",
+        "algorithm",
+        "mode",
+        "estimator",
+        "ell",
+    ]
+    if "time" in frame.columns:
+        identity_columns.append("time")
+    required = {"dataset", *identity_columns}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError(
+            "Dataset-level error rows are missing columns: "
+            + ", ".join(sorted(missing))
+        )
+
+    excluded = excluded_mode_trials or set()
+    if excluded:
+        keep = [
+            (str(mode), int(trial)) not in excluded
+            for mode, trial in zip(frame["mode"], frame["trial"])
+        ]
+        frame = frame.loc[keep]
+        if frame.empty:
+            return []
+
+    value_columns = [
+        column
+        for column in frame.columns
+        if column not in required
+    ]
+    if not value_columns:
+        raise ValueError("Dataset-level error rows contain no metric values")
+
+    expected_datasets = set(range(int(dataset_count)))
+    averaged_rows: list[dict[str, object]] = []
+    for group_key, group in frame.groupby(
+        identity_columns, sort=False, dropna=False
+    ):
+        dataset_values = [int(value) for value in group["dataset"]]
+        observed_datasets = set(dataset_values)
+        if len(dataset_values) != len(observed_datasets):
+            raise ValueError(
+                "Each metric group must contain at most one row per dataset"
+            )
+        if not observed_datasets.issubset(expected_datasets):
+            raise ValueError(
+                "Dataset indices must lie in {0, ..., dataset_count - 1}"
+            )
+        if observed_datasets != expected_datasets:
+            missing_datasets = sorted(
+                expected_datasets.difference(observed_datasets)
+            )
+            raise ValueError(
+                "Every retained metric group must contain all configured "
+                "datasets; missing dataset indices: "
+                + ", ".join(str(value) for value in missing_datasets)
+            )
+
+        if not isinstance(group_key, tuple):
+            group_key = (group_key,)
+        averaged: dict[str, object] = dict(
+            zip(identity_columns, group_key)
+        )
+        for column in value_columns:
+            values = pd.to_numeric(group[column], errors="raise").to_numpy(
+                dtype=float
+            )
+            if not np.all(np.isfinite(values)):
+                raise ValueError("Dataset-level metric values must be finite")
+            averaged[column] = float(values.mean())
+        averaged["datasets_averaged"] = int(dataset_count)
+        averaged_rows.append(averaged)
+    return averaged_rows
+
+
 def summarize_error_by_length(
     frame: pd.DataFrame,
     n_users: int,

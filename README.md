@@ -162,11 +162,13 @@ python main.py
 ```
 
 Edit `config.py` to change the dataset, privacy budget, window size, selected
-horizon, number of trials, padding rule, or output location.
+horizon, number of trials, number of generated datasets, padding rule, or
+output location.
 
 Results are separated automatically by dataset mode: SIPP, matrix, and demo
 runs write to `outputs/sipp`, `outputs/matrix`, and `outputs/demo`,
-respectively.
+respectively. Multi-dataset demo runs use `outputs/demo/multi_dataset/` so they
+do not overwrite single-dataset results.
 
 For a quick smoke test, keep:
 
@@ -205,6 +207,23 @@ This creates a reproducible binary Markov panel. Its size and transition
 probabilities are configured through `DEMO_N_USERS`, `HORIZON`, and the
 remaining `DEMO_*` transition-probability settings. Demo horizons are not
 limited to 12; that limit applies only to the 2021 SIPP data.
+
+To average every logical trial over independent panels from this distribution,
+use:
+
+```python
+DATASET_MODE = "demo"
+MULTI_DATASET_MODE = True
+N_DATASETS = 5
+N_TRIALS = 50
+```
+
+The `N_DATASETS` panels are generated once and reused across all `N_TRIALS`
+algorithm trials. Each dataset-level error metric is computed separately, then
+the `N_DATASETS` metric values are averaged into one trial value. Multi-dataset
+mode is intentionally rejected for SIPP and matrix inputs: those are fixed
+files, so independent datasets would require an explicit bootstrap or
+resampling policy rather than repeated loading.
 
 ### 2021 SIPP data
 
@@ -262,6 +281,8 @@ materialized array with one user per row and one time step per column.
 | `BETA` | Failure probability used in the padding bound |
 | `DELTA` | Used only to report the equivalent $(\epsilon,\delta)$-DP value |
 | `N_TRIALS` | Independent repetitions |
+| `MULTI_DATASET_MODE` | `False` uses the original fixed single dataset; `True` averages each trial over independent generated demo datasets |
+| `N_DATASETS` | Number of demo datasets averaged inside each trial when multi-dataset mode is enabled |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `private_synopsis_plot_options` | Ordered algorithms for private-synopsis figures: `bun_et_al_debiased`, `algorithm_1_ours`, and/or `our_private_synopsis` |
@@ -296,11 +317,14 @@ symmetric-log is used and identified if the plotted errors include zero.
 Running `main.py` produces:
 
 Private-synopsis figures are saved under
-`outputs/<mode>/private_synopsis/`, while private-synthetic-data figures are
-saved under `outputs/<mode>/private_synthetic_data/`. The padding figure remains
-directly under `outputs/<mode>/`, and CSV files remain under
-`outputs/<mode>/csv/` (for example, `outputs/demo/csv/`). Every figure footer
-reports $k$, $T$, $n$, the configured number of trials, $\rho$, and $\beta$.
+`outputs/<mode>/<evaluation>/private_synopsis/`, while private-synthetic-data
+figures are saved under
+`outputs/<mode>/<evaluation>/private_synthetic_data/`. Here `<evaluation>` is
+empty in single-dataset mode and `multi_dataset/` in multi-dataset mode. The
+padding figure remains directly under that evaluation folder, and CSV files
+remain in its `csv/` folder. Every multi-dataset figure footer reports the
+number of datasets averaged per trial in addition to $k$, $T$, $n$, the number
+of trials, $\rho$, and $\beta$.
 At the start of a valid run, old `error_*.png` files in the active mode's two
 figure folders are removed so query-length-dependent filenames cannot
 accumulate across configurations. Padding figures, CSVs, and unrelated files
@@ -329,27 +353,29 @@ y-axis uses a short verbal description of the plotted error.
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
 | `csv/error_average_string_by_time_trials.csv` | Per-trial mean string error at each time and selected string length |
-| `csv/mechanism_tracking.csv` | Runtime, failures, padding, and operation counters |
+| `csv/mechanism_tracking.csv` | Per-dataset runtime, failures, whole-trial validity, padding, and operation counters |
 | `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
 
 Let
 
 $$
-e_{r,t,s}=\widehat f_{r,t,s}-f_{t,s}
+e_{r,d,t,s}=\widehat f_{r,d,t,s}-f_{d,t,s}.
 $$
+
+The dataset index $d$ is omitted in single-dataset mode.
 
 The estimate $\widehat f$ depends on the reported mode:
 
 $$
-\widehat f_{r,t,s} =
+\widehat f_{r,d,t,s} =
 \begin{cases}
-\widehat C_{r,t,s}/n,
+\widehat C_{r,d,t,s}/n,
   & \text{Algorithm 1},\\
-\widetilde C_{r,t,s}/n,
+\widetilde C_{r,d,t,s}/n,
   & \text{Our Private Synopsis},\\
-p_{r,t,s}/n,
+p_{r,d,t,s}/n,
   & \text{padding-included baseline},\\
-(p_{r,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
+(p_{r,d,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
   & \text{debiased baseline}.
 \end{cases}
 $$
@@ -358,54 +384,61 @@ Thus every curve in these figures uses the same original-population
 denominator. Padding-included and debiased estimates need not be valid
 proportions, so their errors are not bounded by $1$. Selecting
 `RAW_BASELINE_ESTIMAND = "paper-proportion"` instead uses
-$p_{r,t,s}/n_r^*$ and is bounded by $1$, because it compares two valid
+$p_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it compares two valid
 proportions.
 
-Let $R$ be the number of successful trials. Every summary curve uses an
-average over trials; the strip and violin plots additionally retain the
-individual trial values:
+Let $R$ be the number of successful logical trials and let $D$ be the effective
+dataset count: $D=1$ in single-dataset mode and `N_DATASETS` otherwise.
+Every dataset-level metric is computed before the average over $d$; this order
+matters for maxima and absolute errors. Summary curves then average the $R$
+logical trial values, while strip and violin plots retain those $R$ values:
 
 1. **Average over trials, the rest max**
 
    $$
-   E_\ell=\frac1R\sum_r\max_{k\le t\le T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   E_\ell=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
 2. **Average over trials and strings, max over time**
 
    $$
-   E_\ell=\frac1R\sum_r\max_{k\le t\le T}
-   \frac1{2^\ell}\sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   E_\ell=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
+   \frac1{2^\ell}\sum_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
 3. **All average**
 
    
    $$
-   E_\ell=\frac1R\sum_r\frac1{T-k+1}
+   E_\ell=\frac1R\sum_r\frac1D\sum_d\frac1{T-k+1}
    \sum_{t=k}^{T}\frac1{2^\ell}
-   \sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   \sum_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
 4. **Trial variability**
 
    $$
-   M_{r,\ell}=\max_{k\le t\le T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|
+   M_{r,\ell}=\frac1D\sum_d\max_{k\le t\le T}
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|
    $$
 
    and
 
    $$
-   A_{r,\ell}=\frac1{T-k+1}\sum_{t=k}^{T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   A_{r,\ell}=\frac1D\sum_d\frac1{T-k+1}\sum_{t=k}^{T}
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
-   The dataset is fixed across trials, so these distributions reflect the
-   mechanisms' internal randomness. Failed mechanism runs are excluded. For
+   The single dataset or generated collection of $D$ datasets is fixed across
+   trials. A mechanism trial is successful only if it succeeds on all $D$
+   datasets; an expected mechanism failure excludes that complete logical
+   trial, while any other incomplete metric group raises an error. The tracking
+   CSV retains each execution's `succeeded` value and adds
+   `logical_trial_succeeded` to identify all rows from an excluded trial. For
    each successful trial and each $\ell$, one value of $M_{r,\ell}$ and one
-   value of $A_{r,\ell}$ are computed. The strip plots show those values as
+   value of $A_{r,\ell}$ is computed. Thus the plots contain $R$ points per
+   mechanism and length, not $D\,R$ points. The strip plots show those values as
    individual points, while the violin plots estimate their across-trial
    densities. Solid lines connect the across-trial means
 
@@ -431,8 +464,8 @@ individual trial values:
    per successful trial at every comparable time:
 
    $$
-   B_{r,t,\ell}=\frac1{2^\ell}
-   \sum_{s\in\{0,1\}^{\ell}}|e_{r,t,s}|.
+   B_{r,t,\ell}=\frac1D\sum_d\frac1{2^\ell}
+   \sum_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
    The x-axis is $t$, and each violin is the across-trial distribution of
@@ -469,9 +502,14 @@ only when the associated `EVALUATE_*` switch is `True`.
 ## Reproducibility and interpretation
 
 - All pseudo-randomness is derived from `RANDOM_SEED`.
-- Each trial uses separate child random-number streams for all three algorithms.
+- Multi-dataset demo panels use reproducible independent dataset seeds.
+- Every `(dataset, trial, algorithm)` execution uses a separate child random-
+  number stream. The one-dataset seed layout remains backward compatible.
 - Keep `N_TRIALS` fixed when comparing configurations so the average-over-trials
   estimates have comparable Monte Carlo precision.
+- The privacy table describes one mechanism invocation. Dataset generation and
+  repeated experimental invocations evaluate accuracy; they are not a combined
+  release on one shared population and are not composed in that table.
 - `bun-original` reproduces the padding expression attributed to Bun et al.;
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.
