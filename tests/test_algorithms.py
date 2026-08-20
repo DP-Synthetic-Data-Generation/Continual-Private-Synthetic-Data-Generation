@@ -397,7 +397,7 @@ class AlgorithmImplementationTests(unittest.TestCase):
         self.assertEqual(baseline["zCDP_rho"], rho)
 
         synopsis = table.loc[
-            table["algorithm"] == "Our Private Synopsis"
+            table["algorithm"] == "Sparse private synopsis (ours)"
         ].iloc[0]
         m = k.bit_length()
         self.assertEqual(

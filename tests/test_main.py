@@ -23,6 +23,10 @@ class OutputConfigurationTests(unittest.TestCase):
             config.OUTPUT_DIR / "csv",
         )
         self.assertEqual(
+            config.DEMO_DATASET_OUTPUT_DIR,
+            config.DATASET_OUTPUT_DIR / "datasets",
+        )
+        self.assertEqual(
             config.PRIVATE_SYNOPSIS_OUTPUT_DIR,
             config.OUTPUT_DIR / "private_synopsis",
         )
@@ -50,7 +54,7 @@ class OutputConfigurationTests(unittest.TestCase):
         )
         self.assertEqual(
             main.algorithm_color(
-                "Bun fixed-window private synopsis (debiased)"
+                "Bun fixed-window private synopsis (potentially negative)"
             ),
             "tab:blue",
         )
@@ -62,7 +66,7 @@ class OutputConfigurationTests(unittest.TestCase):
             "tab:cyan",
         )
         self.assertEqual(
-            main.algorithm_color("Our Private Synopsis"),
+            main.algorithm_color("Sparse private synopsis (ours)"),
             "tab:green",
         )
         self.assertFalse(main.uses_raw_error_axis("bun-raw"))
@@ -358,8 +362,180 @@ class OutputConfigurationTests(unittest.TestCase):
         self.assertEqual(handles, [raw_handle, debiased_handle, ours_handle])
         self.assertEqual(labels, ["raw", "debiased", "ours"])
 
+    def test_trial_plot_legends_only_include_algorithm_handles(self) -> None:
+        algorithm = "Sparse private synopsis (ours)"
+        trials = main.pd.DataFrame(
+            {
+                "trial": [0],
+                "algorithm": [algorithm],
+                "mode": ["our-private-synopsis"],
+                "ell": [1],
+                "max_time_max_string_error": [0.25],
+            }
+        )
+        comparison = main.PairwiseComparison(
+            key="ours_vs_private_synopsis",
+            modes=("our-private-synopsis",),
+            caption="Private synopsis comparison",
+            use_log_scale=False,
+        )
+        spec = main.TrialPlotSpec(
+            value_column="max_time_max_string_error",
+            y_label="Worst-case error per trial",
+            strip_title="formula",
+            violin_title="formula",
+            strip_filename="strip.png",
+            violin_filename="violin.png",
+        )
+
+        for plot_kind in ("strip", "violin"):
+            with self.subTest(plot_kind=plot_kind):
+                figure = Mock()
+                axis = Mock()
+                with (
+                    patch.object(
+                        main.plt, "subplots", return_value=(figure, axis)
+                    ),
+                    patch.object(main.plt, "close"),
+                ):
+                    if plot_kind == "strip":
+                        main.plot_trial_strip_chart(
+                            trials,
+                            k=1,
+                            horizon=1,
+                            n_users=1,
+                            spec=spec,
+                            comparison=comparison,
+                        )
+                    else:
+                        main.plot_trial_violin(
+                            trials,
+                            k=1,
+                            horizon=1,
+                            n_users=1,
+                            x_column="ell",
+                            value_column="max_time_max_string_error",
+                            x_label="String length",
+                            y_label="Worst-case error per trial",
+                            title="formula",
+                            filename="violin.png",
+                            comparison=comparison,
+                        )
+
+                handles = axis.legend.call_args.kwargs["handles"]
+                labels = [handle.get_label() for handle in handles]
+                self.assertEqual(labels, [algorithm])
+                self.assertNotIn("Mean across trials", labels)
+
 
 class MainValidationTests(unittest.TestCase):
+    def test_demo_dataset_csvs_replace_the_previous_collection(self) -> None:
+        output_dir = (
+            Path(__file__).resolve().parents[1]
+            / "tmp"
+            / "test_demo_dataset_csv_export"
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        def remove_test_directory() -> None:
+            for output in output_dir.iterdir():
+                output.unlink()
+            output_dir.rmdir()
+
+        self.addCleanup(remove_test_directory)
+        stale_output = output_dir / "dataset_99.csv"
+        unrelated_output = output_dir / "notes.csv"
+        stale_output.write_text("stale\n", encoding="utf-8")
+        unrelated_output.write_text("keep\n", encoding="utf-8")
+        datasets = [
+            main.np.array([[0, 1], [1, 0]], dtype=main.np.uint8),
+            main.np.array([[1, 1], [0, 1]], dtype=main.np.uint8),
+        ]
+
+        with (
+            patch.object(main.config, "DATASET_MODE", "demo"),
+            patch.object(main.config, "DEMO_DATASET_OUTPUT_DIR", output_dir),
+        ):
+            saved = main.save_demo_datasets(datasets)
+
+            self.assertEqual(
+                saved,
+                (
+                    output_dir / "dataset_1.csv",
+                    output_dir / "dataset_2.csv",
+                ),
+            )
+            self.assertFalse(stale_output.exists())
+            self.assertTrue(unrelated_output.exists())
+            for output, expected in zip(saved, datasets):
+                frame = main.pd.read_csv(output)
+                self.assertEqual(list(frame.columns), ["time_1", "time_2"])
+                main.np.testing.assert_array_equal(
+                    frame.to_numpy(), expected
+                )
+
+            replacement = [main.np.array([[1, 0]], dtype=main.np.uint8)]
+            main.save_demo_datasets(replacement)
+
+        self.assertEqual(
+            sorted(
+                output.name
+                for output in output_dir.glob("dataset_*.csv")
+            ),
+            ["dataset_1.csv"],
+        )
+        main.np.testing.assert_array_equal(
+            main.pd.read_csv(output_dir / "dataset_1.csv").to_numpy(),
+            replacement[0],
+        )
+        self.assertTrue(unrelated_output.exists())
+
+    def test_non_demo_mode_does_not_touch_demo_dataset_csvs(self) -> None:
+        output_dir = (
+            Path(__file__).resolve().parents[1]
+            / "tmp"
+            / "test_non_demo_dataset_csv_export"
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        def remove_test_directory() -> None:
+            for output in output_dir.iterdir():
+                output.unlink()
+            output_dir.rmdir()
+
+        self.addCleanup(remove_test_directory)
+        existing = output_dir / "dataset_1.csv"
+        existing.write_text("original\n", encoding="utf-8")
+
+        with (
+            patch.object(main.config, "DATASET_MODE", "matrix"),
+            patch.object(main.config, "DEMO_DATASET_OUTPUT_DIR", output_dir),
+        ):
+            saved = main.save_demo_datasets(
+                [main.np.ones((1, 1), dtype=main.np.uint8)]
+            )
+
+        self.assertEqual(saved, ())
+        self.assertEqual(existing.read_text(encoding="utf-8"), "original\n")
+
+    def test_main_exports_the_loaded_demo_collection(self) -> None:
+        datasets = [main.np.zeros((2, 3), dtype=main.np.uint8)]
+        modes = Mock(enabled_definitions={}, ell_values=[1])
+        with (
+            patch.object(main, "validate_config"),
+            patch.object(
+                main, "get_datasets", return_value=(datasets, 2, 3)
+            ),
+            patch.object(main, "get_experiment_modes", return_value=modes),
+            patch.object(main, "save_demo_datasets") as save_datasets,
+            patch.object(main, "clear_error_figure_outputs"),
+            patch.object(main, "run_padding_experiment"),
+            patch.object(main, "run_error_experiment"),
+        ):
+            main.main()
+
+        save_datasets.assert_called_once_with(datasets)
+
     def test_get_data_creates_both_figure_directories(self) -> None:
         output_dir = Mock()
         synopsis_dir = Mock()
@@ -503,8 +679,10 @@ class MainValidationTests(unittest.TestCase):
         ]
         labels = {
             "ours": "Algorithm 1 (ours)",
-            "our-private-synopsis": "Our Private Synopsis",
-            "bun-debiased": "Bun debiased",
+            "our-private-synopsis": "Sparse private synopsis (ours)",
+            "bun-debiased": (
+                "Bun fixed-window private synopsis (potentially negative)"
+            ),
             "bun-raw": "Bun padding included",
         }
         mode_bases = {
@@ -548,15 +726,13 @@ class MainValidationTests(unittest.TestCase):
                         **identity,
                         "max_time_max_string_error": value,
                         "average_time_max_string_error": value,
-                        "max_time_average_string_error": value,
-                        "average_time_average_string_error": value,
                     }
                 ],
                 by_time=[
                     {
                         **identity,
                         "time": 1,
-                        "average_string_error": value,
+                        "max_string_error": value,
                     }
                 ],
             )
@@ -567,8 +743,6 @@ class MainValidationTests(unittest.TestCase):
             enabled_definitions={},
             compute_max_time_max_string=True,
             compute_average_time_max_string=True,
-            compute_max_time_average_strings=True,
-            compute_all_average=True,
         )
         with (
             patch.object(main.config, "MULTI_DATASET_MODE", True),
@@ -576,12 +750,6 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main.config, "N_TRIALS", 2),
             patch.object(main.config, "K", 1),
             patch.object(main.config, "EVALUATE_AVERAGE_TRIALS_REST_MAX", False),
-            patch.object(
-                main.config,
-                "EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS",
-                False,
-            ),
-            patch.object(main.config, "EVALUATE_ALL_AVERAGE", False),
             patch.object(main.config, "EVALUATE_TRIAL_VARIABILITY", False),
             patch.object(main.config, "EVALUATE_TIME_VARIABILITY", False),
             patch.object(main, "padding_per_bin", return_value=0),
@@ -676,12 +844,6 @@ class MainValidationTests(unittest.TestCase):
                 "EVALUATE_AVERAGE_TRIALS_REST_MAX",
                 False,
             ),
-            patch.object(
-                main.config,
-                "EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS",
-                False,
-            ),
-            patch.object(main.config, "EVALUATE_ALL_AVERAGE", False),
             patch.object(main.config, "EVALUATE_TIME_VARIABILITY", False),
             patch.object(
                 main.config,
@@ -716,11 +878,7 @@ class MainValidationTests(unittest.TestCase):
         )
 
     def test_error_plot_titles_are_exact_formulas(self) -> None:
-        length_formulas = (
-            main.AVERAGE_TRIALS_REST_MAX_FORMULA,
-            main.AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_FORMULA,
-            main.ALL_AVERAGE_FORMULA,
-        )
+        length_formulas = (main.AVERAGE_TRIALS_REST_MAX_FORMULA,)
 
         self.assertTrue(
             all(
@@ -728,29 +886,31 @@ class MainValidationTests(unittest.TestCase):
                 for formula in length_formulas
             )
         )
-        self.assertIn(
+        self.assertNotIn(
             r"\text{avg}_{r\in\text{trials}}",
-            main.ALL_AVERAGE_FORMULA,
+            main.AVERAGE_TRIALS_REST_MAX_FORMULA,
         )
-        self.assertNotIn(r"\sum", main.ALL_AVERAGE_FORMULA)
-        self.assertNotIn(r"\frac", main.ALL_AVERAGE_FORMULA)
+        self.assertIn(
+            r"\max_{s,\,|s|=\ell}",
+            main.AVERAGE_TRIALS_REST_MAX_FORMULA,
+        )
         if config.MULTI_DATASET_MODE:
             expected_time_formula = (
                 r"$B_{r,t,\ell}=\text{avg}_{d\in\text{datasets}}\,"
-                r"\text{avg}_{s,\,|s|=\ell}|e_{r,d,s}^{t}|,"
+                r"\max_{s,\,|s|=\ell}|e_{r,d,s}^{t}|,"
                 r"\quad \ell=8$"
             )
             self.assertIn(
                 r"\text{avg}_{d\in\text{datasets}}",
-                main.ALL_AVERAGE_FORMULA,
+                main.AVERAGE_TRIALS_REST_MAX_FORMULA,
             )
         else:
             expected_time_formula = (
-                r"$B_{r,t,\ell}=\text{avg}_{s,\,|s|=\ell}"
+                r"$B_{r,t,\ell}=\max_{s,\,|s|=\ell}"
                 r"|e_{r,s}^{t}|,\quad \ell=8$"
             )
         self.assertEqual(
-            main.time_average_string_formula(8), expected_time_formula
+            main.time_max_string_formula(8), expected_time_formula
         )
 
     def test_error_formula_titles_have_extra_vertical_padding(self) -> None:
@@ -816,12 +976,6 @@ class MainValidationTests(unittest.TestCase):
             patch.object(
                 main.config, "EVALUATE_AVERAGE_TRIALS_REST_MAX", False
             ),
-            patch.object(
-                main.config,
-                "EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS",
-                False,
-            ),
-            patch.object(main.config, "EVALUATE_ALL_AVERAGE", False),
             patch.object(main.config, "EVALUATE_TRIAL_VARIABILITY", False),
             patch.object(main.config, "EVALUATE_TIME_VARIABILITY", True),
         ):

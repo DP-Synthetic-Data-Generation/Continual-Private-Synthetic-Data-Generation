@@ -4,8 +4,6 @@ import numpy as np
 import pandas as pd
 
 from metrics import (
-    ALL_AVERAGE,
-    AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
     TRIAL_VARIABILITY,
     average_error_rows_across_datasets,
@@ -85,8 +83,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             frame,
             self.n_users,
             True,
-            False,
-            False,
         )
         variability = summarize_trial_variability(frame)
         self.assertAlmostEqual(summary.iloc[0]["normalized_error"], 0.3)
@@ -105,7 +101,7 @@ class ErrorDefinitionTests(unittest.TestCase):
                 "estimator": "estimated_count / n",
                 "ell": 1,
                 "time": time,
-                "average_string_error": value,
+                "max_string_error": value,
             }
             for dataset, dataset_values in enumerate(
                 ((0.2, 0.4), (0.6, 0.8))
@@ -114,7 +110,7 @@ class ErrorDefinitionTests(unittest.TestCase):
         ]
         averaged_time = average_error_rows_across_datasets(time_rows, 2)
         np.testing.assert_allclose(
-            [row["average_string_error"] for row in averaged_time],
+            [row["max_string_error"] for row in averaged_time],
             [0.4, 0.6],
         )
 
@@ -136,8 +132,6 @@ class ErrorDefinitionTests(unittest.TestCase):
                 "ours",
                 compute_max_time_max_string=True,
                 compute_average_time_max_string=False,
-                compute_max_time_average_strings=False,
-                compute_all_average=False,
             )
             rows.extend(
                 {**row, "dataset": dataset}
@@ -165,14 +159,12 @@ class ErrorDefinitionTests(unittest.TestCase):
                 time_ell_values=[1],
                 compute_max_time_max_string=True,
                 compute_average_time_max_string=True,
-                compute_max_time_average_strings=True,
-                compute_all_average=True,
             )
             length_rows.extend(trial_errors.by_length)
             time_rows.extend(trial_errors.by_time)
 
         np.testing.assert_allclose(
-            [row["average_string_error"] for row in time_rows],
+            [row["max_string_error"] for row in time_rows],
             [0.1, 0.2, 0.0, 0.1],
         )
         self.assertEqual([row["time"] for row in time_rows], [2, 3, 2, 3])
@@ -180,8 +172,6 @@ class ErrorDefinitionTests(unittest.TestCase):
         summary = summarize_error_by_length(
             pd.DataFrame(length_rows),
             self.n_users,
-            True,
-            True,
             True,
         )
         variability = summarize_trial_variability(
@@ -205,10 +195,6 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertAlmostEqual(
             value(AVERAGE_TRIALS_REST_MAX, 1), 0.15
         )
-        self.assertAlmostEqual(
-            value(AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS, 1), 0.15
-        )
-        self.assertAlmostEqual(value(ALL_AVERAGE, 1), 0.1)
         ell_one_variability = variability.loc[
             (variability["ell"] == 1)
             & (variability["statistic"] == "max_time_max_string")
@@ -275,22 +261,12 @@ class ErrorDefinitionTests(unittest.TestCase):
             0,
             "ours",
             compute_max_time_max_string=False,
-            compute_average_time_max_string=False,
-            compute_max_time_average_strings=False,
-            compute_all_average=True,
+            compute_average_time_max_string=True,
         ).by_length
 
         self.assertEqual(len(length_rows), 2)
-        self.assertIn(
-            "average_time_average_string_error", length_rows[0]
-        )
+        self.assertIn("average_time_max_string_error", length_rows[0])
         self.assertNotIn("max_time_max_string_error", length_rows[0])
-        self.assertNotIn(
-            "average_time_max_string_error", length_rows[0]
-        )
-        self.assertNotIn(
-            "max_time_average_string_error", length_rows[0]
-        )
 
     def test_time_plot_lengths_are_independent_of_length_summaries(self) -> None:
         evaluated = evaluate_error_metrics(
@@ -304,15 +280,13 @@ class ErrorDefinitionTests(unittest.TestCase):
             time_ell_values=[2],
             compute_max_time_max_string=True,
             compute_average_time_max_string=False,
-            compute_max_time_average_strings=False,
-            compute_all_average=False,
         )
 
         self.assertEqual({row["ell"] for row in evaluated.by_length}, {1})
         self.assertEqual({row["ell"] for row in evaluated.by_time}, {2})
         np.testing.assert_allclose(
-            [row["average_string_error"] for row in evaluated.by_time],
-            [0.15, 0.20],
+            [row["max_string_error"] for row in evaluated.by_time],
+            [0.30, 0.40],
         )
 
     def test_trial_variability_requires_both_plotted_statistics(self) -> None:
@@ -358,17 +332,12 @@ class ErrorDefinitionTests(unittest.TestCase):
             "bun-debiased",
             compute_max_time_max_string=True,
             compute_average_time_max_string=True,
-            compute_max_time_average_strings=True,
-            compute_all_average=True,
         ).by_length
 
         for row in length_rows:
             self.assertEqual(row["max_time_max_string_error"], 0.0)
             self.assertEqual(
-                row["max_time_average_string_error"], 0.0
-            )
-            self.assertEqual(
-                row["average_time_average_string_error"], 0.0
+                row["average_time_max_string_error"], 0.0
             )
         for ell in raw_counts:
             np.testing.assert_array_equal(raw_counts[ell], unchanged[ell])
@@ -396,18 +365,18 @@ class ErrorDefinitionTests(unittest.TestCase):
             0,
             "our-private-synopsis",
             compute_max_time_max_string=True,
-            compute_average_time_max_string=False,
-            compute_max_time_average_strings=False,
-            compute_all_average=True,
+            compute_average_time_max_string=True,
         ).by_length
 
-        self.assertEqual(rows[0]["algorithm"], "Our Private Synopsis")
+        self.assertEqual(
+            rows[0]["algorithm"], "Sparse private synopsis (ours)"
+        )
         self.assertEqual(
             rows[0]["estimator"], "thresholded_clipped_count / n"
         )
         self.assertAlmostEqual(rows[0]["max_time_max_string_error"], 0.3)
         self.assertAlmostEqual(
-            rows[0]["average_time_average_string_error"], 0.2125
+            rows[0]["average_time_max_string_error"], 0.3
         )
 
     def test_raw_padded_mode_uses_shared_original_population_scale(self) -> None:
@@ -432,8 +401,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             "bun-raw",
             compute_max_time_max_string=True,
             compute_average_time_max_string=True,
-            compute_max_time_average_strings=True,
-            compute_all_average=True,
         ).by_length
 
         self.assertEqual(
@@ -469,8 +436,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             "bun-raw-proportion",
             compute_max_time_max_string=True,
             compute_average_time_max_string=True,
-            compute_max_time_average_strings=True,
-            compute_all_average=True,
         ).by_length
 
         self.assertEqual(
@@ -506,8 +471,6 @@ class ErrorDefinitionTests(unittest.TestCase):
             "bun-debiased",
             compute_max_time_max_string=True,
             compute_average_time_max_string=False,
-            compute_max_time_average_strings=False,
-            compute_all_average=False,
         ).by_length
 
         self.assertEqual(
@@ -540,8 +503,6 @@ class ErrorDefinitionTests(unittest.TestCase):
                 "bun-raw",
                 compute_max_time_max_string=True,
                 compute_average_time_max_string=False,
-                compute_max_time_average_strings=False,
-                compute_all_average=False,
             )
 
 

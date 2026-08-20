@@ -21,8 +21,6 @@ from algorithms import (
 )
 from data_loader import load_dataset
 from metrics import (
-    ALL_AVERAGE,
-    AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
     AVERAGE_TRIALS_REST_MAX,
     TIME_VARIABILITY,
     TRIAL_VARIABILITY,
@@ -118,22 +116,9 @@ ERROR_FORMULA_SUBSCRIPT = (
     "r,d,s" if config.MULTI_DATASET_MODE else "r,s"
 )
 AVERAGE_TRIALS_REST_MAX_FORMULA = (
-    r"$\text{avg}_{r\in\text{trials}}\,"
+    "$"
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
-)
-AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_FORMULA = (
-    r"$\text{avg}_{r\in\text{trials}}\,"
-    + DATASET_AVERAGE_FORMULA
-    + r"\max_{k\leq t\leq T}\,\text{avg}_{s,\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
-)
-ALL_AVERAGE_FORMULA = (
-    r"$\text{avg}_{r\in\text{trials}}\,"
-    + DATASET_AVERAGE_FORMULA
-    + r"\text{avg}_{k\leq t\leq T}\,"
-    + r"\text{avg}_{s,\,|s|=\ell}"
     + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 MAX_TIME_MAX_STRING_FORMULA = (
@@ -158,8 +143,6 @@ class ExperimentModes:
     enabled_definitions: dict[str, bool]
     compute_max_time_max_string: bool
     compute_average_time_max_string: bool
-    compute_max_time_average_strings: bool
-    compute_all_average: bool
 
     @property
     def metric_options(self) -> dict[str, bool]:
@@ -168,10 +151,6 @@ class ExperimentModes:
             "compute_average_time_max_string": (
                 self.compute_average_time_max_string
             ),
-            "compute_max_time_average_strings": (
-                self.compute_max_time_average_strings
-            ),
-            "compute_all_average": self.compute_all_average,
         }
 
 
@@ -199,7 +178,7 @@ def algorithm_color(label: str) -> str:
     """Return a stable color for each mechanism across all figures."""
     if label.startswith("Algorithm 1"):
         return OUR_COLOR
-    if label == "Our Private Synopsis":
+    if label == "Sparse private synopsis (ours)":
         return OUR_PRIVATE_SYNOPSIS_COLOR
     if "padding included" in label or "raw proportion" in label:
         return BUN_RAW_COLOR
@@ -301,11 +280,11 @@ def pairwise_comparison_frames(
     return result
 
 
-def time_average_string_formula(ell: int) -> str:
+def time_max_string_formula(ell: int) -> str:
     """Return the exact per-trial error formula for a fixed length."""
     return (
         rf"$B_{{r,t,\ell}}={DATASET_AVERAGE_FORMULA}"
-        rf"\text{{avg}}_{{s,\,|s|=\ell}}"
+        rf"\max_{{s,\,|s|=\ell}}"
         rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|,\quad \ell={ell}$"
     )
 
@@ -346,6 +325,31 @@ def clear_error_figure_outputs() -> None:
         for output in output_dir.glob("error_*.png"):
             if output.is_file():
                 output.unlink()
+
+
+def save_demo_datasets(datasets: list[np.ndarray]) -> tuple[Path, ...]:
+    """Replace the CSV snapshot of the datasets used by a demo run."""
+
+    if str(config.DATASET_MODE).strip().lower() != "demo":
+        return ()
+
+    output_dir = config.DEMO_DATASET_OUTPUT_DIR
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for output in output_dir.glob("dataset_*.csv"):
+        if output.is_file():
+            output.unlink()
+
+    saved_outputs: list[Path] = []
+    for dataset_number, data in enumerate(datasets, start=1):
+        output = output_dir / f"dataset_{dataset_number}.csv"
+        columns = [
+            f"time_{time}" for time in range(1, data.shape[1] + 1)
+        ]
+        pd.DataFrame(data, columns=columns).to_csv(output, index=False)
+        saved_outputs.append(output)
+        print(f"Saved {output}")
+
+    return tuple(saved_outputs)
 
 
 def comparison_trial_plot_spec(
@@ -644,7 +648,7 @@ def time_variability_ell_values(k: int) -> list[int]:
         if unprocessed:
             raise ValueError(
                 "TIME_VARIABILITY_ELL_VALUES contains lengths not processed "
-                "by Our Private Synopsis: "
+                "by Sparse private synopsis (ours): "
                 + ", ".join(str(value) for value in unprocessed)
             )
     return ell_values
@@ -750,15 +754,6 @@ def plot_trial_strip_chart(
     scale = apply_comparison_axis_scale(ax, all_values, comparison)
     scale_note = axis_scale_note(scale)
 
-    algorithm_handles.append(
-        Line2D(
-            [0],
-            [0],
-            color="0.25",
-            linewidth=2.6,
-            label="Mean across trials",
-        )
-    )
     ax.set_xticks(all_ell_values)
     ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
     ax.set_xlabel(r"String length $\ell$")
@@ -909,15 +904,6 @@ def plot_trial_violin(
         ax.set_ylim(bottom=0.0)
         scale_note = ""
 
-    algorithm_handles.append(
-        Line2D(
-            [0],
-            [0],
-            color="0.25",
-            linewidth=2.4,
-            label="Mean across trials",
-        )
-    )
     ax.set_xticks(all_x_values)
     ax.set_xlim(min(all_x_values) - 0.6, max(all_x_values) + 0.6)
     ax.set_xlabel(x_label)
@@ -939,7 +925,7 @@ def plot_trial_violin(
     print(f"Saved {output}")
 
 
-def plot_time_average_string_violin(
+def plot_time_max_string_violin(
     trials: pd.DataFrame,
     ell: int,
     k: int,
@@ -947,10 +933,10 @@ def plot_time_average_string_violin(
     n_users: int,
     comparison: PairwiseComparison,
 ) -> None:
-    """Plot trial distributions of mean string error at each time."""
+    """Plot trial distributions of worst-string error at each time."""
     selected = trials.loc[trials["ell"] == ell]
     filename = (
-        config.TIME_AVERAGE_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE.format(
+        config.TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE.format(
             ell=ell
         )
     )
@@ -960,10 +946,10 @@ def plot_time_average_string_violin(
         horizon,
         n_users,
         x_column="time",
-        value_column="average_string_error",
+        value_column="max_string_error",
         x_label=r"Time $t$",
-        y_label="Mean string error per trial",
-        title=time_average_string_formula(ell),
+        y_label="Worst-string error per trial",
+        title=time_max_string_formula(ell),
         filename=comparison_filename(filename, comparison),
         comparison=comparison,
     )
@@ -1270,8 +1256,6 @@ def run_error_experiment(
             error_by_length_trials,
             n_users,
             config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
-            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
-            config.EVALUATE_ALL_AVERAGE,
         )
         if not error_by_length_trials.empty
         else pd.DataFrame()
@@ -1302,18 +1286,6 @@ def run_error_experiment(
             AVERAGE_TRIALS_REST_MAX,
             AVERAGE_TRIALS_REST_MAX_FORMULA,
             config.AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE,
-        ),
-        (
-            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
-            AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
-            AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_FORMULA,
-            config.AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS_ERROR_FIGURE,
-        ),
-        (
-            config.EVALUATE_ALL_AVERAGE,
-            ALL_AVERAGE,
-            ALL_AVERAGE_FORMULA,
-            config.ALL_AVERAGE_ERROR_FIGURE,
         ),
     ]
     # Persist trial/failure diagnostics even if a requested plotting mode has
@@ -1376,7 +1348,7 @@ def run_error_experiment(
             error_by_time_trials
         ):
             for ell in modes.time_variability_ell_values:
-                plot_time_average_string_violin(
+                plot_time_max_string_violin(
                     comparison_trials,
                     ell,
                     config.K,
@@ -1457,7 +1429,7 @@ def csv_error_experiment_results(
                 error_by_time_trials, config.K, horizon, n_users
             ).to_csv(
                 config.CSV_OUTPUT_DIR
-                / "error_average_string_by_time_trials.csv",
+                / "error_max_string_by_time_trials.csv",
                 index=False,
             )
         add_parameters(tracking, config.K, horizon, n_users).to_csv(
@@ -1502,8 +1474,6 @@ def get_experiment_modes() -> ExperimentModes:
     length_metrics_enabled = any(
         (
             config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
-            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
-            config.EVALUATE_ALL_AVERAGE,
             config.EVALUATE_TRIAL_VARIABILITY,
         )
     )
@@ -1515,7 +1485,7 @@ def get_experiment_modes() -> ExperimentModes:
         if not processed.intersection(ell_values):
             raise ValueError(
                 "ELL_VALUES must include at least one length processed by "
-                "Our Private Synopsis: "
+                "Sparse private synopsis (ours): "
                 + ", ".join(str(value) for value in sorted(processed))
             )
     selected_time_ell_values = (
@@ -1528,10 +1498,6 @@ def get_experiment_modes() -> ExperimentModes:
         AVERAGE_TRIALS_REST_MAX: (
             config.EVALUATE_AVERAGE_TRIALS_REST_MAX
         ),
-        AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS: (
-            config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
-        ),
-        ALL_AVERAGE: config.EVALUATE_ALL_AVERAGE,
         TRIAL_VARIABILITY: config.EVALUATE_TRIAL_VARIABILITY,
         TIME_VARIABILITY: config.EVALUATE_TIME_VARIABILITY,
     }
@@ -1542,17 +1508,12 @@ def get_experiment_modes() -> ExperimentModes:
         config.EVALUATE_AVERAGE_TRIALS_REST_MAX
         or config.EVALUATE_TRIAL_VARIABILITY
     )
-    compute_max_time_average_strings = (
-        config.EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS
-    )
     return ExperimentModes(
         ell_values=ell_values,
         time_variability_ell_values=selected_time_ell_values,
         enabled_definitions=enabled_definitions,
         compute_max_time_max_string=compute_max_time_max_string,
         compute_average_time_max_string=config.EVALUATE_TRIAL_VARIABILITY,
-        compute_max_time_average_strings=compute_max_time_average_strings,
-        compute_all_average=config.EVALUATE_ALL_AVERAGE,
     )
 
 
@@ -1617,6 +1578,7 @@ def main() -> None:
     datasets, n_users, horizon = get_datasets()
 
     modes = get_experiment_modes()
+    save_demo_datasets(datasets)
     clear_error_figure_outputs()
 
     enabled = [

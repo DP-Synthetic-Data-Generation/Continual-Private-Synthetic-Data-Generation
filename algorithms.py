@@ -358,7 +358,7 @@ def run_our_private_synopsis(
 
     runtime = time.perf_counter() - start
     return {
-        "name": "Our Private Synopsis",
+        "name": "Sparse private synopsis (ours)",
         "counts": releases,
         "active_patterns": {
             ell: tuple(by_time)

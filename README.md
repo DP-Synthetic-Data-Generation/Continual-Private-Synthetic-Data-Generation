@@ -1,12 +1,12 @@
 # Continual Differentially Private Synthetic Data
 
 Experimental code for comparing two mechanisms from our work—the continual
-synthetic-data mechanism and a sparse private synopsis—with the fixed-window
-mechanism of Bun, Gaboardi, Neunhoeffer, and Zhang (2024).
+synthetic-data mechanism and Sparse private synopsis (ours)—with the
+fixed-window mechanism of Bun, Gaboardi, Neunhoeffer, and Zhang (2024).
 
 The setting is a longitudinal binary dataset with one row per user and one
 column per time step. The synthetic-data mechanisms publish consistent counts
-for binary suffix queries. The sparse private synopsis instead publishes
+for binary suffix queries. Sparse private synopsis (ours) instead publishes
 thresholded counts at selected lengths; its released bins need not form a
 consistent population histogram. Every mechanism protects each user's complete
 trajectory.
@@ -14,7 +14,7 @@ trajectory.
 
 ## How the three algorithms compare
 
-| Property | Algorithm 1 (ours) | Our Private Synopsis | Bun et al. fixed-window mechanism |
+| Property | Algorithm 1 (ours) | Sparse private synopsis (ours) | Bun et al. fixed-window mechanism |
 |---|---|---|---|
 | Main randomization | Recursive exponential mechanism | Discrete Gaussian noise and thresholding | Discrete Gaussian noise |
 | Released population | Exactly $n$ synthetic users | No synthetic population | Padded population, much larger than $n$ |
@@ -55,7 +55,7 @@ At each time step, Algorithm 1:
 The construction maintains both within-time and cross-time consistency and
 does not add artificial users.
 
-### Our Private Synopsis
+### Sparse private synopsis (ours)
 
 Let $L$ be the largest power of two at most $k$. This mechanism processes
 lengths $1,2,4,\ldots,L$, plus $k$ when $k>L$. It evaluates both one-bit
@@ -115,8 +115,9 @@ The shared normalized-count benchmark reports the baseline in two forms:
 - **padding included**: the released padded count is left unchanged and both
   its error and every other mechanism's count error are divided by the original
   population $n$;
-- **debiased**: the known padding contribution is subtracted before
-  normalization by the original population.
+- **Bun fixed-window private synopsis (potentially negative)**: the known
+  padding contribution is subtracted before normalization by the original
+  population. The resulting padding-subtracted counts can be negative.
 
 Bun et al.'s Corollary 3.3 instead evaluates the raw synthetic-data proportion
 $|p/n^*-C/n|$. That is a valid but different estimand: it measures query
@@ -208,6 +209,14 @@ probabilities are configured through `DEMO_N_USERS`, `HORIZON`, and the
 remaining `DEMO_*` transition-probability settings. Demo horizons are not
 limited to 12; that limit applies only to the 2021 SIPP data.
 
+The exact panel used by the run is saved as
+`outputs/demo/datasets/dataset_1.csv`. In multi-dataset mode, the directory
+contains one users-by-time binary matrix per panel, named `dataset_1.csv`
+through `dataset_<N_DATASETS>.csv`. At the next valid demo run, all prior
+managed `dataset_*.csv` files in this shared directory are deleted before the
+new collection is written, including when switching between single- and
+multi-dataset mode. Other files in the directory are preserved.
+
 To average every logical trial over independent panels from this distribution,
 use:
 
@@ -285,27 +294,25 @@ materialized array with one user per row and one time step per column.
 | `N_DATASETS` | Number of demo datasets averaged inside each trial when multi-dataset mode is enabled |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
-| `private_synopsis_plot_options` | Ordered algorithms for private-synopsis figures: `bun_et_al_debiased`, `algorithm_1_ours`, and/or `our_private_synopsis` |
-| `synthetic_dataset_plot_options` | Ordered algorithms for synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased`, and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
+| `private_synopsis_plot_options` | Ordered algorithms for private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
+| `synthetic_dataset_plot_options` | Ordered algorithms for synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
 | `MAX_USERS` | Optional reproducible user subsample |
 | `EVALUATE_AVERAGE_TRIALS_REST_MAX` | Enable average over trials after maximizing over times and strings |
-| `EVALUATE_AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS` | Enable average over trials, maximum over time, and average over strings |
-| `EVALUATE_ALL_AVERAGE` | Enable average over trials, times, and strings |
 | `EVALUATE_TRIAL_VARIABILITY` | Enable strip and violin plots for both per-trial error statistics described below |
 | `PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE` | Vertical scale for private synopsis figures; `False` is linear and `True` is log |
 | `PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE` | Vertical scale for private synthetic dataset figures; `False` is linear and `True` is log |
-| `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of mean string error across trials |
+| `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of worst-string error across trials |
 | `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
 
 List order determines legend order. An empty list disables that figure family,
 but at least one of the two algorithm lists must be nonempty. Unknown entries
 and duplicates are rejected before data is loaded. When
 `our_private_synopsis` is selected, mechanisms that support every configured
-length retain all of those lengths. The green synopsis series has points only
-at its processed lengths—powers of two and, when needed, the final non-power-of-
-two length $k$—and its line connects those points across the intervening
-x-axis values. These two lists affect figures only; all three mechanisms are
-still run and exported to the CSV outputs.
+length retain all of those lengths. The green Sparse private synopsis (ours)
+series has points only at its processed lengths—powers of two and, when needed,
+the final non-power-of-two length $k$—and its line connects those points across
+the intervening x-axis values. These two lists affect figures only; all three
+mechanisms are still run and exported to the CSV outputs.
 
 Linear is the default scale in the y-axis label. When a
 pair's scale switch is `True`, the label states that the scale is logarithmic;
@@ -328,31 +335,33 @@ of trials, $\rho$, and $\beta$.
 At the start of a valid run, old `error_*.png` files in the active mode's two
 figure folders are removed so query-length-dependent filenames cannot
 accumulate across configurations. Padding figures, CSVs, and unrelated files
-are not removed.
+are not removed. The generated demo dataset snapshots are the exception: old
+`outputs/demo/datasets/dataset_*.csv` files are replaced as described above.
 Every error metric produces up to two separate figures. In the filenames below,
 `<figure-folder>` is `private_synopsis` or `private_synthetic_data`, and
 `<comparison>` is respectively `ours_vs_private_synopsis` or
 `ours_vs_private_synthetic_data`. Each figure contains the algorithms selected
 in its corresponding configuration list, so a figure may contain three modes.
-The title above each error plot is its exact aggregation formula, while the
-y-axis uses a short verbal description of the plotted error.
+The title above each error plot gives the within-trial aggregation formula,
+while the y-axis uses a short verbal description of the plotted error. The
+outer average over trials used by the summary curve is intentionally omitted
+from its formula label.
 
 | File | Contents |
 |---|---|
+| `datasets/dataset_<number>.csv` | Exact generated demo panel used by the latest demo run |
 | `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins |
 | `<figure-folder>/error_average_trials_rest_max_vs_string_length_<comparison>.png` | Mean across trials after maximizing within each trial over times and strings |
-| `<figure-folder>/error_average_trials_max_time_average_strings_vs_string_length_<comparison>.png` | Mean across trials after averaging strings and maximizing over time within each trial |
-| `<figure-folder>/error_all_average_vs_string_length_<comparison>.png` | Mean absolute error across trials, times, and strings |
 | `<figure-folder>/error_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's maximum over times and strings |
 | `<figure-folder>/error_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's maximum over times and strings |
 | `<figure-folder>/error_average_time_max_string_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's time-average after maximizing over strings |
 | `<figure-folder>/error_average_time_max_string_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's time-average after maximizing over strings |
-| `<figure-folder>/error_average_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin at every time for one selected string length |
+| `<figure-folder>/error_max_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin of the worst-string error at every time for one selected string length |
 | `csv/padding_results.csv` | Per-bin and total padding calculations |
 | `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
-| `csv/error_average_string_by_time_trials.csv` | Per-trial mean string error at each time and selected string length |
+| `csv/error_max_string_by_time_trials.csv` | Per-trial worst-string error at each time and selected string length |
 | `csv/mechanism_tracking.csv` | Per-dataset runtime, failures, whole-trial validity, padding, and operation counters |
 | `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
 
@@ -372,17 +381,17 @@ $$
 \widehat C_{r,d,t,s}/n,
   & \text{Algorithm 1},\\
 \widetilde C_{r,d,t,s}/n,
-  & \text{Our Private Synopsis},\\
+  & \text{Sparse private synopsis (ours)},\\
 p_{r,d,t,s}/n,
   & \text{padding-included baseline},\\
 (p_{r,d,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
-  & \text{debiased baseline}.
+  & \text{Bun fixed-window private synopsis (potentially negative)}.
 \end{cases}
 $$
 
 Thus every curve in these figures uses the same original-population
-denominator. Padding-included and debiased estimates need not be valid
-proportions, so their errors are not bounded by $1$. Selecting
+denominator. Padding-included and padding-subtracted estimates need not be
+valid proportions, so their errors are not bounded by $1$. Selecting
 `RAW_BASELINE_ESTIMAND = "paper-proportion"` instead uses
 $p_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it compares two valid
 proportions.
@@ -393,30 +402,18 @@ Every dataset-level metric is computed before the average over $d$; this order
 matters for maxima and absolute errors. Summary curves then average the $R$
 logical trial values, while strip and violin plots retain those $R$ values:
 
-1. **Average over trials, the rest max**
+1. **Worst-case length summary**
 
    $$
    E_\ell=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
    \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
-2. **Average over trials and strings, max over time**
+   The summary curve averages these per-trial worst-case values. Its plot
+   formula shows only the dataset average and the maxima over times and
+   strings; the outer average over trials is omitted from the label.
 
-   $$
-   E_\ell=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
-   \frac1{2^\ell}\sum_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
-   $$
-
-3. **All average**
-
-   
-   $$
-   E_\ell=\frac1R\sum_r\frac1D\sum_d\frac1{T-k+1}
-   \sum_{t=k}^{T}\frac1{2^\ell}
-   \sum_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
-   $$
-
-4. **Trial variability**
+2. **Trial variability**
 
    $$
    M_{r,\ell}=\frac1D\sum_d\max_{k\le t\le T}
@@ -448,31 +445,32 @@ logical trial values, while strip and violin plots retain those $R$ values:
    \mu^A_\ell=\frac1R\sum_r A_{r,\ell}.
    $$
 
-   Thus $\mu^A_\ell$ is exactly the requested
-   average-over-trials, average-over-time, maximum-over-strings statistic; the
-   violin and strip plots show its individual per-trial inputs instead of
-   collapsing them to that mean. The supporting CSV also reports the population
-   variance for each statistic, for example
+   Thus $\mu^A_\ell$ is the average-over-trials, average-over-time,
+   maximum-over-strings statistic. The violin and strip plots show its
+   individual per-trial inputs instead of collapsing them to that mean. The
+   supporting CSV also reports the population variance for each statistic, for
+   example
 
    $$
    (\sigma^A_\ell)^2=\frac1R\sum_r(A_{r,\ell}-\mu^A_\ell)^2.
    $$
 
-5. **Trial variability over time**
+3. **Trial variability over time**
 
    For each selected string length, the time-indexed violin plots use one value
    per successful trial at every comparable time:
 
    $$
-   B_{r,t,\ell}=\frac1D\sum_d\frac1{2^\ell}
-   \sum_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
+   B_{r,t,\ell}=\frac1D\sum_d
+   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
    $$
 
    The x-axis is $t$, and each violin is the across-trial distribution of
    $B_{r,t,\ell}$. Solid lines connect the means across trials. By default,
    representative beginning, middle, and end lengths are selected independently
-   of `ELL_VALUES`. When Our Private Synopsis is plotted, these are chosen from
-   its processed lengths; for $k=16$, they are $\ell\in\{1,4,16\}$.
+   of `ELL_VALUES`. When Sparse private synopsis (ours) is plotted, these are
+   chosen from its processed lengths; for $k=16$, they are
+   $\ell\in\{1,4,16\}$.
    Explicit `TIME_VARIABILITY_ELL_VALUES` must likewise be processed lengths
    when that mechanism is enabled. The displayed time range is
    $t=k,\ldots,T$.
@@ -483,8 +481,9 @@ Every summary reports `normalized_error` and `n_scaled_error`, which is the
 same error multiplied by the original population $n$. The `estimator` column
 records the mode-specific formula above. For the shared plotted modes,
 `n_scaled_error` is the literal count discrepancy (after padding subtraction
-for the debiased mode). An image and its supporting statistics are produced
-only when the associated `EVALUATE_*` switch is `True`.
+for Bun fixed-window private synopsis (potentially negative)). An image and its
+supporting statistics are produced only when the associated `EVALUATE_*`
+switch is `True`.
 
 ## Repository structure
 
@@ -514,9 +513,9 @@ only when the associated `EVALUATE_*` switch is `True`.
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.
 - `corrected` uses the correction developed in our paper.
-- The shared padding-included and debiased curves use the same denominator
-  $n$. The paper's raw $p/n^*$ proportion diagnostic answers a different
-  question and is kept out of those figures.
+- The shared padding-included and potentially negative curves use the same
+  denominator $n$. The paper's raw $p/n^*$ proportion diagnostic answers a
+  different question and is kept out of those figures.
 - The code validates experimental behavior; it is not a substitute for the
   privacy and accuracy proofs.
 

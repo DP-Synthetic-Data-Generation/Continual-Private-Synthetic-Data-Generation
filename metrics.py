@@ -98,10 +98,6 @@ def padding_table(
 
 
 AVERAGE_TRIALS_REST_MAX = "average_trials_rest_max"
-AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS = (
-    "average_trials_max_time_average_strings"
-)
-ALL_AVERAGE = "all_average"
 TRIAL_VARIABILITY = "trial_variability"
 TIME_VARIABILITY = "time_variability"
 
@@ -133,8 +129,6 @@ def evaluate_error_metrics(
     time_ell_values: Iterable[int] = (),
     compute_max_time_max_string: bool,
     compute_average_time_max_string: bool,
-    compute_max_time_average_strings: bool,
-    compute_all_average: bool,
 ) -> EvaluatedErrors:
     """Compute only the per-trial statistics needed by enabled definitions.
 
@@ -164,7 +158,7 @@ def evaluate_error_metrics(
         label = "Algorithm 1 (ours)"
         released_population = n_users
     elif mode == "our-private-synopsis":
-        label = "Our Private Synopsis"
+        label = "Sparse private synopsis (ours)"
         released_population = n_users
     elif mode == "bun-raw":
         label = (
@@ -191,7 +185,10 @@ def evaluate_error_metrics(
             raise ValueError("population_size must be an integer")
         released_population = int(population_value)
     elif mode == "bun-debiased":
-        label = "Bun fixed-window private synopsis (debiased)"
+        label = (
+            "Bun fixed-window private synopsis "
+            "(potentially negative)"
+        )
         population_value = result["population_size"]
         if (
             isinstance(population_value, (bool, np.bool_))
@@ -280,8 +277,6 @@ def evaluate_error_metrics(
             and (
                 compute_max_time_max_string
                 or compute_average_time_max_string
-                or compute_max_time_average_strings
-                or compute_all_average
             )
         ):
             row: dict[str, object] = {
@@ -297,17 +292,9 @@ def evaluate_error_metrics(
                 row["average_time_max_string_error"] = float(
                     absolute.max(axis=1).mean()
                 )
-            if compute_max_time_average_strings:
-                row["max_time_average_string_error"] = float(
-                    absolute.mean(axis=1).max()
-                )
-            if compute_all_average:
-                row["average_time_average_string_error"] = float(
-                    absolute.mean()
-                )
             length_rows.append(row)
         if ell in time_ell_values:
-            average_string_error = absolute.mean(axis=1)
+            max_string_error = absolute.max(axis=1)
             time_rows.extend(
                 {
                     "trial": trial,
@@ -316,9 +303,9 @@ def evaluate_error_metrics(
                     "estimator": estimator,
                     "ell": ell,
                     "time": time,
-                    "average_string_error": float(value),
+                    "max_string_error": float(value),
                 }
-                for time, value in enumerate(average_string_error, start=k)
+                for time, value in enumerate(max_string_error, start=k)
             )
     return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
 
@@ -426,8 +413,6 @@ def summarize_error_by_length(
     frame: pd.DataFrame,
     n_users: int,
     enable_average_trials_rest_max: bool,
-    enable_average_trials_max_time_average_strings: bool,
-    enable_all_average: bool,
 ) -> pd.DataFrame:
     """Aggregate enabled error definitions over trials."""
 
@@ -445,20 +430,6 @@ def summarize_error_by_length(
                 (
                     AVERAGE_TRIALS_REST_MAX,
                     "max_time_max_string_error",
-                )
-            )
-        if enable_average_trials_max_time_average_strings:
-            definitions.append(
-                (
-                    AVERAGE_TRIALS_MAX_TIME_AVERAGE_STRINGS,
-                    "max_time_average_string_error",
-                )
-            )
-        if enable_all_average:
-            definitions.append(
-                (
-                    ALL_AVERAGE,
-                    "average_time_average_string_error",
                 )
             )
 
@@ -631,7 +602,7 @@ def privacy_table(k: int, horizon: int, rho: float, delta: float) -> pd.DataFram
                 "discrete_gaussian_sigma_squared": np.nan,
             },
             {
-                "algorithm": "Our Private Synopsis",
+                "algorithm": "Sparse private synopsis (ours)",
                 "zCDP_rho": rho,
                 "epsilon_at_delta": epsilon_delta,
                 "delta": delta,
