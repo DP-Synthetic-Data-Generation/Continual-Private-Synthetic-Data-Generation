@@ -190,6 +190,58 @@ ELL_VALUES = [1, 2]
 N_TRIALS = 1000
 ```
 
+### Sweeping the window length
+
+Set `EXPERIMENT_MODE = "k_sweep"` to compare error across user-configured
+window lengths instead of query lengths within one fixed-window run:
+
+```python
+EXPERIMENT_MODE = "k_sweep"
+HORIZON = 50
+K_SWEEP_VALUES = None
+```
+
+Because the pattern domain has size $2^k$, the relevant logarithm is base 2.
+When `K_SWEEP_VALUES` is `None`, the runner automatically chooses up to ten
+consecutive values ending at $\lceil\log_2 n\rceil+1$, limited by the loaded
+horizon. For the default demo population $n=2000$, $\log_2 n\approx10.97$, so
+the automatic values are `[3, 4, ..., 12]`; this includes $k=11$ and $k=12$
+in the requested $k>\log_2 n$ regime. To choose the points directly, assign
+an explicit list such as `K_SWEEP_VALUES = [8, 10, 11, 12]`.
+
+For every value `k` in `K_SWEEP_VALUES`, the runner starts each selected
+mechanism from scratch with the same horizon $T$ and with pattern length
+$\ell=k$. The plotted value is
+
+$$
+E_k=\frac1R\sum_r\frac1D\sum_d
+\max_{k\le t\le T}\max_{s\in\{0,1\}^k}
+|e_{r,d,t,s}|.
+$$
+
+Here $D=1$ in single-dataset mode and `N_DATASETS` otherwise. The same fixed
+dataset (or generated collection of datasets) is reused at every value of
+$k$, while every `(k, dataset, trial, mechanism)` execution has its own
+reproducible random-number stream. Every mechanism run at a sweep point uses
+the full configured `RHO`; the privacy budget is not divided across sweep
+points. If the resulting releases were jointly deployed on the same people,
+their privacy losses would therefore need to be composed.
+
+The two option lists independently control their figure families in this
+mode. The runner executes the deduplicated union of mechanisms named in
+`private_synopsis_plot_options` and `synthetic_dataset_plot_options`, while
+each figure shows only the mechanisms in its own list. `K` and `ELL_VALUES`
+remain the fixed-mode settings and do not choose the sweep points.
+
+The implementation stores dense length-$k$ histograms, so peak memory and
+work grow exponentially with $k$. One all-length `int64` histogram collection
+alone uses approximately $8T(2^{k+1}-2)$ bytes, and several collections and
+temporary arrays are needed during a run. Each increment of $k$ therefore
+roughly doubles memory. Keep `K_SWEEP_VALUES` conservative and increase it
+gradually; reducing the horizon or number of trials does not remove this
+dominant per-run allocation. Sweep points run sequentially, so completed
+points do not retain their large mechanism arrays while the next point runs.
+
 Long runs can be expensive, particularly for Algorithm 1 because the
 exponential mechanism enumerates feasible integer counts.
 
@@ -283,9 +335,11 @@ materialized array with one user per row and one time step per column.
 
 | Setting | Meaning |
 |---|---|
+| `EXPERIMENT_MODE` | `fixed_k` for the existing query-length experiment or `k_sweep` for a from-scratch run at every configured $k$ |
 | `HORIZON` | Time steps to generate/use; SIPP is limited to 12, while demo can be longer |
-| `K` | Maximum suffix length and Bun et al. window size |
-| `ELL_VALUES` | Query lengths to evaluate; `None` means all $1,\ldots,k$ |
+| `K` | Maximum suffix length and Bun et al. window size in `fixed_k` mode |
+| `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` automatically selects up to ten values around the $\log_2 n$ boundary, or provide a list whose values lie in $1,\ldots,T$ |
+| `ELL_VALUES` | Fixed-mode query lengths to evaluate; `None` means all $1,\ldots,k$ |
 | `RHO` | Total zCDP privacy budget |
 | `BETA` | Failure probability used in the padding bound |
 | `DELTA` | Used only to report the equivalent $(\epsilon,\delta)$-DP value |
@@ -312,7 +366,10 @@ length retain all of those lengths. The green Sparse private synopsis (ours)
 series has points only at its processed lengths—powers of two and, when needed,
 the final non-power-of-two length $k$—and its line connects those points across
 the intervening x-axis values. These two lists affect figures only; all three
-mechanisms are still run and exported to the CSV outputs.
+mechanisms are still run and exported to the CSV outputs in `fixed_k` mode.
+In `k_sweep` mode, the deduplicated union of the two lists determines which
+mechanisms run, and each figure family still displays only its own configured
+list.
 
 Linear is the default scale in the y-axis label. When a
 pair's scale switch is `True`, the label states that the scale is logarithmic;
@@ -323,15 +380,21 @@ symmetric-log is used and identified if the plotted errors include zero.
 
 Running `main.py` produces:
 
-Private-synopsis figures are saved under
+In `fixed_k` mode, private-synopsis figures are saved under
 `outputs/<mode>/<evaluation>/private_synopsis/`, while private-synthetic-data
 figures are saved under
 `outputs/<mode>/<evaluation>/private_synthetic_data/`. Here `<evaluation>` is
-empty in single-dataset mode and `multi_dataset/` in multi-dataset mode. The
-padding figure remains directly under that evaluation folder, and CSV files
-remain in its `csv/` folder. Every multi-dataset figure footer reports the
-number of datasets averaged per trial in addition to $k$, $T$, $n$, the number
-of trials, $\rho$, and $\beta$.
+empty in single-dataset mode and `multi_dataset/` in multi-dataset mode, so all
+existing fixed-mode paths are unchanged. In `k_sweep` mode, `k_sweep/` is
+inserted after that evaluation folder; for example, a single-dataset demo run
+uses `outputs/demo/k_sweep/`, and a multi-dataset demo run uses
+`outputs/demo/multi_dataset/k_sweep/`. Its `csv/`, `private_synopsis/`, and
+`private_synthetic_data/` directories live beneath that dedicated subtree.
+
+The fixed-mode padding figure remains directly under the evaluation folder,
+and CSV files remain in its `csv/` folder. Every multi-dataset figure footer
+reports the number of datasets averaged per trial in addition to $k$, $T$,
+$n$, the number of trials, $\rho$, and $\beta$.
 At the start of a valid run, old `error_*.png` files in the active mode's two
 figure folders are removed so query-length-dependent filenames cannot
 accumulate across configurations. Padding figures, CSVs, and unrelated files
@@ -342,10 +405,25 @@ Every error metric produces up to two separate figures. In the filenames below,
 `<comparison>` is respectively `ours_vs_private_synopsis` or
 `ours_vs_private_synthetic_data`. Each figure contains the algorithms selected
 in its corresponding configuration list, so a figure may contain three modes.
-The title above each error plot gives the within-trial aggregation formula,
-while the y-axis uses a short verbal description of the plotted error. The
-outer average over trials used by the summary curve is intentionally omitted
-from its formula label.
+For fixed-mode plots, the title gives the within-trial aggregation formula and
+the y-axis gives a short verbal description; the outer average over trials is
+intentionally omitted from that formula label. The sweep title instead shows
+the complete $E_k$ formula, including its average over trials.
+
+The dedicated `k_sweep/` subtree contains these sweep-specific outputs:
+
+| File | Contents |
+|---|---|
+| `<figure-folder>/error_average_trials_rest_max_vs_k_<comparison>.png` | $E_k$ versus $k$ for the mechanisms selected for that figure family |
+| `csv/error_by_k_trials.csv` | Per-trial, per-$k$ worst-time/worst-pattern errors before averaging over trials |
+| `csv/error_by_k_summary.csv` | Mean sweep error and supporting summary fields by mechanism and $k$ |
+| `csv/mechanism_tracking.csv` | Per-$k$, per-dataset runtime, success status, padding, and operation counters |
+| `csv/privacy_summary.csv` | Per-run privacy parameters for each mechanism and $k$ |
+
+These filenames are separate from the fixed-mode length CSVs, and the
+dedicated subtree prevents the identically named tracking and privacy files
+from overwriting fixed-mode results. The following files belong to the
+existing `fixed_k` experiment:
 
 | File | Contents |
 |---|---|
@@ -503,7 +581,11 @@ switch is `True`.
 - All pseudo-randomness is derived from `RANDOM_SEED`.
 - Multi-dataset demo panels use reproducible independent dataset seeds.
 - Every `(dataset, trial, algorithm)` execution uses a separate child random-
-  number stream. The one-dataset seed layout remains backward compatible.
+  number stream. In `k_sweep`, $k$ is also part of that stream identity, while
+  the same dataset collection is reused across sweep points. The fixed-mode
+  one-dataset seed layout remains backward compatible.
+- Every sweep point receives the full `RHO` budget as a separate accuracy
+  experiment; the runner does not divide `RHO` across `K_SWEEP_VALUES`.
 - Keep `N_TRIALS` fixed when comparing configurations so the average-over-trials
   estimates have comparable Monte Carlo precision.
 - The privacy table describes one mechanism invocation. Dataset generation and

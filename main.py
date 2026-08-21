@@ -58,6 +58,96 @@ SYNTHETIC_DATASET_OPTION_MODES = {
 # ours. Only the optional paper-proportion estimand needs a separate scale.
 RAW_ERROR_MODES = frozenset({"bun-raw-proportion"})
 DATASET_SEED_NAMESPACE = 0xD47A5E7
+K_SWEEP_SEED_NAMESPACE = 0x4B535750
+FIXED_K_MODE = "fixed_k"
+K_SWEEP_MODE = "k_sweep"
+VALID_EXPERIMENT_MODES = frozenset({FIXED_K_MODE, K_SWEEP_MODE})
+DEFAULT_K_SWEEP_POINT_COUNT = 10
+
+
+def configured_experiment_mode() -> str:
+    """Return the validated, normalized experiment mode."""
+
+    value = config.EXPERIMENT_MODE
+    if not isinstance(value, str):
+        raise ValueError("EXPERIMENT_MODE must be 'fixed_k' or 'k_sweep'")
+    mode = value.strip().lower()
+    if mode not in VALID_EXPERIMENT_MODES:
+        raise ValueError("EXPERIMENT_MODE must be 'fixed_k' or 'k_sweep'")
+    return mode
+
+
+def _normalize_k_sweep_values(
+    values: list[object] | tuple[object, ...],
+    *,
+    setting: str,
+    horizon: int | None = None,
+) -> tuple[int, ...]:
+    """Validate sweep points once and return increasing integer values."""
+
+    if not values:
+        raise ValueError(f"{setting} must be nonempty")
+    k_values: list[int] = []
+    for value in values:
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, Integral)
+            or value <= 0
+        ):
+            raise ValueError(f"{setting} must contain only positive integers")
+        k_values.append(int(value))
+    if len(k_values) != len(set(k_values)):
+        raise ValueError(f"{setting} must not contain duplicates")
+
+    ordered = tuple(sorted(k_values))
+    if horizon is not None and ordered[-1] > horizon:
+        raise ValueError(f"{setting} must be contained in {{1, ..., {horizon}}}")
+    return ordered
+
+
+def automatic_k_sweep_values(
+    horizon: int,
+    n_users: int,
+) -> tuple[int, ...]:
+    """Choose up to ten values spanning the log2(n) boundary."""
+
+    for name, value in (("horizon", horizon), ("n_users", n_users)):
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, Integral)
+            or value <= 0
+        ):
+            raise ValueError(f"{name} must be a positive integer")
+
+    # For positive integer n, (n - 1).bit_length() is ceil(log2(n)).
+    log2_n_ceiling = (int(n_users) - 1).bit_length()
+    last_k = min(int(horizon), max(1, log2_n_ceiling + 1))
+    first_k = max(1, last_k - DEFAULT_K_SWEEP_POINT_COUNT + 1)
+    return tuple(range(first_k, last_k + 1))
+
+
+def configured_k_sweep_values(
+    horizon: int | None = None,
+    n_users: int | None = None,
+) -> tuple[int, ...] | None:
+    """Resolve configured or automatic sweep values in plotting order."""
+
+    values = config.K_SWEEP_VALUES
+    if values is None:
+        if horizon is None and n_users is None:
+            return None
+        if horizon is None or n_users is None:
+            raise ValueError(
+                "Automatic K_SWEEP_VALUES requires horizon and n_users"
+            )
+        return automatic_k_sweep_values(horizon, n_users)
+    if not isinstance(values, list) or not values:
+        raise ValueError("K_SWEEP_VALUES must be None or a nonempty list")
+    return _normalize_k_sweep_values(
+        values,
+        setting="K_SWEEP_VALUES",
+        horizon=horizon,
+    )
 
 
 def configured_dataset_count() -> int:
@@ -90,6 +180,30 @@ def mechanism_seed_grid(
     """
 
     root = np.random.SeedSequence(random_seed)
+    return _mechanism_seed_grid_from_root(root, n_trials, dataset_count)
+
+
+def k_sweep_mechanism_seed_grid(
+    random_seed: int,
+    k: int,
+    n_trials: int,
+    dataset_count: int,
+) -> list[list[tuple[np.random.SeedSequence, ...]]]:
+    """Return independent, order-invariant mechanism seeds for one sweep k."""
+
+    root = np.random.SeedSequence(
+        [int(random_seed), K_SWEEP_SEED_NAMESPACE, int(k)]
+    )
+    return _mechanism_seed_grid_from_root(root, n_trials, dataset_count)
+
+
+def _mechanism_seed_grid_from_root(
+    root: np.random.SeedSequence,
+    n_trials: int,
+    dataset_count: int,
+) -> list[list[tuple[np.random.SeedSequence, ...]]]:
+    """Lay out three mechanism streams for every dataset and trial."""
+
     child_seeds = root.spawn(3 * n_trials * dataset_count)
     synopsis_offset = 2 * n_trials * dataset_count
     return [
@@ -119,6 +233,12 @@ AVERAGE_TRIALS_REST_MAX_FORMULA = (
     "$"
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+)
+K_SWEEP_ERROR_FORMULA = (
+    r"$\text{avg}_{r\in\text{trials}}\,"
+    + DATASET_AVERAGE_FORMULA
+    + r"\max_{k\leq t\leq T}\max_{s,\,|s|=k}"
     + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 MAX_TIME_MAX_STRING_FORMULA = (
@@ -152,6 +272,24 @@ class ExperimentModes:
                 self.compute_average_time_max_string
             ),
         }
+
+
+@dataclass(frozen=True)
+class ErrorExperimentResult:
+    error_by_length_trials: pd.DataFrame
+    error_by_time_trials: pd.DataFrame
+    error_by_length_summary: pd.DataFrame
+    trial_variability_summary: pd.DataFrame
+    tracking: pd.DataFrame
+    privacy: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class KSweepResult:
+    error_by_k_trials: pd.DataFrame
+    error_by_k_summary: pd.DataFrame
+    tracking: pd.DataFrame
+    privacy: pd.DataFrame
 
 
 @dataclass(frozen=True)
@@ -251,6 +389,18 @@ def pairwise_comparisons() -> tuple[PairwiseComparison, ...]:
             )
         )
     return tuple(comparisons)
+
+
+def selected_k_sweep_modes() -> tuple[str, ...]:
+    """Return the deduplicated union selected by both sweep plot families."""
+
+    return tuple(
+        dict.fromkeys(
+            mode
+            for comparison in pairwise_comparisons()
+            for mode in comparison.modes
+        )
+    )
 
 
 def pairwise_comparison_frames(
@@ -444,6 +594,24 @@ def parameter_text(k: int, horizon: int, n_users: int) -> str:
     )
 
 
+def k_sweep_parameter_text(
+    k_values: tuple[int, ...], horizon: int, n_users: int
+) -> str:
+    """Return compact metadata for a plot whose x-axis is k."""
+
+    dataset_text = (
+        f", datasets/trial={configured_dataset_count()}"
+        if config.MULTI_DATASET_MODE
+        else ""
+    )
+    values_text = ",".join(str(k) for k in k_values)
+    return (
+        f"k values={values_text}, T={horizon}, n={n_users}, "
+        f"trials={config.N_TRIALS}, rho per run={config.RHO:g}, "
+        f"beta={config.BETA:g}{dataset_text}"
+    )
+
+
 def add_parameters(
     frame: pd.DataFrame, k: int, horizon: int, n_users: int
 ) -> pd.DataFrame:
@@ -453,6 +621,21 @@ def add_parameters(
     result["T"] = horizon
     result["n"] = n_users
     result["rho"] = config.RHO
+    result["beta"] = config.BETA
+    result["multi_dataset_mode"] = config.MULTI_DATASET_MODE
+    result["datasets_per_trial"] = configured_dataset_count()
+    return result
+
+
+def add_k_sweep_parameters(
+    frame: pd.DataFrame, horizon: int, n_users: int
+) -> pd.DataFrame:
+    """Add parameters shared by every point of a k-sweep output."""
+
+    result = frame.copy()
+    result["T"] = horizon
+    result["n"] = n_users
+    result["rho_per_mechanism_run"] = config.RHO
     result["beta"] = config.BETA
     result["multi_dataset_mode"] = config.MULTI_DATASET_MODE
     result["datasets_per_trial"] = configured_dataset_count()
@@ -502,6 +685,57 @@ def plot_error_by_length(
     n_users: int,
     comparison: PairwiseComparison,
 ) -> None:
+    _plot_error_curve(
+        summary,
+        definition,
+        title,
+        filename,
+        comparison,
+        x_column="ell",
+        x_label=r"String length $\ell$",
+        footer=parameter_text(k, horizon, n_users),
+        vertical_reference=k,
+    )
+
+
+def plot_error_by_k(
+    summary: pd.DataFrame,
+    k_values: tuple[int, ...],
+    definition: str,
+    title: str,
+    filename: str,
+    horizon: int,
+    n_users: int,
+    comparison: PairwiseComparison,
+) -> None:
+    """Plot the requested worst-case error against independently run k."""
+
+    _plot_error_curve(
+        summary,
+        definition,
+        title,
+        filename,
+        comparison,
+        x_column="k",
+        x_label=r"Window and pattern length $k$",
+        footer=k_sweep_parameter_text(k_values, horizon, n_users),
+    )
+
+
+def _plot_error_curve(
+    summary: pd.DataFrame,
+    definition: str,
+    title: str,
+    filename: str,
+    comparison: PairwiseComparison,
+    *,
+    x_column: str,
+    x_label: str,
+    footer: str,
+    vertical_reference: int | None = None,
+) -> None:
+    """Plot one pairwise error curve against a configured integer axis."""
+
     selected = summary.loc[summary["definition"] == definition]
     fig, ax = plt.subplots(figsize=(7.2, 4.8))
     raw_ax = None
@@ -513,8 +747,8 @@ def plot_error_by_length(
         selected_modes.difference(RAW_ERROR_MODES)
     )
     for algorithm, group in selected.groupby("algorithm", sort=False):
-        group = group.sort_values("ell")
-        x = group["ell"].to_numpy(dtype=float)
+        group = group.sort_values(x_column)
+        x = group[x_column].to_numpy(dtype=float)
         error = group["normalized_error"].to_numpy(dtype=float)
         mode = str(group["mode"].iloc[0])
         plot_ax = ax
@@ -536,9 +770,10 @@ def plot_error_by_length(
             label=algorithm,
         )
 
-    ax.axvline(k, linestyle="--", linewidth=1)
-    ax.set_xticks(sorted(selected["ell"].unique()))
-    ax.set_xlabel(r"String length $\ell$")
+    if vertical_reference is not None:
+        ax.axvline(vertical_reference, linestyle="--", linewidth=1)
+    ax.set_xticks(sorted(selected[x_column].unique()))
+    ax.set_xlabel(x_label)
     left_scale = apply_comparison_axis_scale(
         ax, np.concatenate(left_errors), comparison
     )
@@ -571,7 +806,7 @@ def plot_error_by_length(
     fig.text(
         0.5,
         0.01,
-        parameter_text(k, horizon, n_users),
+        footer,
         ha="center",
         fontsize=9,
     )
@@ -979,6 +1214,9 @@ def _validate_plot_options(
 
 
 def validate_config():
+    experiment_mode = configured_experiment_mode()
+    if experiment_mode == K_SWEEP_MODE:
+        configured_k_sweep_values()
     _validate_plot_options(
         "private_synopsis_plot_options",
         set(PRIVATE_SYNOPSIS_OPTION_MODES),
@@ -1042,12 +1280,19 @@ def validate_config():
         )
 
 
-def run_error_experiment(
+def _run_error_experiment_for_k(
     datasets: list[np.ndarray] | np.ndarray,
     n_users: int,
     horizon: int,
     modes: ExperimentModes,
-) -> None:
+    *,
+    k: int,
+    seed_grid: list[list[tuple[np.random.SeedSequence, ...]]],
+    evaluation_modes: tuple[str, ...],
+    present_fixed_outputs: bool,
+) -> ErrorExperimentResult:
+    """Run fresh mechanism trials for one explicit k."""
+
     dataset_collection = (
         [datasets] if isinstance(datasets, np.ndarray) else list(datasets)
     )
@@ -1066,25 +1311,46 @@ def run_error_experiment(
                 f"Dataset {dataset} has shape {data.shape}; expected "
                 f"{expected_shape}"
             )
-
-    dataset_count = len(dataset_collection)
-    n_pad = padding_per_bin(
-        config.K,
-        horizon,
-        config.RHO,
-        config.BETA,
-        config.PADDING_RULE,
-        config.FIXED_PADDING_PER_BIN,
-    )
-    print(
-        f"Bun fixed-window padding: {n_pad:,} per bin, "
-        f"{(1 << config.K) * n_pad:,} planned records in total"
-    )
+    if not 1 <= k <= horizon:
+        raise ValueError(f"k={k} must lie in [1, {horizon}]")
 
     raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
-    seed_grid = mechanism_seed_grid(
-        config.RANDOM_SEED, config.N_TRIALS, dataset_count
+    allowed_modes = {
+        "ours",
+        "our-private-synopsis",
+        "bun-debiased",
+        raw_mode,
+    }
+    selected_modes = tuple(dict.fromkeys(evaluation_modes))
+    invalid_modes = set(selected_modes).difference(allowed_modes)
+    if not selected_modes or invalid_modes:
+        raise ValueError(
+            "evaluation_modes must contain supported configured modes"
+        )
+    run_ours = "ours" in selected_modes
+    run_synopsis = "our-private-synopsis" in selected_modes
+    bun_modes = tuple(
+        mode
+        for mode in ("bun-debiased", raw_mode)
+        if mode in selected_modes
     )
+
+    dataset_count = len(dataset_collection)
+    n_pad = 0
+    if bun_modes:
+        n_pad = padding_per_bin(
+            k,
+            horizon,
+            config.RHO,
+            config.BETA,
+            config.PADDING_RULE,
+            config.FIXED_PADDING_PER_BIN,
+        )
+        print(
+            f"k={k}: Bun fixed-window padding: {n_pad:,} per bin, "
+            f"{(1 << k) * n_pad:,} planned records in total"
+        )
+
     metric_options = modes.metric_options
     dataset_length_rows: list[dict[str, object]] = []
     dataset_time_rows: list[dict[str, object]] = []
@@ -1092,142 +1358,150 @@ def run_error_experiment(
     failed_mode_trials: set[tuple[str, int]] = set()
 
     for dataset, data in enumerate(dataset_collection):
-        true_counts = suffix_histograms(data, config.K)
+        true_counts = suffix_histograms(data, k)
         for trial in range(config.N_TRIALS):
             ours_seed, bun_seed, synopsis_seed = seed_grid[dataset][trial]
             ours_rng = np.random.default_rng(ours_seed)
             bun_rng = np.random.default_rng(bun_seed)
             synopsis_rng = np.random.default_rng(synopsis_seed)
 
-            ours = run_algorithm_1(
-                data,
-                config.K,
-                config.RHO,
-                ours_rng,
-                true_counts=true_counts,
-            )
-            ours_errors = evaluate_error_metrics(
-                ours,
-                true_counts,
-                n_users,
-                config.K,
-                modes.ell_values,
-                trial,
-                "ours",
-                time_ell_values=modes.time_variability_ell_values,
-                **metric_options,
-            )
-            dataset_length_rows.extend(
-                {**row, "dataset": dataset}
-                for row in ours_errors.by_length
-            )
-            dataset_time_rows.extend(
-                {**row, "dataset": dataset} for row in ours_errors.by_time
-            )
-            tracking_rows.append(
-                {**tracking_record(ours, trial), "dataset": dataset}
-            )
-            del ours
-
-            synopsis = run_our_private_synopsis(
-                data,
-                config.K,
-                config.RHO,
-                config.BETA,
-                synopsis_rng,
-                true_counts=true_counts,
-            )
-            processed_lengths = set(synopsis["processed_lengths"])
-            synopsis_errors = evaluate_error_metrics(
-                synopsis,
-                true_counts,
-                n_users,
-                config.K,
-                [
-                    ell
-                    for ell in modes.ell_values
-                    if ell in processed_lengths
-                ],
-                trial,
-                "our-private-synopsis",
-                time_ell_values=[
-                    ell
-                    for ell in modes.time_variability_ell_values
-                    if ell in processed_lengths
-                ],
-                **metric_options,
-            )
-            dataset_length_rows.extend(
-                {**row, "dataset": dataset}
-                for row in synopsis_errors.by_length
-            )
-            dataset_time_rows.extend(
-                {**row, "dataset": dataset}
-                for row in synopsis_errors.by_time
-            )
-            tracking_rows.append(
-                {**tracking_record(synopsis, trial), "dataset": dataset}
-            )
-            del synopsis
-
-            try:
-                bun = run_algorithm_2(
+            if run_ours:
+                ours = run_algorithm_1(
                     data,
-                    config.K,
+                    k,
                     config.RHO,
-                    n_pad,
-                    bun_rng,
+                    ours_rng,
                     true_counts=true_counts,
                 )
-                for evaluation_mode in ("bun-debiased", raw_mode):
-                    bun_errors = evaluate_error_metrics(
-                        bun,
-                        true_counts,
-                        n_users,
-                        config.K,
-                        modes.ell_values,
-                        trial,
-                        evaluation_mode,
-                        time_ell_values=modes.time_variability_ell_values,
-                        **metric_options,
-                    )
-                    dataset_length_rows.extend(
-                        {**row, "dataset": dataset}
-                        for row in bun_errors.by_length
-                    )
-                    dataset_time_rows.extend(
-                        {**row, "dataset": dataset}
-                        for row in bun_errors.by_time
-                    )
-                tracking_rows.append(
-                    {**tracking_record(bun, trial), "dataset": dataset}
+                ours_errors = evaluate_error_metrics(
+                    ours,
+                    true_counts,
+                    n_users,
+                    k,
+                    modes.ell_values,
+                    trial,
+                    "ours",
+                    time_ell_values=modes.time_variability_ell_values,
+                    **metric_options,
                 )
-                del bun
-            except RuntimeError as error:
-                failed_mode_trials.update(
-                    (evaluation_mode, trial)
-                    for evaluation_mode in ("bun-debiased", raw_mode)
+                dataset_length_rows.extend(
+                    {**row, "dataset": dataset}
+                    for row in ours_errors.by_length
                 )
-                prefix = (
-                    f"Dataset {dataset + 1}/{dataset_count}, "
-                    if dataset_count > 1
-                    else ""
-                )
-                print(
-                    f"{prefix}trial {trial + 1}: Bun fixed-window "
-                    f"mechanism failed: {error}"
+                dataset_time_rows.extend(
+                    {**row, "dataset": dataset}
+                    for row in ours_errors.by_time
                 )
                 tracking_rows.append(
-                    {
-                        **tracking_record(
-                            {"name": "Bun et al. fixed-window mechanism"},
+                    {**tracking_record(ours, trial), "dataset": dataset}
+                )
+                del ours
+
+            if run_synopsis:
+                synopsis = run_our_private_synopsis(
+                    data,
+                    k,
+                    config.RHO,
+                    config.BETA,
+                    synopsis_rng,
+                    true_counts=true_counts,
+                )
+                processed_lengths = set(synopsis["processed_lengths"])
+                synopsis_errors = evaluate_error_metrics(
+                    synopsis,
+                    true_counts,
+                    n_users,
+                    k,
+                    [
+                        ell
+                        for ell in modes.ell_values
+                        if ell in processed_lengths
+                    ],
+                    trial,
+                    "our-private-synopsis",
+                    time_ell_values=[
+                        ell
+                        for ell in modes.time_variability_ell_values
+                        if ell in processed_lengths
+                    ],
+                    **metric_options,
+                )
+                dataset_length_rows.extend(
+                    {**row, "dataset": dataset}
+                    for row in synopsis_errors.by_length
+                )
+                dataset_time_rows.extend(
+                    {**row, "dataset": dataset}
+                    for row in synopsis_errors.by_time
+                )
+                tracking_rows.append(
+                    {**tracking_record(synopsis, trial), "dataset": dataset}
+                )
+                del synopsis
+
+            if bun_modes:
+                try:
+                    bun = run_algorithm_2(
+                        data,
+                        k,
+                        config.RHO,
+                        n_pad,
+                        bun_rng,
+                        true_counts=true_counts,
+                    )
+                    for evaluation_mode in bun_modes:
+                        bun_errors = evaluate_error_metrics(
+                            bun,
+                            true_counts,
+                            n_users,
+                            k,
+                            modes.ell_values,
                             trial,
-                            succeeded=False,
-                            error=str(error),
-                        ),
-                        "dataset": dataset,
-                    }
-                )
+                            evaluation_mode,
+                            time_ell_values=modes.time_variability_ell_values,
+                            **metric_options,
+                        )
+                        dataset_length_rows.extend(
+                            {**row, "dataset": dataset}
+                            for row in bun_errors.by_length
+                        )
+                        dataset_time_rows.extend(
+                            {**row, "dataset": dataset}
+                            for row in bun_errors.by_time
+                        )
+                    tracking_rows.append(
+                        {**tracking_record(bun, trial), "dataset": dataset}
+                    )
+                    del bun
+                except RuntimeError as error:
+                    failed_mode_trials.update(
+                        (evaluation_mode, trial)
+                        for evaluation_mode in bun_modes
+                    )
+                    prefix = (
+                        f"Dataset {dataset + 1}/{dataset_count}, "
+                        if dataset_count > 1
+                        else ""
+                    )
+                    print(
+                        f"{prefix}k={k}, trial {trial + 1}: Bun "
+                        f"fixed-window mechanism failed: {error}"
+                    )
+                    tracking_rows.append(
+                        {
+                            **tracking_record(
+                                {
+                                    "name": (
+                                        "Bun et al. fixed-window mechanism"
+                                    )
+                                },
+                                trial,
+                                succeeded=False,
+                                error=str(error),
+                            ),
+                            "dataset": dataset,
+                        }
+                    )
 
             if dataset_count == 1:
                 print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
@@ -1251,18 +1525,24 @@ def run_error_experiment(
 
     error_by_length_trials = pd.DataFrame(error_by_length_rows)
     error_by_time_trials = pd.DataFrame(error_by_time_rows)
+    summarize_max_error = bool(
+        modes.enabled_definitions.get(AVERAGE_TRIALS_REST_MAX, False)
+    )
+    summarize_variability = bool(
+        modes.enabled_definitions.get(TRIAL_VARIABILITY, False)
+    )
     error_by_length_summary = (
         summarize_error_by_length(
             error_by_length_trials,
             n_users,
-            config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
+            summarize_max_error,
         )
         if not error_by_length_trials.empty
         else pd.DataFrame()
     )
     trial_variability_summary = (
         summarize_trial_variability(error_by_length_trials)
-        if config.EVALUATE_TRIAL_VARIABILITY
+        if summarize_variability
         else pd.DataFrame()
     )
     tracking = pd.DataFrame(tracking_rows)
@@ -1278,7 +1558,23 @@ def run_error_experiment(
         tracking["logical_trial_succeeded"] = (
             tracking_groups.transform("all").astype(bool)
         )
-    privacy = privacy_table(config.K, horizon, config.RHO, config.DELTA)
+    privacy = privacy_table(k, horizon, config.RHO, config.DELTA)
+    if not tracking.empty and "algorithm" in privacy.columns:
+        executed_algorithms = set(tracking["algorithm"].astype(str))
+        privacy = privacy.loc[
+            privacy["algorithm"].isin(executed_algorithms)
+        ].reset_index(drop=True)
+
+    result = ErrorExperimentResult(
+        error_by_length_trials=error_by_length_trials,
+        error_by_time_trials=error_by_time_trials,
+        error_by_length_summary=error_by_length_summary,
+        trial_variability_summary=trial_variability_summary,
+        tracking=tracking,
+        privacy=privacy,
+    )
+    if not present_fixed_outputs:
+        return result
 
     length_plot_settings = [
         (
@@ -1359,6 +1655,37 @@ def run_error_experiment(
     print_error_experiment_results(
         error_by_length_summary, privacy, length_plot_settings
     )
+    return result
+
+
+def run_error_experiment(
+    datasets: list[np.ndarray] | np.ndarray,
+    n_users: int,
+    horizon: int,
+    modes: ExperimentModes,
+) -> ErrorExperimentResult:
+    """Run and present the backward-compatible fixed-k experiment."""
+
+    raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
+    return _run_error_experiment_for_k(
+        datasets,
+        n_users,
+        horizon,
+        modes,
+        k=config.K,
+        seed_grid=mechanism_seed_grid(
+            config.RANDOM_SEED,
+            config.N_TRIALS,
+            configured_dataset_count(),
+        ),
+        evaluation_modes=(
+            "ours",
+            "our-private-synopsis",
+            "bun-debiased",
+            raw_mode,
+        ),
+        present_fixed_outputs=True,
+    )
 
 
 def print_error_experiment_results(
@@ -1438,6 +1765,191 @@ def csv_error_experiment_results(
         add_parameters(privacy, config.K, horizon, n_users).to_csv(
             config.CSV_OUTPUT_DIR / "privacy_summary.csv", index=False
         )
+
+
+def k_sweep_experiment_modes(k: int) -> ExperimentModes:
+    """Return the one required metric configuration for a sweep point."""
+
+    return ExperimentModes(
+        ell_values=[k],
+        time_variability_ell_values=[],
+        enabled_definitions={
+            AVERAGE_TRIALS_REST_MAX: True,
+            TRIAL_VARIABILITY: False,
+            TIME_VARIABILITY: False,
+        },
+        compute_max_time_max_string=True,
+        compute_average_time_max_string=False,
+    )
+
+
+def _frame_with_k(frame: pd.DataFrame, k: int) -> pd.DataFrame:
+    """Attach the independently configured k to one point's rows."""
+
+    result = frame.copy()
+    result["k"] = k
+    return result
+
+
+def _concatenate_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
+    """Concatenate per-k outputs without retaining mechanism state."""
+
+    return (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame()
+    )
+
+
+def csv_k_sweep_results(
+    result: KSweepResult,
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Persist the scalar results of all independently run sweep points."""
+
+    if not config.SAVE_CSV_RESULTS:
+        return
+    add_k_sweep_parameters(
+        result.error_by_k_trials, horizon, n_users
+    ).to_csv(
+        config.CSV_OUTPUT_DIR / "error_by_k_trials.csv", index=False
+    )
+    add_k_sweep_parameters(
+        result.error_by_k_summary, horizon, n_users
+    ).to_csv(
+        config.CSV_OUTPUT_DIR / "error_by_k_summary.csv", index=False
+    )
+    add_k_sweep_parameters(result.tracking, horizon, n_users).to_csv(
+        config.CSV_OUTPUT_DIR / "mechanism_tracking.csv", index=False
+    )
+    add_k_sweep_parameters(result.privacy, horizon, n_users).to_csv(
+        config.CSV_OUTPUT_DIR / "privacy_summary.csv", index=False
+    )
+
+
+def validate_k_sweep_coverage(
+    summary: pd.DataFrame,
+    k_values: tuple[int, ...],
+) -> None:
+    """Require a plotted result for every configured mode at every k."""
+
+    required = {
+        (k, mode)
+        for k in k_values
+        for mode in selected_k_sweep_modes()
+    }
+    if {"k", "mode"}.issubset(summary.columns):
+        observed = {
+            (int(k), str(mode))
+            for k, mode in zip(summary["k"], summary["mode"])
+        }
+    else:
+        observed = set()
+    missing = sorted(required.difference(observed))
+    if missing:
+        details = ", ".join(
+            f"k={k}: {mode}" for k, mode in missing
+        )
+        raise ValueError(
+            "Cannot plot the k-sweep because no successful trials remain "
+            "for " + details
+        )
+
+
+def run_k_sweep_experiment(
+    datasets: list[np.ndarray] | np.ndarray,
+    n_users: int,
+    horizon: int,
+    k_values: list[int] | tuple[int, ...] | None = None,
+) -> KSweepResult:
+    """Run every selected mechanism from scratch for each configured k."""
+
+    if k_values is None:
+        k_values = configured_k_sweep_values(horizon, n_users)
+        assert k_values is not None
+    else:
+        if not isinstance(k_values, (list, tuple)):
+            raise ValueError("k values must be a nonempty list or tuple")
+        k_values = _normalize_k_sweep_values(
+            k_values,
+            setting="k values",
+            horizon=horizon,
+        )
+
+    evaluation_modes = selected_k_sweep_modes()
+    if not evaluation_modes:
+        raise ValueError("Select at least one mechanism for the k-sweep")
+
+    trial_frames: list[pd.DataFrame] = []
+    summary_frames: list[pd.DataFrame] = []
+    tracking_frames: list[pd.DataFrame] = []
+    privacy_frames: list[pd.DataFrame] = []
+    dataset_count = configured_dataset_count()
+
+    for k in k_values:
+        print(f"\nStarting k-sweep point k={k} with horizon T={horizon}")
+        point = _run_error_experiment_for_k(
+            datasets,
+            n_users,
+            horizon,
+            k_sweep_experiment_modes(k),
+            k=k,
+            seed_grid=k_sweep_mechanism_seed_grid(
+                config.RANDOM_SEED,
+                k,
+                config.N_TRIALS,
+                dataset_count,
+            ),
+            evaluation_modes=evaluation_modes,
+            present_fixed_outputs=False,
+        )
+        trial_frames.append(_frame_with_k(point.error_by_length_trials, k))
+        summary_frames.append(
+            _frame_with_k(point.error_by_length_summary, k)
+        )
+        tracking_frames.append(_frame_with_k(point.tracking, k))
+        privacy_frames.append(_frame_with_k(point.privacy, k))
+
+    result = KSweepResult(
+        error_by_k_trials=_concatenate_frames(trial_frames),
+        error_by_k_summary=_concatenate_frames(summary_frames),
+        tracking=_concatenate_frames(tracking_frames),
+        privacy=_concatenate_frames(privacy_frames),
+    )
+    csv_k_sweep_results(result, horizon, n_users)
+    validate_k_sweep_coverage(result.error_by_k_summary, k_values)
+
+    for comparison, comparison_summary in pairwise_comparison_frames(
+        result.error_by_k_summary
+    ):
+        plot_error_by_k(
+            comparison_summary,
+            k_values,
+            AVERAGE_TRIALS_REST_MAX,
+            K_SWEEP_ERROR_FORMULA,
+            comparison_filename(config.K_SWEEP_ERROR_FIGURE, comparison),
+            horizon,
+            n_users,
+            comparison,
+        )
+
+    print("\nK-sweep average-trials worst-case error:")
+    print(
+        result.error_by_k_summary[
+            [
+                "algorithm",
+                "estimator",
+                "k",
+                "normalized_error",
+                "n_scaled_error",
+                "successful_trials",
+            ]
+        ].to_string(index=False)
+    )
+    print("\nPer-k privacy accounting:")
+    print(result.privacy.to_string(index=False))
+    return result
 
 
 def run_padding_experiment(n_users, horizon):
@@ -1543,7 +2055,10 @@ def get_data(*, seed: int | None = None):
         horizon=config.HORIZON,
     )
     n_users, horizon = data.shape
-    if not 1 <= config.K <= horizon:
+    if (
+        configured_experiment_mode() == FIXED_K_MODE
+        and not 1 <= config.K <= horizon
+    ):
         raise ValueError(f"K={config.K} must lie in [1, {horizon}]")
     return data, n_users, horizon
 
@@ -1574,31 +2089,48 @@ def get_datasets() -> tuple[list[np.ndarray], int, int]:
 
 def main() -> None:
     validate_config()
+    experiment_mode = configured_experiment_mode()
 
     datasets, n_users, horizon = get_datasets()
 
-    modes = get_experiment_modes()
+    if experiment_mode == FIXED_K_MODE:
+        modes = get_experiment_modes()
+        k_values: tuple[int, ...] = ()
+    else:
+        modes = None
+        resolved_k_values = configured_k_sweep_values(horizon, n_users)
+        assert resolved_k_values is not None
+        k_values = resolved_k_values
     save_demo_datasets(datasets)
     clear_error_figure_outputs()
 
-    enabled = [
-        name
-        for name, is_enabled in modes.enabled_definitions.items()
-        if is_enabled
-    ]
-    print("Enabled error definitions: " + ", ".join(enabled))
     print(
         f"Dataset collection: {len(datasets)} x "
         f"({n_users:,} users x {horizon} time steps)"
     )
-    print(
-        f"k={config.K}, ell={modes.ell_values}, rho={config.RHO}, "
-        f"trials={config.N_TRIALS}, datasets/trial={len(datasets)}"
-    )
-
-    run_padding_experiment(n_users, horizon)
-
-    run_error_experiment(datasets, n_users, horizon, modes)
+    if experiment_mode == FIXED_K_MODE:
+        assert modes is not None
+        enabled = [
+            name
+            for name, is_enabled in modes.enabled_definitions.items()
+            if is_enabled
+        ]
+        print("Enabled error definitions: " + ", ".join(enabled))
+        print(
+            f"k={config.K}, ell={modes.ell_values}, rho={config.RHO}, "
+            f"trials={config.N_TRIALS}, datasets/trial={len(datasets)}"
+        )
+        run_padding_experiment(n_users, horizon)
+        run_error_experiment(datasets, n_users, horizon, modes)
+    else:
+        print(
+            f"k sweep={list(k_values)}, ell=k, "
+            f"rho per run={config.RHO}, "
+            f"trials={config.N_TRIALS}, datasets/trial={len(datasets)}"
+        )
+        run_k_sweep_experiment(
+            datasets, n_users, horizon, k_values=k_values
+        )
 
     print("\nDone.")
 

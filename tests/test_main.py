@@ -12,10 +12,18 @@ class OutputConfigurationTests(unittest.TestCase):
             config.DATASET_OUTPUT_DIR,
             config.OUTPUT_ROOT / config.DATASET_MODE.strip().lower(),
         )
-        expected_output = (
+        expected_evaluation_output = (
             config.DATASET_OUTPUT_DIR / "multi_dataset"
             if config.MULTI_DATASET_MODE
             else config.DATASET_OUTPUT_DIR
+        )
+        expected_output = (
+            expected_evaluation_output / "k_sweep"
+            if config.EXPERIMENT_MODE.strip().lower() == "k_sweep"
+            else expected_evaluation_output
+        )
+        self.assertEqual(
+            config.EVALUATION_OUTPUT_DIR, expected_evaluation_output
         )
         self.assertEqual(config.OUTPUT_DIR, expected_output)
         self.assertEqual(
@@ -36,7 +44,19 @@ class OutputConfigurationTests(unittest.TestCase):
         )
 
     def test_comparison_figures_use_separate_output_directories(self) -> None:
-        synopsis, synthetic_data = main.pairwise_comparisons()
+        with (
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            synopsis, synthetic_data = main.pairwise_comparisons()
 
         self.assertEqual(
             main.comparison_output_dir(synopsis),
@@ -124,6 +144,16 @@ class OutputConfigurationTests(unittest.TestCase):
                 "PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE",
                 True,
             ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["algorithm_1_ours"],
+            ),
         ):
             synopsis, synthetic_data = main.pairwise_comparisons()
 
@@ -151,6 +181,16 @@ class OutputConfigurationTests(unittest.TestCase):
                 main.config,
                 "PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE",
                 False,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["algorithm_1_ours"],
             ),
         ):
             synopsis, synthetic_data = main.pairwise_comparisons()
@@ -523,6 +563,9 @@ class MainValidationTests(unittest.TestCase):
         modes = Mock(enabled_definitions={}, ell_values=[1])
         with (
             patch.object(main, "validate_config"),
+            patch.object(
+                main, "configured_experiment_mode", return_value="fixed_k"
+            ),
             patch.object(
                 main, "get_datasets", return_value=(datasets, 2, 3)
             ),
@@ -1066,6 +1109,501 @@ class MainValidationTests(unittest.TestCase):
             ):
                 main.main()
             load_dataset.assert_not_called()
+
+
+class KSweepTests(unittest.TestCase):
+    @staticmethod
+    def seed_grid_states(seed_grid) -> tuple[tuple[int, ...], ...]:
+        """Return a compact, comparable fingerprint for a seed grid."""
+
+        return tuple(
+            tuple(int(value) for value in seed.generate_state(4))
+            for dataset in seed_grid
+            for trial in dataset
+            for seed in trial
+        )
+
+    @staticmethod
+    def point_result(k: int, modes: tuple[str, ...]):
+        algorithms = {
+            "ours": "Algorithm 1 (ours)",
+            "bun-debiased": (
+                "Bun fixed-window private synopsis (potentially negative)"
+            ),
+            "bun-raw": (
+                "Bun fixed-window private synthetic dataset "
+                "(padding included)"
+            ),
+            "our-private-synopsis": "Sparse private synopsis (ours)",
+        }
+        estimators = {
+            "ours": "released count",
+            "bun-debiased": "padding-subtracted count",
+            "bun-raw": "released padded count",
+            "our-private-synopsis": "released count",
+        }
+        rows = [
+            {
+                "algorithm": algorithms[mode],
+                "estimator": estimators[mode],
+                "mode": mode,
+                "definition": main.AVERAGE_TRIALS_REST_MAX,
+                "ell": k,
+                "normalized_error": float(k) / 100,
+                "n_scaled_error": float(k),
+                "successful_trials": 2,
+            }
+            for mode in modes
+        ]
+        return main.ErrorExperimentResult(
+            error_by_length_trials=main.pd.DataFrame(rows),
+            error_by_time_trials=main.pd.DataFrame(),
+            error_by_length_summary=main.pd.DataFrame(rows),
+            trial_variability_summary=main.pd.DataFrame(),
+            tracking=main.pd.DataFrame(
+                {
+                    "algorithm": ["fresh mechanism"],
+                    "trial": [0],
+                    "succeeded": [True],
+                }
+            ),
+            privacy=main.pd.DataFrame(
+                {"algorithm": ["fresh mechanism"], "rho": [0.05]}
+            ),
+        )
+
+    def test_experiment_mode_is_normalized_and_validated(self) -> None:
+        for value, expected in (
+            ("fixed_k", main.FIXED_K_MODE),
+            (" K_SwEeP ", main.K_SWEEP_MODE),
+        ):
+            with self.subTest(value=value):
+                with patch.object(main.config, "EXPERIMENT_MODE", value):
+                    self.assertEqual(
+                        main.configured_experiment_mode(), expected
+                    )
+
+        for invalid in (None, True, 2, "range", ""):
+            with self.subTest(invalid=invalid):
+                with patch.object(
+                    main.config, "EXPERIMENT_MODE", invalid
+                ):
+                    with self.assertRaisesRegex(
+                        ValueError, "fixed_k.*k_sweep"
+                    ):
+                        main.configured_experiment_mode()
+
+    def test_k_sweep_values_require_a_nonempty_unique_integer_list(
+        self,
+    ) -> None:
+        invalid_cases = (
+            ([], "nonempty list"),
+            ((1, 2), "nonempty list"),
+            ([2, 2], "duplicates"),
+            ([True], "positive integers"),
+            ([main.np.bool_(False)], "positive integers"),
+            ([1.5], "positive integers"),
+            (["2"], "positive integers"),
+            ([0], "positive integers"),
+            ([-1], "positive integers"),
+        )
+        for values, message in invalid_cases:
+            with self.subTest(values=values):
+                with patch.object(main.config, "K_SWEEP_VALUES", values):
+                    with self.assertRaisesRegex(ValueError, message):
+                        main.configured_k_sweep_values()
+
+    def test_k_sweep_values_are_sorted_and_bounded_by_horizon(self) -> None:
+        values = [5, 1, 3]
+        with patch.object(main.config, "K_SWEEP_VALUES", values):
+            self.assertEqual(
+                main.configured_k_sweep_values(horizon=5), (1, 3, 5)
+            )
+            with self.assertRaisesRegex(ValueError, r"1, \.\.\., 4"):
+                main.configured_k_sweep_values(horizon=4)
+
+        self.assertEqual(values, [5, 1, 3])
+
+    def test_none_k_sweep_values_select_ten_around_log2_n(self) -> None:
+        with patch.object(main.config, "K_SWEEP_VALUES", None):
+            self.assertIsNone(main.configured_k_sweep_values())
+            self.assertEqual(
+                main.configured_k_sweep_values(
+                    horizon=50,
+                    n_users=2000,
+                ),
+                tuple(range(3, 13)),
+            )
+            self.assertEqual(
+                main.configured_k_sweep_values(
+                    horizon=5,
+                    n_users=2000,
+                ),
+                tuple(range(1, 6)),
+            )
+
+    def test_sweep_values_are_validated_only_in_sweep_mode(self) -> None:
+        with (
+            patch.object(main.config, "EXPERIMENT_MODE", "fixed_k"),
+            patch.object(main.config, "K_SWEEP_VALUES", []),
+        ):
+            main.validate_config()
+
+        with (
+            patch.object(main.config, "EXPERIMENT_MODE", "k_sweep"),
+            patch.object(main.config, "K_SWEEP_VALUES", []),
+        ):
+            with self.assertRaisesRegex(ValueError, "nonempty list"):
+                main.validate_config()
+
+    def test_k_sweep_seed_grids_are_reproducible_distinct_and_order_free(
+        self,
+    ) -> None:
+        k_values = (2, 5, 3)
+
+        def fingerprints(order):
+            return {
+                k: self.seed_grid_states(
+                    main.k_sweep_mechanism_seed_grid(2025, k, 2, 2)
+                )
+                for k in order
+            }
+
+        forward = fingerprints(k_values)
+        reverse = fingerprints(reversed(k_values))
+
+        self.assertEqual(forward, reverse)
+        all_streams = [
+            stream
+            for k in k_values
+            for stream in forward[k]
+        ]
+        self.assertEqual(len(all_streams), 3 * 2 * 2 * len(k_values))
+        self.assertEqual(len(set(all_streams)), len(all_streams))
+        self.assertNotEqual(forward[2], forward[3])
+
+    def test_fixed_k_seed_layout_remains_backward_compatible(self) -> None:
+        [grid] = main.mechanism_seed_grid(2025, n_trials=2, dataset_count=1)
+        legacy = main.np.random.SeedSequence(2025).spawn(6)
+        expected = [
+            (legacy[0], legacy[1], legacy[4]),
+            (legacy[2], legacy[3], legacy[5]),
+        ]
+
+        self.assertEqual(
+            self.seed_grid_states([expected]),
+            self.seed_grid_states([grid]),
+        )
+
+    def test_selected_sweep_modes_union_is_deduplicated_without_merging_families(
+        self,
+    ) -> None:
+        with (
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                [
+                    "algorithm_1_ours",
+                    "bun_et_al_debiased",
+                    "our_private_synopsis",
+                ],
+            ),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["bun_et_al_padding_included", "algorithm_1_ours"],
+            ),
+            patch.object(
+                main.config, "RAW_BASELINE_ESTIMAND", "normalized-count"
+            ),
+        ):
+            comparisons = main.pairwise_comparisons()
+            selected = main.selected_k_sweep_modes()
+
+        self.assertEqual(
+            [comparison.key for comparison in comparisons],
+            [
+                "ours_vs_private_synopsis",
+                "ours_vs_private_synthetic_data",
+            ],
+        )
+        self.assertEqual(
+            comparisons[0].modes,
+            ("ours", "bun-debiased", "our-private-synopsis"),
+        )
+        self.assertEqual(comparisons[1].modes, ("bun-raw", "ours"))
+        self.assertEqual(
+            selected,
+            ("ours", "bun-debiased", "our-private-synopsis", "bun-raw"),
+        )
+
+    def test_run_k_sweep_restarts_each_sorted_point_and_aggregates_outputs(
+        self,
+    ) -> None:
+        datasets = [main.np.zeros((3, 6), dtype=main.np.uint8)]
+        selected_modes = ("ours", "bun-debiased", "bun-raw")
+
+        def run_point(*args, **kwargs):
+            return self.point_result(kwargs["k"], selected_modes)
+
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(main.config, "N_TRIALS", 2),
+            patch.object(main.config, "RANDOM_SEED", 31415),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours", "bun_et_al_debiased"],
+            ),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["bun_et_al_padding_included", "algorithm_1_ours"],
+            ),
+            patch.object(
+                main, "_run_error_experiment_for_k", side_effect=run_point
+            ) as run_error,
+            patch.object(main, "csv_k_sweep_results") as save_csv,
+            patch.object(main, "plot_error_by_k") as plot_error,
+            patch("builtins.print"),
+        ):
+            result = main.run_k_sweep_experiment(
+                datasets,
+                n_users=3,
+                horizon=6,
+                k_values=(4, 2),
+            )
+
+        self.assertEqual(run_error.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["k"] for call in run_error.call_args_list], [2, 4]
+        )
+        sweep_modes = []
+        seed_fingerprints = []
+        for call, k in zip(run_error.call_args_list, (2, 4)):
+            self.assertIs(call.args[0], datasets)
+            self.assertEqual(call.args[1:3], (3, 6))
+            modes = call.args[3]
+            sweep_modes.append(modes)
+            self.assertEqual(modes.ell_values, [k])
+            self.assertEqual(modes.time_variability_ell_values, [])
+            self.assertEqual(
+                modes.enabled_definitions,
+                {
+                    main.AVERAGE_TRIALS_REST_MAX: True,
+                    main.TRIAL_VARIABILITY: False,
+                    main.TIME_VARIABILITY: False,
+                },
+            )
+            self.assertTrue(modes.compute_max_time_max_string)
+            self.assertFalse(modes.compute_average_time_max_string)
+            self.assertEqual(call.kwargs["evaluation_modes"], selected_modes)
+            self.assertFalse(call.kwargs["present_fixed_outputs"])
+            actual_seeds = self.seed_grid_states(call.kwargs["seed_grid"])
+            expected_seeds = self.seed_grid_states(
+                main.k_sweep_mechanism_seed_grid(31415, k, 2, 1)
+            )
+            self.assertEqual(actual_seeds, expected_seeds)
+            seed_fingerprints.append(actual_seeds)
+
+        self.assertIsNot(sweep_modes[0], sweep_modes[1])
+        self.assertNotEqual(seed_fingerprints[0], seed_fingerprints[1])
+        for frame in (
+            result.error_by_k_trials,
+            result.error_by_k_summary,
+        ):
+            self.assertEqual(frame["k"].to_list(), [2, 2, 2, 4, 4, 4])
+            self.assertEqual(set(frame["ell"]), {2, 4})
+        self.assertEqual(result.tracking["k"].to_list(), [2, 4])
+        self.assertEqual(result.privacy["k"].to_list(), [2, 4])
+        save_csv.assert_called_once_with(result, 6, 3)
+        self.assertEqual(plot_error.call_count, 2)
+        plotted_mode_sets = [
+            set(call.args[0]["mode"])
+            for call in plot_error.call_args_list
+        ]
+        self.assertEqual(
+            plotted_mode_sets,
+            [
+                {"ours", "bun-debiased"},
+                {"ours", "bun-raw"},
+            ],
+        )
+        self.assertTrue(
+            all(call.args[1] == (2, 4) for call in plot_error.call_args_list)
+        )
+
+    def test_explicit_sweep_values_use_the_same_strict_validation(self) -> None:
+        invalid_cases = (
+            ((), "nonempty"),
+            ((2, 2), "duplicates"),
+            ((True,), "positive integers"),
+            ((1.5,), "positive integers"),
+            ((0,), "positive integers"),
+            ((5,), r"1, \.\.\., 4"),
+        )
+        datasets = [main.np.zeros((2, 4), dtype=main.np.uint8)]
+        for values, message in invalid_cases:
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(ValueError, message):
+                    main.run_k_sweep_experiment(
+                        datasets, 2, 4, k_values=values
+                    )
+
+    def test_single_k_core_does_not_run_unselected_mechanisms(self) -> None:
+        data = main.np.array([[0, 1], [1, 0]], dtype=main.np.uint8)
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(main.config, "N_TRIALS", 1),
+            patch.object(main, "run_algorithm_2") as run_bun,
+            patch.object(
+                main, "run_our_private_synopsis"
+            ) as run_synopsis,
+            patch("builtins.print"),
+        ):
+            result = main._run_error_experiment_for_k(
+                [data],
+                n_users=2,
+                horizon=2,
+                modes=main.k_sweep_experiment_modes(1),
+                k=1,
+                seed_grid=main.k_sweep_mechanism_seed_grid(7, 1, 1, 1),
+                evaluation_modes=("ours",),
+                present_fixed_outputs=False,
+            )
+
+        run_bun.assert_not_called()
+        run_synopsis.assert_not_called()
+        self.assertEqual(set(result.error_by_length_trials["mode"]), {"ours"})
+        self.assertEqual(set(result.error_by_length_trials["ell"]), {1})
+        self.assertEqual(set(result.error_by_length_summary["ell"]), {1})
+
+    def test_k_sweep_coverage_identifies_a_failed_mode_at_one_point(
+        self,
+    ) -> None:
+        incomplete = main.pd.DataFrame(
+            {
+                "k": [2, 2, 4],
+                "mode": ["ours", "bun-debiased", "ours"],
+            }
+        )
+        complete = main.pd.concat(
+            [
+                incomplete,
+                main.pd.DataFrame({"k": [4], "mode": ["bun-debiased"]}),
+            ],
+            ignore_index=True,
+        )
+        with (
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours", "bun_et_al_debiased"],
+            ),
+            patch.object(main.config, "synthetic_dataset_plot_options", []),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "k=4: bun-debiased"
+            ):
+                main.validate_k_sweep_coverage(incomplete, (2, 4))
+            main.validate_k_sweep_coverage(complete, (2, 4))
+
+    def test_failed_sweep_point_is_saved_before_plotting_is_rejected(
+        self,
+    ) -> None:
+        datasets = [main.np.zeros((2, 4), dtype=main.np.uint8)]
+
+        def ours_only(k: int):
+            return self.point_result(k, ("ours",))
+
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(
+                main, "selected_k_sweep_modes", return_value=(
+                    "ours",
+                    "bun-debiased",
+                )
+            ),
+            patch.object(
+                main,
+                "_run_error_experiment_for_k",
+                side_effect=lambda *args, **kwargs: ours_only(kwargs["k"]),
+            ),
+            patch.object(main, "csv_k_sweep_results") as save_csv,
+            patch.object(main, "plot_error_by_k") as plot_error,
+            patch("builtins.print"),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "k=2: bun-debiased"
+            ):
+                main.run_k_sweep_experiment(
+                    datasets, 2, 4, k_values=(2,)
+                )
+
+        save_csv.assert_called_once()
+        plot_error.assert_not_called()
+
+    def test_main_routes_fixed_k_mode_only_to_fixed_experiments(self) -> None:
+        datasets = [main.np.zeros((2, 3), dtype=main.np.uint8)]
+        modes = main.ExperimentModes(
+            ell_values=[1],
+            time_variability_ell_values=[],
+            enabled_definitions={main.AVERAGE_TRIALS_REST_MAX: True},
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=False,
+        )
+        with (
+            patch.object(main, "validate_config"),
+            patch.object(
+                main, "configured_experiment_mode", return_value="fixed_k"
+            ),
+            patch.object(
+                main, "get_datasets", return_value=(datasets, 2, 3)
+            ),
+            patch.object(main, "get_experiment_modes", return_value=modes),
+            patch.object(main, "save_demo_datasets"),
+            patch.object(main, "clear_error_figure_outputs"),
+            patch.object(main, "run_padding_experiment") as run_padding,
+            patch.object(main, "run_error_experiment") as run_error,
+            patch.object(main, "run_k_sweep_experiment") as run_sweep,
+            patch("builtins.print"),
+        ):
+            main.main()
+
+        run_padding.assert_called_once_with(2, 3)
+        run_error.assert_called_once_with(datasets, 2, 3, modes)
+        run_sweep.assert_not_called()
+
+    def test_main_routes_k_sweep_without_constructing_fixed_modes(self) -> None:
+        datasets = [main.np.zeros((2, 5), dtype=main.np.uint8)]
+        with (
+            patch.object(main, "validate_config"),
+            patch.object(
+                main, "configured_experiment_mode", return_value="k_sweep"
+            ),
+            patch.object(
+                main, "get_datasets", return_value=(datasets, 2, 5)
+            ),
+            patch.object(
+                main, "configured_k_sweep_values", return_value=(2, 4)
+            ) as configured_values,
+            patch.object(main, "get_experiment_modes") as fixed_modes,
+            patch.object(main, "save_demo_datasets"),
+            patch.object(main, "clear_error_figure_outputs"),
+            patch.object(main, "run_padding_experiment") as run_padding,
+            patch.object(main, "run_error_experiment") as run_error,
+            patch.object(main, "run_k_sweep_experiment") as run_sweep,
+            patch("builtins.print"),
+        ):
+            main.main()
+
+        configured_values.assert_called_once_with(5, 2)
+        fixed_modes.assert_not_called()
+        run_padding.assert_not_called()
+        run_error.assert_not_called()
+        run_sweep.assert_called_once_with(
+            datasets, 2, 5, k_values=(2, 4)
+        )
 
 
 if __name__ == "__main__":

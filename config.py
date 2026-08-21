@@ -33,22 +33,35 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # ---------------------------------------------------------------------------
 # Experiment parameters
 # ---------------------------------------------------------------------------
+# "fixed_k": run the existing experiment once with K and ELL_VALUES.
+# "k_sweep": run each K_SWEEP_VALUES entry from scratch with ell = k and use
+#             k as the x-axis. Valid choices: "fixed_k" and "k_sweep".
+EXPERIMENT_MODE = "k_sweep"
+
 # Demo generates this many steps; matrix uses this many leading columns.
 # SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
-HORIZON = 90
-# Maximum suffix length and Bun et al. window size; require 1 <= K <= HORIZON.
+HORIZON = 30
+# Fixed-mode maximum suffix length and Bun et al. window size; require
+# 1 <= K <= HORIZON. k_sweep uses K_SWEEP_VALUES instead.
 # For a clear, tractable demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 32
+K = 16
 
-# Evaluated query lengths; None uses every ell in {1, ..., K}.
+# Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
+# independent experiment with K = ell = value and the configured HORIZON.
+# None automatically selects up to 10 consecutive values ending at
+# ceil(log2(n)) + 1. Memory and work grow exponentially in k, so explicit
+# lists should be extended cautiously.
+K_SWEEP_VALUES = None
+
+# Fixed-mode query lengths; None uses every ell in {1, ..., K}.
 # Short-query demo plots are clearest when max(ELL_VALUES) <= K - 10.
 ELL_VALUES = None
 
 RHO = 0.05       # Total zCDP privacy budget.
 BETA = 0.05      # Failure probability in the padding guarantee.
 DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
-N_TRIALS = 3   # Independent runs; Bun et al. use 1000.
+N_TRIALS = 50   # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
 # False: preserve the original experiment on one fixed dataset.
@@ -110,11 +123,13 @@ PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = True
 # Algorithms shown in each plot family
 # ---------------------------------------------------------------------------
 # Algorithms included in each family of error figures. Remove entries to hide
-# a mechanism from that family; the order here is also the legend order. These
-# lists affect plots only; every mechanism is still run and written to CSV.
+# a mechanism from that family; the order here is also the legend order.
+# In fixed_k these lists affect plots only and every mechanism is still run.
+# In k_sweep their deduplicated union determines which mechanisms run, while
+# each list independently determines the lines in its own figure family.
 private_synopsis_plot_options = [
-    "bun_et_al_debiased",
-    "algorithm_1_ours",
+    # "bun_et_al_debiased",
+    # "algorithm_1_ours",
     # "our_private_synopsis",
 ]
 # Valid entries: bun_et_al_debiased, algorithm_1_ours,
@@ -138,20 +153,30 @@ EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 
 # ---------------------------------------------------------------------------
-# Results are separated by dataset and evaluation mode under OUTPUT_ROOT.
+# Results are separated by dataset, evaluation, and experiment mode under
+# OUTPUT_ROOT. fixed_k retains the original paths; k_sweep adds one subtree.
 # ---------------------------------------------------------------------------
 OUTPUT_ROOT = ROOT / "outputs"
 DATASET_OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
-OUTPUT_DIR = (
+EVALUATION_OUTPUT_DIR = (
     DATASET_OUTPUT_DIR / "multi_dataset"
     if MULTI_DATASET_MODE
     else DATASET_OUTPUT_DIR
+)
+OUTPUT_DIR = (
+    EVALUATION_OUTPUT_DIR / "k_sweep"
+    if (
+        isinstance(EXPERIMENT_MODE, str)
+        and EXPERIMENT_MODE.strip().lower() == "k_sweep"
+    )
+    else EVALUATION_OUTPUT_DIR
 )
 CSV_OUTPUT_DIR = OUTPUT_DIR / "csv"
 DEMO_DATASET_OUTPUT_DIR = DATASET_OUTPUT_DIR / "datasets"
 PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "private_synopsis"
 PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "private_synthetic_data"
 PADDING_FIGURE = "padding_size_vs_k.png"
+K_SWEEP_ERROR_FIGURE = "error_average_trials_rest_max_vs_k.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (
     "error_average_trials_rest_max_vs_string_length.png"
 )
