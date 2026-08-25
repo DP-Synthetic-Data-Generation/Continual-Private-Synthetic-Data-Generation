@@ -36,7 +36,7 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 # "fixed_k": run the existing experiment once with K and ELL_VALUES.
 # "k_sweep": run each K_SWEEP_VALUES entry from scratch with ell = k and use
 #             k as the x-axis. Valid choices: "fixed_k" and "k_sweep".
-EXPERIMENT_MODE = "k_sweep"
+EXPERIMENT_MODE = "fixed_k"
 
 # Demo generates this many steps; matrix uses this many leading columns.
 # SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
@@ -152,6 +152,17 @@ synthetic_dataset_plot_options = [
 EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 
+# Two string lengths compared using across-trial mean curves on one time axis.
+# None chooses approximately K/2 and K (using processed lengths when Sparse
+# private synopsis is selected). Set an explicit two-value list to override.
+COMBINED_TIME_VARIABILITY_ELL_VALUES = None
+
+# Scale used only by the combined across-trial mean figure. Symlog keeps small
+# errors in a readable linear region while compressing very large padded errors.
+COMBINED_TIME_Y_SCALE = "symlog"  # Valid: linear, log, or symlog.
+COMBINED_TIME_SYMLOG_LINTHRESH = 0.25
+COMBINED_TIME_SYMLOG_LINSCALE = 2.0
+
 # ---------------------------------------------------------------------------
 # Results are separated by dataset, evaluation, and experiment mode under
 # OUTPUT_ROOT. fixed_k retains the original paths; k_sweep adds one subtree.
@@ -194,6 +205,9 @@ AVERAGE_TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE = (
 )
 TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE = (
     "error_max_string_trial_violin_ell_{ell}_vs_time.png"
+)
+COMBINED_TIME_MAX_STRING_MEAN_FIGURE = (
+    "error_average_trials_max_string_combined_vs_time.png"
 )
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.

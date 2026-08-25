@@ -357,6 +357,10 @@ materialized array with one user per row and one time step per column.
 | `PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE` | Vertical scale for private synthetic dataset figures; `False` is linear and `True` is log |
 | `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of worst-string error across trials |
 | `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
+| `COMBINED_TIME_VARIABILITY_ELL_VALUES` | Two lengths compared by across-trial mean curves in an additional single-axis time figure; `None` chooses approximately $k/2$ and $k$ |
+| `COMBINED_TIME_Y_SCALE` | Scale used only by the combined mean-curve figure: `linear`, `log`, or `symlog` |
+| `COMBINED_TIME_SYMLOG_LINTHRESH` | Boundary of the combined figure's linear symlog region; default `0.25` |
+| `COMBINED_TIME_SYMLOG_LINSCALE` | Relative visual size of that linear region; default `2.0` |
 
 List order determines legend order. An empty list disables that figure family,
 but at least one of the two algorithm lists must be nonempty. Unknown entries
@@ -435,11 +439,12 @@ existing `fixed_k` experiment:
 | `<figure-folder>/error_average_time_max_string_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's time-average after maximizing over strings |
 | `<figure-folder>/error_average_time_max_string_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's time-average after maximizing over strings |
 | `<figure-folder>/error_max_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin of the worst-string error at every time for one selected string length |
+| `<figure-folder>/error_average_trials_max_string_combined_vs_time_<comparison>.png` | Across-trial mean curve for every mechanism-length combination in `COMBINED_TIME_VARIABILITY_ELL_VALUES` |
 | `csv/padding_results.csv` | Per-bin and total padding calculations |
 | `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
-| `csv/error_max_string_by_time_trials.csv` | Per-trial worst-string error at each time and selected string length |
+| `csv/error_max_string_by_time_trials.csv` | Per-trial worst-string error at each time for all individual and combined-figure lengths |
 | `csv/mechanism_tracking.csv` | Per-dataset runtime, failures, whole-trial validity, padding, and operation counters |
 | `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
 
@@ -550,8 +555,24 @@ logical trial values, while strip and violin plots retain those $R$ values:
    chosen from its processed lengths; for $k=16$, they are
    $\ell\in\{1,4,16\}$.
    Explicit `TIME_VARIABILITY_ELL_VALUES` must likewise be processed lengths
-   when that mechanism is enabled. The displayed time range is
-   $t=k,\ldots,T$.
+   when that mechanism is enabled.
+
+   One additional figure places every mechanism-length combination for
+   `COMBINED_TIME_VARIABILITY_ELL_VALUES` on the same time axis after averaging
+   $B_{r,t,\ell}$ over successful trials. With two mechanisms, this produces
+   four mean curves. String length is encoded by color, while mechanism is
+   encoded by line style and marker shape. The legend names every combination
+   directly. No violins are drawn in this combined figure. Its default symlog
+   scale is linear through error `0.25` and logarithmic above it, with an enlarged
+   linear region so nearby small errors remain distinguishable while large
+   padding-inclusive errors remain visible. Its y-axis includes regular ticks
+   throughout the linear region instead of placing values next to individual
+   curves. These settings affect only this figure; the comparison-family scale
+   settings continue to control every other error plot. `None` chooses $k$ and
+   the available length closest to $k/2$; an explicit setting such as `[4, 16]`
+   overrides it. When Sparse private synopsis is enabled, both explicit lengths
+   must be processed by that mechanism. The existing individual violin figures
+   remain unchanged. The displayed time range is $t=k,\ldots,T$.
 
 All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
 implementation does not release comparable suffix histograms before $t=k$.

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from numbers import Integral
+from numbers import Integral, Real
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,9 @@ OUR_COLOR = "tab:orange"
 OUR_PRIVATE_SYNOPSIS_COLOR = "tab:green"
 BUN_COLOR = "tab:blue"
 BUN_RAW_COLOR = "tab:cyan"
+COMBINED_LENGTH_COLORS = ("tab:purple", "tab:green")
+COMBINED_MECHANISM_LINESTYLES = ("-", "--", ":", "-.")
+COMBINED_MECHANISM_MARKERS = ("o", "s", "^", "D")
 ERROR_PLOT_TITLE_PAD = 16
 RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
@@ -263,6 +267,7 @@ class ExperimentModes:
     enabled_definitions: dict[str, bool]
     compute_max_time_max_string: bool
     compute_average_time_max_string: bool
+    combined_time_variability_ell_values: list[int] | None = None
 
     @property
     def metric_options(self) -> dict[str, bool]:
@@ -272,6 +277,15 @@ class ExperimentModes:
                 self.compute_average_time_max_string
             ),
         }
+
+    @property
+    def evaluated_time_ell_values(self) -> list[int]:
+        """Return every length needed by individual or combined time plots."""
+
+        return sorted(
+            set(self.time_variability_ell_values)
+            | set(self.combined_time_variability_ell_values or [])
+        )
 
 
 @dataclass(frozen=True)
@@ -439,6 +453,20 @@ def time_max_string_formula(ell: int) -> str:
     )
 
 
+def combined_time_max_string_formula(ell_values: list[int]) -> str:
+    """Return the across-trial mean formula for the combined time plot."""
+
+    values = ",".join(str(ell) for ell in ell_values)
+    return (
+        r"$\overline{B}_{t,\ell}="
+        r"\operatorname{avg}_{r\in\mathrm{trials}}\left["
+        rf"{DATASET_AVERAGE_FORMULA}"
+        rf"\max_{{s,\,|s|=\ell}}"
+        rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right],\quad "
+        rf"\ell\in\{{{values}\}}$"
+    )
+
+
 def comparison_filename(
     filename: str, comparison: PairwiseComparison
 ) -> str:
@@ -553,6 +581,104 @@ def apply_comparison_axis_scale(
         ax.set_yscale("symlog", linthresh=linthresh)
     else:
         ax.set_ylim(bottom=0.0)
+    return scale
+
+
+def combined_time_scale_settings() -> tuple[str, float, float]:
+    """Validate and return settings used only by the combined time figure."""
+
+    configured_scale = config.COMBINED_TIME_Y_SCALE
+    if not isinstance(configured_scale, str):
+        raise ValueError("COMBINED_TIME_Y_SCALE must be a string")
+    scale = configured_scale.strip().lower()
+    if scale not in {"linear", "log", "symlog"}:
+        raise ValueError(
+            "COMBINED_TIME_Y_SCALE must be 'linear', 'log', or 'symlog'"
+        )
+
+    numeric_settings = (
+        (
+            "COMBINED_TIME_SYMLOG_LINTHRESH",
+            config.COMBINED_TIME_SYMLOG_LINTHRESH,
+        ),
+        (
+            "COMBINED_TIME_SYMLOG_LINSCALE",
+            config.COMBINED_TIME_SYMLOG_LINSCALE,
+        ),
+    )
+    validated_values: list[float] = []
+    for setting, value in numeric_settings:
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, Real)
+            or not np.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(f"{setting} must be positive and finite")
+        validated_values.append(float(value))
+
+    return scale, *validated_values
+
+
+def combined_time_symlog_ticks(
+    values: np.ndarray, linthresh: float
+) -> tuple[list[float], list[str]]:
+    """Return readable linear-region and decade ticks for a symlog axis."""
+
+    linear_ticks = np.linspace(0.0, linthresh, 6).tolist()
+    maximum = float(np.max(values))
+    logarithmic_ticks: list[float] = []
+    if maximum > linthresh:
+        first_exponent = math.ceil(math.log10(linthresh))
+        last_exponent = math.floor(math.log10(maximum))
+        logarithmic_ticks = [
+            float(10**exponent)
+            for exponent in range(first_exponent, last_exponent + 1)
+            if 10**exponent > linthresh
+        ]
+    ticks = linear_ticks + logarithmic_ticks
+    labels = [
+        (
+            f"{value:.3g}"
+            if value <= linthresh
+            else rf"$10^{{{round(math.log10(value))}}}$"
+        )
+        for value in ticks
+    ]
+    return ticks, labels
+
+
+def apply_combined_time_axis_scale(
+    ax: plt.Axes, values: np.ndarray
+) -> str:
+    """Apply the combined figure's independent linear/log/symlog policy."""
+
+    values = np.asarray(values, dtype=float)
+    if (
+        values.size == 0
+        or not np.all(np.isfinite(values))
+        or np.any(values < 0)
+    ):
+        raise ValueError("Combined time errors must be finite and nonnegative")
+    scale, linthresh, linscale = combined_time_scale_settings()
+    if scale == "linear":
+        ax.set_ylim(bottom=0.0)
+    elif scale == "log":
+        if np.any(values <= 0):
+            raise ValueError(
+                "COMBINED_TIME_Y_SCALE='log' requires strictly positive errors"
+            )
+        ax.set_yscale("log")
+    else:
+        ax.set_yscale(
+            "symlog",
+            base=10,
+            linthresh=linthresh,
+            linscale=linscale,
+        )
+        ax.set_ylim(bottom=0.0)
+        ticks, labels = combined_time_symlog_ticks(values, linthresh)
+        ax.set_yticks(ticks, labels=labels)
     return scale
 
 
@@ -847,9 +973,9 @@ def trial_plot_specs() -> tuple[TrialPlotSpec, ...]:
     )
 
 
-def time_variability_ell_values(k: int) -> list[int]:
-    """Return configured or representative lengths for time violin plots."""
-    configured = config.TIME_VARIABILITY_ELL_VALUES
+def time_variability_available_lengths(k: int) -> tuple[list[int], bool]:
+    """Return lengths available to every configured time-plot mechanism."""
+
     synopsis_is_plotted = (
         "our_private_synopsis" in config.private_synopsis_plot_options
     )
@@ -858,6 +984,14 @@ def time_variability_ell_values(k: int) -> list[int]:
         if synopsis_is_plotted
         else list(range(1, k + 1))
     )
+    return available, synopsis_is_plotted
+
+
+def time_variability_ell_values(k: int) -> list[int]:
+    """Return configured or representative lengths for time violin plots."""
+
+    configured = config.TIME_VARIABILITY_ELL_VALUES
+    available, synopsis_is_plotted = time_variability_available_lengths(k)
     if configured is None:
         if k <= 3:
             return available
@@ -884,6 +1018,59 @@ def time_variability_ell_values(k: int) -> list[int]:
             raise ValueError(
                 "TIME_VARIABILITY_ELL_VALUES contains lengths not processed "
                 "by Sparse private synopsis (ours): "
+                + ", ".join(str(value) for value in unprocessed)
+            )
+    return ell_values
+
+
+def combined_time_variability_ell_values(k: int) -> list[int]:
+    """Return the two lengths shown in the combined time-variability plot."""
+
+    configured = config.COMBINED_TIME_VARIABILITY_ELL_VALUES
+    available, synopsis_is_plotted = time_variability_available_lengths(k)
+    if configured is None:
+        if k == 1:
+            return []
+        half_k = k / 2
+        midpoint_candidates = [value for value in available if value != k]
+        midpoint = min(
+            midpoint_candidates,
+            key=lambda value: (abs(value - half_k), value),
+        )
+        return [midpoint, k]
+
+    if not isinstance(configured, list) or len(configured) != 2:
+        raise ValueError(
+            "COMBINED_TIME_VARIABILITY_ELL_VALUES must be None or a "
+            "two-value list"
+        )
+    ell_values: list[int] = []
+    for value in configured:
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, Integral)
+        ):
+            raise ValueError(
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES must contain "
+                "integers"
+            )
+        ell_values.append(int(value))
+    if len(set(ell_values)) != 2:
+        raise ValueError(
+            "COMBINED_TIME_VARIABILITY_ELL_VALUES must contain two "
+            "distinct lengths"
+        )
+    if min(ell_values) < 1 or max(ell_values) > k:
+        raise ValueError(
+            "COMBINED_TIME_VARIABILITY_ELL_VALUES must be contained in "
+            "{1, ..., K}"
+        )
+    if synopsis_is_plotted:
+        unprocessed = sorted(set(ell_values).difference(available))
+        if unprocessed:
+            raise ValueError(
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES contains lengths "
+                "not processed by Sparse private synopsis (ours): "
                 + ", ".join(str(value) for value in unprocessed)
             )
     return ell_values
@@ -1020,21 +1207,19 @@ def trial_plot_mechanism_offsets(
     return np.linspace(-0.24, 0.24, mechanism_count)
 
 
-def plot_trial_violin(
+def draw_trial_violin_axis(
+    ax: plt.Axes,
     trials: pd.DataFrame,
-    k: int,
-    horizon: int,
-    n_users: int,
     *,
     x_column: str,
     value_column: str,
     x_label: str,
     y_label: str,
-    title: str,
-    filename: str,
     comparison: PairwiseComparison,
-) -> None:
-    """Plot trial densities over a chosen x variable."""
+    scale_values: np.ndarray | None = None,
+    max_x_ticks: int | None = None,
+) -> tuple[list[Line2D], str]:
+    """Draw trial violins on one axis and return legend handles and scale."""
 
     mechanisms = ordered_trial_mechanisms(
         trials, "Trial violin plot", value_column, x_column
@@ -1043,15 +1228,27 @@ def plot_trial_violin(
     all_values = trials[value_column].to_numpy(dtype=float)
     if not np.all(np.isfinite(all_values)) or np.any(all_values < 0):
         raise ValueError("Normalized errors must be finite and nonnegative")
+    reference_values = (
+        all_values
+        if scale_values is None
+        else np.asarray(scale_values, dtype=float)
+    )
+    if (
+        reference_values.size == 0
+        or not np.all(np.isfinite(reference_values))
+        or np.any(reference_values < 0)
+    ):
+        raise ValueError("Scale values must be finite and nonnegative")
 
-    scale = comparison_axis_scale(all_values, comparison)
+    scale = comparison_axis_scale(reference_values, comparison)
     use_log = scale == "log"
-    plotted_all_values = np.log10(all_values) if use_log else all_values
+    plotted_reference_values = (
+        np.log10(reference_values) if use_log else reference_values
+    )
     offsets = trial_plot_mechanism_offsets(x_column, len(mechanisms))
-    fig, ax = plt.subplots(figsize=(9.0, 5.8))
-    algorithm_handles = []
+    algorithm_handles: list[Line2D] = []
 
-    for offset, ((algorithm, mode), group) in zip(offsets, mechanisms):
+    for offset, ((algorithm, _mode), group) in zip(offsets, mechanisms):
         color = algorithm_color(str(algorithm))
         mean_positions = []
         plotted_means = []
@@ -1118,34 +1315,74 @@ def plot_trial_violin(
         )
 
     if scale == "log":
-        min_exponent = int(np.floor(plotted_all_values.min()))
-        max_exponent = int(np.ceil(plotted_all_values.max()))
+        min_exponent = int(np.floor(plotted_reference_values.min()))
+        max_exponent = int(np.ceil(plotted_reference_values.max()))
         exponents = np.arange(min_exponent, max_exponent + 1)
         ax.set_yticks(
             exponents,
             labels=[rf"$10^{{{value}}}$" for value in exponents],
         )
         ax.set_ylim(
-            plotted_all_values.min() - 0.12,
-            plotted_all_values.max() + 0.12,
+            plotted_reference_values.min() - 0.12,
+            plotted_reference_values.max() + 0.12,
         )
         scale_note = axis_scale_note(scale)
     elif scale == "symlog":
-        positive = all_values[all_values > 0]
+        positive = reference_values[reference_values > 0]
         linthresh = float(positive.min() / 10) if positive.size else 1e-6
         ax.set_yscale("symlog", linthresh=linthresh)
+        if scale_values is not None:
+            upper = float(reference_values.max())
+            ax.set_ylim(0.0, 1.05 * upper if upper > 0 else 1.0)
         scale_note = axis_scale_note(scale)
     else:
-        ax.set_ylim(bottom=0.0)
+        if scale_values is None:
+            ax.set_ylim(bottom=0.0)
+        else:
+            upper = float(reference_values.max())
+            ax.set_ylim(0.0, 1.05 * upper if upper > 0 else 1.0)
         scale_note = ""
 
-    ax.set_xticks(all_x_values)
+    tick_values = all_x_values
+    if max_x_ticks is not None and len(tick_values) > max_x_ticks:
+        tick_step = int(np.ceil(len(tick_values) / max_x_ticks))
+        tick_values = tick_values[::tick_step]
+    ax.set_xticks(tick_values)
     ax.set_xlim(min(all_x_values) - 0.6, max(all_x_values) + 0.6)
     ax.set_xlabel(x_label)
-    ax.set_ylabel(f"{y_label}{scale_note}")
+    ax.set_ylabel(f"{y_label}{scale_note}" if y_label else "")
+    ax.grid(True, axis="y", linewidth=0.5, alpha=0.30)
+    return algorithm_handles, scale_note
+
+
+def plot_trial_violin(
+    trials: pd.DataFrame,
+    k: int,
+    horizon: int,
+    n_users: int,
+    *,
+    x_column: str,
+    value_column: str,
+    x_label: str,
+    y_label: str,
+    title: str,
+    filename: str,
+    comparison: PairwiseComparison,
+) -> None:
+    """Plot trial densities over a chosen x variable."""
+
+    fig, ax = plt.subplots(figsize=(9.0, 5.8))
+    algorithm_handles, _ = draw_trial_violin_axis(
+        ax,
+        trials,
+        x_column=x_column,
+        value_column=value_column,
+        x_label=x_label,
+        y_label=y_label,
+        comparison=comparison,
+    )
     set_error_plot_title(ax, title)
     ax.legend(handles=algorithm_handles, loc="best", frameon=False)
-    ax.grid(True, axis="y", linewidth=0.5, alpha=0.30)
     fig.text(
         0.5,
         0.01,
@@ -1188,6 +1425,170 @@ def plot_time_max_string_violin(
         filename=comparison_filename(filename, comparison),
         comparison=comparison,
     )
+
+
+def validate_combined_time_plot_coverage(
+    trials: pd.DataFrame,
+    ell_values: list[int],
+    k: int,
+    horizon: int,
+    comparison: PairwiseComparison,
+) -> pd.DataFrame:
+    """Return complete two-length data or raise an actionable error."""
+
+    if len(ell_values) != 2 or len(set(ell_values)) != 2:
+        raise ValueError("Combined time plot requires two distinct lengths")
+    required_columns = {"ell", "mode", "time", "max_string_error"}
+    missing_columns = required_columns.difference(trials.columns)
+    if missing_columns:
+        raise ValueError(
+            "Combined time plot is missing columns: "
+            + ", ".join(sorted(missing_columns))
+        )
+
+    selected = trials.loc[trials["ell"].isin(ell_values)].copy()
+    expected_times = set(range(k, horizon + 1))
+    missing_groups: list[str] = []
+    for ell in ell_values:
+        for mode in comparison.modes:
+            group = selected.loc[
+                (selected["ell"] == ell) & (selected["mode"] == mode)
+            ]
+            observed_times = set(group["time"].astype(int))
+            if observed_times != expected_times:
+                missing_groups.append(f"ell={ell}, mode={mode}")
+    if missing_groups:
+        raise ValueError(
+            "Combined time plot lacks complete time coverage for "
+            + "; ".join(missing_groups)
+        )
+    return selected
+
+
+def plot_combined_time_max_string_means(
+    trials: pd.DataFrame,
+    ell_values: list[int],
+    k: int,
+    horizon: int,
+    n_users: int,
+    comparison: PairwiseComparison,
+) -> None:
+    """Plot the across-trial mean for every mechanism-length experiment."""
+
+    selected = validate_combined_time_plot_coverage(
+        trials, ell_values, k, horizon, comparison
+    )
+    mechanisms = ordered_trial_mechanisms(
+        selected,
+        "Combined time mean plot",
+        "max_string_error",
+        "time",
+    )
+    fig, ax = plt.subplots(figsize=(10.8, 6.2))
+    experiment_handles: list[Line2D] = []
+    plotted_means: list[np.ndarray] = []
+    for ell_index, ell in enumerate(ell_values):
+        color = COMBINED_LENGTH_COLORS[ell_index]
+        for mechanism_index, ((algorithm, _mode), group) in enumerate(
+            mechanisms
+        ):
+            length_group = group.loc[group["ell"] == ell]
+            means = length_group.groupby("time", sort=True)[
+                "max_string_error"
+            ].mean()
+            linestyle = COMBINED_MECHANISM_LINESTYLES[
+                mechanism_index % len(COMBINED_MECHANISM_LINESTYLES)
+            ]
+            marker = COMBINED_MECHANISM_MARKERS[
+                mechanism_index % len(COMBINED_MECHANISM_MARKERS)
+            ]
+            mark_every = max(1, int(np.ceil(len(means) / 10)))
+            (handle,) = ax.plot(
+                means.index.to_numpy(dtype=int),
+                means.to_numpy(dtype=float),
+                color=color,
+                linestyle=linestyle,
+                linewidth=2.4,
+                marker=marker,
+                markevery=mark_every,
+                markersize=5,
+                markerfacecolor="white",
+                markeredgewidth=1.3,
+                label=f"{algorithm}, " + rf"$\ell={ell}$",
+            )
+            experiment_handles.append(handle)
+            plotted_means.append(means.to_numpy(dtype=float))
+
+    mean_values = np.concatenate(plotted_means)
+    scale = apply_combined_time_axis_scale(ax, mean_values)
+    all_times = sorted(selected["time"].astype(int).unique())
+    tick_step = max(1, int(np.ceil(len(all_times) / 10)))
+    ax.set_xticks(all_times[::tick_step])
+    ax.set_xlim(min(all_times) - 0.4, max(all_times) + 0.4)
+    ax.set_xlabel(r"Time $t$")
+    scale_suffix = "" if scale == "linear" else f" ({scale})"
+    ax.set_ylabel(f"Mean worst-string error{scale_suffix}")
+    ax.grid(True, which="both", linewidth=0.5, alpha=0.30)
+
+    fig.suptitle(
+        combined_time_max_string_formula(ell_values),
+        y=0.99,
+    )
+    fig.legend(
+        handles=experiment_handles,
+        labels=[handle.get_label() for handle in experiment_handles],
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.94),
+        ncol=min(len(mechanisms), len(experiment_handles)),
+        frameon=False,
+    )
+    fig.text(
+        0.5,
+        0.01,
+        parameter_text(k, horizon, n_users),
+        ha="center",
+        fontsize=9,
+    )
+    fig.tight_layout(rect=(0, 0.055, 1, 0.84))
+    filename = comparison_filename(
+        config.COMBINED_TIME_MAX_STRING_MEAN_FIGURE, comparison
+    )
+    output = comparison_output_dir(comparison) / filename
+    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
+def plot_time_variability_outputs(
+    error_by_time_trials: pd.DataFrame,
+    modes: ExperimentModes,
+    k: int,
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Render standalone and combined fixed-k time-variability figures."""
+
+    for comparison, comparison_trials in pairwise_comparison_frames(
+        error_by_time_trials
+    ):
+        for ell in modes.time_variability_ell_values:
+            plot_time_max_string_violin(
+                comparison_trials,
+                ell,
+                k,
+                horizon,
+                n_users,
+                comparison,
+            )
+        if modes.combined_time_variability_ell_values:
+            plot_combined_time_max_string_means(
+                comparison_trials,
+                modes.combined_time_variability_ell_values,
+                k,
+                horizon,
+                n_users,
+                comparison,
+            )
 
 
 def _validate_plot_options(
@@ -1236,6 +1637,11 @@ def validate_config():
     ):
         if not isinstance(getattr(config, scale_setting), (bool, np.bool_)):
             raise ValueError(f"{scale_setting} must be boolean")
+    if (
+        experiment_mode == FIXED_K_MODE
+        and config.EVALUATE_TIME_VARIABILITY
+    ):
+        combined_time_scale_settings()
     if not isinstance(config.MULTI_DATASET_MODE, (bool, np.bool_)):
         raise ValueError("MULTI_DATASET_MODE must be boolean")
     if (
@@ -1381,7 +1787,7 @@ def _run_error_experiment_for_k(
                     modes.ell_values,
                     trial,
                     "ours",
-                    time_ell_values=modes.time_variability_ell_values,
+                    time_ell_values=modes.evaluated_time_ell_values,
                     **metric_options,
                 )
                 dataset_length_rows.extend(
@@ -1421,7 +1827,7 @@ def _run_error_experiment_for_k(
                     "our-private-synopsis",
                     time_ell_values=[
                         ell
-                        for ell in modes.time_variability_ell_values
+                        for ell in modes.evaluated_time_ell_values
                         if ell in processed_lengths
                     ],
                     **metric_options,
@@ -1458,7 +1864,7 @@ def _run_error_experiment_for_k(
                             modes.ell_values,
                             trial,
                             evaluation_mode,
-                            time_ell_values=modes.time_variability_ell_values,
+                            time_ell_values=modes.evaluated_time_ell_values,
                             **metric_options,
                         )
                         dataset_length_rows.extend(
@@ -1640,18 +2046,13 @@ def _run_error_experiment_for_k(
                     comparison=comparison,
                 )
     if config.EVALUATE_TIME_VARIABILITY:
-        for comparison, comparison_trials in pairwise_comparison_frames(
-            error_by_time_trials
-        ):
-            for ell in modes.time_variability_ell_values:
-                plot_time_max_string_violin(
-                    comparison_trials,
-                    ell,
-                    config.K,
-                    horizon,
-                    n_users,
-                    comparison,
-                )
+        plot_time_variability_outputs(
+            error_by_time_trials,
+            modes,
+            config.K,
+            horizon,
+            n_users,
+        )
     print_error_experiment_results(
         error_by_length_summary, privacy, length_plot_settings
     )
@@ -2005,6 +2406,11 @@ def get_experiment_modes() -> ExperimentModes:
         if config.EVALUATE_TIME_VARIABILITY
         else []
     )
+    selected_combined_time_ell_values = (
+        combined_time_variability_ell_values(config.K)
+        if config.EVALUATE_TIME_VARIABILITY
+        else []
+    )
 
     enabled_definitions = {
         AVERAGE_TRIALS_REST_MAX: (
@@ -2026,6 +2432,9 @@ def get_experiment_modes() -> ExperimentModes:
         enabled_definitions=enabled_definitions,
         compute_max_time_max_string=compute_max_time_max_string,
         compute_average_time_max_string=config.EVALUATE_TRIAL_VARIABILITY,
+        combined_time_variability_ell_values=(
+            selected_combined_time_ell_values
+        ),
     )
 
 

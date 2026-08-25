@@ -467,6 +467,206 @@ class OutputConfigurationTests(unittest.TestCase):
                 self.assertEqual(labels, [algorithm])
                 self.assertNotIn("Mean across trials", labels)
 
+    def test_combined_time_plot_uses_four_distinct_trial_mean_curves(
+        self,
+    ) -> None:
+        experiments = (
+            ("Algorithm 1 (ours)", "ours"),
+            ("Bun et al. (debiased)", "bun-debiased"),
+        )
+        trials = main.pd.DataFrame(
+            [
+                {
+                    "trial": trial,
+                    "algorithm": algorithm,
+                    "mode": mode,
+                    "ell": ell,
+                    "time": time,
+                    "max_string_error": (
+                        100 * ell + 10 * mechanism + time + trial / 10
+                    ),
+                }
+                for ell in (1, 2)
+                for mechanism, (algorithm, mode) in enumerate(experiments)
+                for time in (2, 3)
+                for trial in (0, 1)
+            ]
+        )
+        comparison = main.PairwiseComparison(
+            key="ours_vs_private_synopsis",
+            modes=("ours", "bun-debiased"),
+            caption="Private synopsis comparison",
+            use_log_scale=False,
+        )
+        figure = Mock()
+        axis = Mock()
+        handles = [
+            main.Line2D([0], [0], label=f"experiment {index}")
+            for index in range(4)
+        ]
+        axis.plot.side_effect = [[handle] for handle in handles]
+        with (
+            patch.object(
+                main.plt, "subplots", return_value=(figure, axis)
+            ) as subplots,
+            patch.object(
+                main,
+                "comparison_output_dir",
+                return_value=Path("combined-test-output"),
+            ),
+            patch.object(main.config, "COMBINED_TIME_Y_SCALE", "symlog"),
+            patch.object(
+                main.config, "COMBINED_TIME_SYMLOG_LINTHRESH", 0.25
+            ),
+            patch.object(
+                main.config, "COMBINED_TIME_SYMLOG_LINSCALE", 2.0
+            ),
+            patch.object(main.plt, "close"),
+        ):
+            main.plot_combined_time_max_string_means(
+                trials,
+                [1, 2],
+                k=2,
+                horizon=3,
+                n_users=10,
+                comparison=comparison,
+            )
+
+        subplots.assert_called_once_with(figsize=(10.8, 6.2))
+        self.assertEqual(axis.plot.call_count, 4)
+        axis.violinplot.assert_not_called()
+        plot_calls = axis.plot.call_args_list
+        expected_means = (
+            [102.05, 103.05],
+            [112.05, 113.05],
+            [202.05, 203.05],
+            [212.05, 213.05],
+        )
+        for call, expected in zip(plot_calls, expected_means):
+            main.np.testing.assert_allclose(call.args[1], expected)
+        self.assertEqual(
+            plot_calls[0].kwargs["color"], plot_calls[1].kwargs["color"]
+        )
+        self.assertEqual(
+            plot_calls[2].kwargs["color"], plot_calls[3].kwargs["color"]
+        )
+        self.assertNotEqual(
+            plot_calls[0].kwargs["color"], plot_calls[2].kwargs["color"]
+        )
+        self.assertEqual(
+            plot_calls[0].kwargs["linestyle"],
+            plot_calls[2].kwargs["linestyle"],
+        )
+        self.assertEqual(
+            plot_calls[1].kwargs["linestyle"],
+            plot_calls[3].kwargs["linestyle"],
+        )
+        self.assertNotEqual(
+            plot_calls[0].kwargs["linestyle"],
+            plot_calls[1].kwargs["linestyle"],
+        )
+        self.assertEqual(len({call.kwargs["label"] for call in plot_calls}), 4)
+        axis.set_yscale.assert_called_once_with(
+            "symlog",
+            base=10,
+            linthresh=0.25,
+            linscale=2.0,
+        )
+        axis.set_ylabel.assert_called_once_with(
+            "Mean worst-string error (symlog)"
+        )
+        y_ticks = axis.set_yticks.call_args.args[0]
+        self.assertTrue(any(main.np.isclose(y_ticks, 0.15)))
+        self.assertTrue(any(main.np.isclose(y_ticks, 0.20)))
+        axis.annotate.assert_not_called()
+        figure.legend.assert_called_once()
+        figure.savefig.assert_called_once()
+
+    def test_combined_time_plot_rejects_incomplete_mode_coverage(self) -> None:
+        trials = main.pd.DataFrame(
+            [
+                {
+                    "ell": ell,
+                    "mode": mode,
+                    "time": time,
+                    "max_string_error": 0.1,
+                }
+                for ell in (1, 2)
+                for mode in ("ours", "bun-debiased")
+                for time in (2, 3)
+                if not (ell == 2 and mode == "bun-debiased" and time == 3)
+            ]
+        )
+        comparison = main.PairwiseComparison(
+            key="ours_vs_private_synopsis",
+            modes=("ours", "bun-debiased"),
+            caption="Private synopsis comparison",
+            use_log_scale=False,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "ell=2, mode=bun-debiased"
+        ):
+            main.validate_combined_time_plot_coverage(
+                trials,
+                [1, 2],
+                k=2,
+                horizon=3,
+                comparison=comparison,
+            )
+
+    def test_time_plot_orchestration_adds_one_combined_figure_per_family(
+        self,
+    ) -> None:
+        frame = main.pd.DataFrame({"mode": ["ours"]})
+        comparisons = [
+            main.PairwiseComparison(
+                key=key,
+                modes=("ours",),
+                caption=key,
+                use_log_scale=False,
+            )
+            for key in ("synopsis", "synthetic")
+        ]
+        modes = main.ExperimentModes(
+            ell_values=[1],
+            time_variability_ell_values=[1, 4, 16],
+            enabled_definitions={main.TIME_VARIABILITY: True},
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+            combined_time_variability_ell_values=[8, 16],
+        )
+        with (
+            patch.object(
+                main,
+                "pairwise_comparison_frames",
+                return_value=[
+                    (comparison, frame) for comparison in comparisons
+                ],
+            ),
+            patch.object(main, "plot_time_max_string_violin") as single,
+            patch.object(
+                main, "plot_combined_time_max_string_means"
+            ) as combined,
+        ):
+            main.plot_time_variability_outputs(
+                frame,
+                modes,
+                k=16,
+                horizon=30,
+                n_users=2000,
+            )
+
+        self.assertEqual(single.call_count, 6)
+        self.assertEqual(
+            [call.args[1] for call in single.call_args_list],
+            [1, 4, 16, 1, 4, 16],
+        )
+        self.assertEqual(combined.call_count, 2)
+        self.assertTrue(
+            all(call.args[1] == [8, 16] for call in combined.call_args_list)
+        )
+
 
 class MainValidationTests(unittest.TestCase):
     def test_demo_dataset_csvs_replace_the_previous_collection(self) -> None:
@@ -994,6 +1194,205 @@ class MainValidationTests(unittest.TestCase):
 
         self.assertEqual(ell_values, [2, 6, 11])
 
+    def test_combined_time_lengths_default_to_half_k_and_k(self) -> None:
+        with (
+            patch.object(
+                main.config,
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            self.assertEqual(
+                main.combined_time_variability_ell_values(16), [8, 16]
+            )
+            self.assertEqual(
+                main.combined_time_variability_ell_values(5), [2, 5]
+            )
+            self.assertEqual(
+                main.combined_time_variability_ell_values(1), []
+            )
+
+        with (
+            patch.object(
+                main.config,
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["our_private_synopsis"],
+            ),
+        ):
+            self.assertEqual(
+                main.combined_time_variability_ell_values(12), [4, 12]
+            )
+
+    def test_combined_time_lengths_are_strictly_configurable(self) -> None:
+        with (
+            patch.object(
+                main.config,
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                [12, 3],
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            self.assertEqual(
+                main.combined_time_variability_ell_values(12), [12, 3]
+            )
+
+        invalid_cases = (
+            ([], "two-value list"),
+            ([1], "two-value list"),
+            ([1, 2, 3], "two-value list"),
+            ([2, 2], "distinct"),
+            ([True, 2], "integers"),
+            ([1.5, 2], "integers"),
+            (["1", 2], "integers"),
+            ([0, 2], "contained"),
+            ([1, 13], "contained"),
+        )
+        for values, message in invalid_cases:
+            with self.subTest(values=values):
+                with (
+                    patch.object(
+                        main.config,
+                        "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                        values,
+                    ),
+                    patch.object(
+                        main.config,
+                        "private_synopsis_plot_options",
+                        ["algorithm_1_ours"],
+                    ),
+                ):
+                    with self.assertRaisesRegex(ValueError, message):
+                        main.combined_time_variability_ell_values(12)
+
+        with (
+            patch.object(
+                main.config,
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                [3, 5],
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["our_private_synopsis"],
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "not processed"):
+                main.combined_time_variability_ell_values(5)
+
+    def test_combined_lengths_extend_metrics_without_extra_single_plots(
+        self,
+    ) -> None:
+        modes = main.ExperimentModes(
+            ell_values=[1],
+            time_variability_ell_values=[1, 4, 16],
+            enabled_definitions={main.TIME_VARIABILITY: True},
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+            combined_time_variability_ell_values=[8, 16],
+        )
+
+        self.assertEqual(modes.time_variability_ell_values, [1, 4, 16])
+        self.assertEqual(
+            modes.combined_time_variability_ell_values, [8, 16]
+        )
+        self.assertEqual(modes.evaluated_time_ell_values, [1, 4, 8, 16])
+
+    def test_combined_time_scale_settings_are_strict(self) -> None:
+        with (
+            patch.object(main.config, "COMBINED_TIME_Y_SCALE", " SYMLOG "),
+            patch.object(
+                main.config, "COMBINED_TIME_SYMLOG_LINTHRESH", 0.3
+            ),
+            patch.object(
+                main.config, "COMBINED_TIME_SYMLOG_LINSCALE", 1.5
+            ),
+        ):
+            self.assertEqual(
+                main.combined_time_scale_settings(),
+                ("symlog", 0.3, 1.5),
+            )
+
+        invalid_cases = (
+            ("COMBINED_TIME_Y_SCALE", None, "must be a string"),
+            ("COMBINED_TIME_Y_SCALE", "sqrt", "linear.*log.*symlog"),
+            (
+                "COMBINED_TIME_SYMLOG_LINTHRESH",
+                0,
+                "positive and finite",
+            ),
+            (
+                "COMBINED_TIME_SYMLOG_LINTHRESH",
+                True,
+                "positive and finite",
+            ),
+            (
+                "COMBINED_TIME_SYMLOG_LINSCALE",
+                float("inf"),
+                "positive and finite",
+            ),
+        )
+        for setting, value, message in invalid_cases:
+            with self.subTest(setting=setting, value=value):
+                with patch.object(main.config, setting, value):
+                    with self.assertRaisesRegex(ValueError, message):
+                        main.combined_time_scale_settings()
+
+    def test_fixed_k_core_evaluates_union_of_time_plot_lengths(self) -> None:
+        data = main.np.zeros((2, 3), dtype=main.np.uint8)
+        modes = main.ExperimentModes(
+            ell_values=[],
+            time_variability_ell_values=[1],
+            enabled_definitions={main.TIME_VARIABILITY: True},
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+            combined_time_variability_ell_values=[2, 3],
+        )
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(main.config, "N_TRIALS", 1),
+            patch.object(main, "suffix_histograms", return_value={}),
+            patch.object(
+                main,
+                "run_algorithm_1",
+                return_value={"name": "Algorithm 1 (ours)"},
+            ),
+            patch.object(
+                main,
+                "evaluate_error_metrics",
+                return_value=Mock(by_length=[], by_time=[]),
+            ) as evaluate,
+            patch.object(main, "privacy_table", return_value=main.pd.DataFrame()),
+            patch("builtins.print"),
+        ):
+            main._run_error_experiment_for_k(
+                [data],
+                n_users=2,
+                horizon=3,
+                modes=modes,
+                k=3,
+                seed_grid=main.k_sweep_mechanism_seed_grid(7, 3, 1, 1),
+                evaluation_modes=("ours",),
+                present_fixed_outputs=False,
+            )
+
+        self.assertEqual(
+            evaluate.call_args.kwargs["time_ell_values"], [1, 2, 3]
+        )
+
     def test_rejects_unprocessed_private_synopsis_time_length(self) -> None:
         with (
             patch.object(main.config, "TIME_VARIABILITY_ELL_VALUES", [3]),
@@ -1013,6 +1412,11 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main.config, "TIME_VARIABILITY_ELL_VALUES", [1]),
             patch.object(
                 main.config,
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
                 "private_synopsis_plot_options",
                 ["our_private_synopsis"],
             ),
@@ -1026,6 +1430,34 @@ class MainValidationTests(unittest.TestCase):
 
         self.assertEqual(modes.ell_values, [3])
         self.assertEqual(modes.time_variability_ell_values, [1])
+        self.assertEqual(
+            modes.combined_time_variability_ell_values, [2, 5]
+        )
+        self.assertEqual(modes.evaluated_time_ell_values, [1, 2, 5])
+
+    def test_disabled_time_variability_ignores_combined_configuration(
+        self,
+    ) -> None:
+        with (
+            patch.object(main.config, "K", 4),
+            patch.object(main.config, "ELL_VALUES", [1]),
+            patch.object(main.config, "EVALUATE_TIME_VARIABILITY", False),
+            patch.object(
+                main.config,
+                "EVALUATE_AVERAGE_TRIALS_REST_MAX",
+                True,
+            ),
+            patch.object(
+                main.config,
+                "COMBINED_TIME_VARIABILITY_ELL_VALUES",
+                "invalid but disabled",
+            ),
+        ):
+            modes = main.get_experiment_modes()
+
+        self.assertEqual(modes.time_variability_ell_values, [])
+        self.assertEqual(modes.combined_time_variability_ell_values, [])
+        self.assertEqual(modes.evaluated_time_ell_values, [])
 
     def test_rejects_invalid_or_duplicate_algorithm_plot_options(self) -> None:
         with patch.object(
@@ -1387,6 +1819,8 @@ class KSweepTests(unittest.TestCase):
             sweep_modes.append(modes)
             self.assertEqual(modes.ell_values, [k])
             self.assertEqual(modes.time_variability_ell_values, [])
+            self.assertFalse(modes.combined_time_variability_ell_values)
+            self.assertEqual(modes.evaluated_time_ell_values, [])
             self.assertEqual(
                 modes.enabled_definitions,
                 {
