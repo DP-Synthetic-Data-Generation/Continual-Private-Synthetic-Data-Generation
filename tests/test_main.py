@@ -31,8 +31,12 @@ class OutputConfigurationTests(unittest.TestCase):
             config.OUTPUT_DIR / "csv",
         )
         self.assertEqual(
-            config.DEMO_DATASET_OUTPUT_DIR,
+            config.DATASET_SNAPSHOT_OUTPUT_DIR,
             config.DATASET_OUTPUT_DIR / "datasets",
+        )
+        self.assertEqual(
+            config.DEMO_DATASET_OUTPUT_DIR,
+            config.DATASET_SNAPSHOT_OUTPUT_DIR,
         )
         self.assertEqual(
             config.PRIVATE_SYNOPSIS_OUTPUT_DIR,
@@ -669,7 +673,20 @@ class OutputConfigurationTests(unittest.TestCase):
 
 
 class MainValidationTests(unittest.TestCase):
-    def test_demo_dataset_csvs_replace_the_previous_collection(self) -> None:
+    def test_legacy_demo_snapshot_helper_delegates(self) -> None:
+        datasets = [main.np.zeros((1, 1), dtype=main.np.uint8)]
+        expected = (Path("dataset_1.csv"),)
+        with patch.object(
+            main,
+            "save_dataset_snapshots",
+            return_value=expected,
+        ) as save_snapshots:
+            result = main.save_demo_datasets(datasets)
+
+        self.assertEqual(result, expected)
+        save_snapshots.assert_called_once_with(datasets)
+
+    def test_snapshot_capability_replaces_the_previous_collection(self) -> None:
         output_dir = (
             Path(__file__).resolve().parents[1]
             / "tmp"
@@ -692,11 +709,18 @@ class MainValidationTests(unittest.TestCase):
             main.np.array([[1, 1], [0, 1]], dtype=main.np.uint8),
         ]
 
+        loader = main.DatasetLoaderSpec(
+            load=Mock(),
+            snapshot_loaded_data=True,
+        )
         with (
-            patch.object(main.config, "DATASET_MODE", "demo"),
-            patch.object(main.config, "DEMO_DATASET_OUTPUT_DIR", output_dir),
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(
+                main.config, "DATASET_SNAPSHOT_OUTPUT_DIR", output_dir
+            ),
         ):
-            saved = main.save_demo_datasets(datasets)
+            saved = main.save_dataset_snapshots(datasets)
 
             self.assertEqual(
                 saved,
@@ -715,7 +739,7 @@ class MainValidationTests(unittest.TestCase):
                 )
 
             replacement = [main.np.array([[1, 0]], dtype=main.np.uint8)]
-            main.save_demo_datasets(replacement)
+            main.save_dataset_snapshots(replacement)
 
         self.assertEqual(
             sorted(
@@ -730,7 +754,9 @@ class MainValidationTests(unittest.TestCase):
         )
         self.assertTrue(unrelated_output.exists())
 
-    def test_non_demo_mode_does_not_touch_demo_dataset_csvs(self) -> None:
+    def test_loader_without_snapshot_capability_leaves_files_untouched(
+        self,
+    ) -> None:
         output_dir = (
             Path(__file__).resolve().parents[1]
             / "tmp"
@@ -747,18 +773,25 @@ class MainValidationTests(unittest.TestCase):
         existing = output_dir / "dataset_1.csv"
         existing.write_text("original\n", encoding="utf-8")
 
+        loader = main.DatasetLoaderSpec(
+            load=Mock(),
+            snapshot_loaded_data=False,
+        )
         with (
-            patch.object(main.config, "DATASET_MODE", "matrix"),
-            patch.object(main.config, "DEMO_DATASET_OUTPUT_DIR", output_dir),
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(
+                main.config, "DATASET_SNAPSHOT_OUTPUT_DIR", output_dir
+            ),
         ):
-            saved = main.save_demo_datasets(
+            saved = main.save_dataset_snapshots(
                 [main.np.ones((1, 1), dtype=main.np.uint8)]
             )
 
         self.assertEqual(saved, ())
         self.assertEqual(existing.read_text(encoding="utf-8"), "original\n")
 
-    def test_main_exports_the_loaded_demo_collection(self) -> None:
+    def test_main_exports_the_loaded_collection_when_configured(self) -> None:
         datasets = [main.np.zeros((2, 3), dtype=main.np.uint8)]
         modes = Mock(enabled_definitions={}, ell_values=[1])
         with (
@@ -770,7 +803,7 @@ class MainValidationTests(unittest.TestCase):
                 main, "get_datasets", return_value=(datasets, 2, 3)
             ),
             patch.object(main, "get_experiment_modes", return_value=modes),
-            patch.object(main, "save_demo_datasets") as save_datasets,
+            patch.object(main, "save_dataset_snapshots") as save_datasets,
             patch.object(main, "clear_error_figure_outputs"),
             patch.object(main, "run_padding_experiment"),
             patch.object(main, "run_error_experiment"),
@@ -802,7 +835,7 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main.config, "HORIZON", 1),
             patch.object(
                 main,
-                "load_dataset",
+                "load_with_dataset_loader",
                 return_value=main.np.zeros((2, 1), dtype=main.np.uint8),
             ),
         ):
@@ -816,6 +849,38 @@ class MainValidationTests(unittest.TestCase):
             parents=True, exist_ok=True
         )
         csv_dir.mkdir.assert_called_once_with(parents=True, exist_ok=True)
+
+    def test_get_data_accepts_a_custom_translation_layer(self) -> None:
+        calls: list[tuple[int, int | None]] = []
+
+        def translate(*, seed: int, horizon: int | None):
+            calls.append((seed, horizon))
+            return main.np.array(
+                [[0, 1, 0], [1, 0, 1]], dtype=main.np.uint8
+            )
+
+        loader = main.DatasetLoaderSpec(load=translate)
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(main.config, "HORIZON", 2),
+            patch.object(main.config, "MAX_USERS", None),
+            patch.object(main.config, "K", 1),
+            patch.object(main.config, "SAVE_CSV_RESULTS", False),
+            patch.object(main.config, "OUTPUT_DIR", Mock()),
+            patch.object(main.config, "PRIVATE_SYNOPSIS_OUTPUT_DIR", Mock()),
+            patch.object(
+                main.config, "PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR", Mock()
+            ),
+        ):
+            data, n_users, horizon = main.get_data(seed=29)
+
+        main.np.testing.assert_array_equal(
+            data,
+            main.np.array([[0, 1], [1, 0]], dtype=main.np.uint8),
+        )
+        self.assertEqual((n_users, horizon), (2, 2))
+        self.assertEqual(calls, [(29, 2)])
 
     def test_multi_dataset_collection_is_generated_once_per_seed(self) -> None:
         datasets = [
@@ -1061,12 +1126,28 @@ class MainValidationTests(unittest.TestCase):
                     ):
                         main.validate_config()
 
+        unsupported = main.DatasetLoaderSpec(
+            load=lambda *, seed, horizon: main.np.zeros((2, 2)),
+            supports_independent_draws=False,
+        )
         with (
             patch.object(main.config, "MULTI_DATASET_MODE", True),
-            patch.object(main.config, "DATASET_MODE", "matrix"),
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", unsupported),
         ):
-            with self.assertRaisesRegex(ValueError, "requires.*demo"):
+            with self.assertRaisesRegex(ValueError, "independent draws"):
                 main.validate_config()
+
+        supported = main.DatasetLoaderSpec(
+            load=lambda *, seed, horizon: main.np.zeros((2, 2)),
+            supports_independent_draws=True,
+        )
+        with (
+            patch.object(main.config, "MULTI_DATASET_MODE", True),
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", supported),
+        ):
+            main.validate_config()
 
     def test_rejects_nonboolean_pairwise_scale_settings(self) -> None:
         for setting in (
@@ -1510,7 +1591,7 @@ class MainValidationTests(unittest.TestCase):
     def test_rejects_nonpositive_trial_count_before_loading_data(self) -> None:
         with (
             patch.object(main.config, "N_TRIALS", 0),
-            patch.object(main, "load_dataset") as load_dataset,
+            patch.object(main, "load_with_dataset_loader") as load_dataset,
         ):
             with self.assertRaisesRegex(ValueError, "positive integer"):
                 main.main()
@@ -1519,7 +1600,7 @@ class MainValidationTests(unittest.TestCase):
     def test_rejects_invalid_delta_before_loading_data(self) -> None:
         with (
             patch.object(main.config, "DELTA", 1.0),
-            patch.object(main, "load_dataset") as load_dataset,
+            patch.object(main, "load_with_dataset_loader") as load_dataset,
         ):
             with self.assertRaisesRegex(ValueError, r"DELTA.*\(0, 1\)"):
                 main.main()
@@ -1534,7 +1615,7 @@ class MainValidationTests(unittest.TestCase):
                 "RAW_BASELINE_ESTIMAND",
                 "ambiguous",
             ),
-            patch.object(main, "load_dataset") as load_dataset,
+            patch.object(main, "load_with_dataset_loader") as load_dataset,
         ):
             with self.assertRaisesRegex(
                 ValueError, "RAW_BASELINE_ESTIMAND"
@@ -1995,7 +2076,7 @@ class KSweepTests(unittest.TestCase):
                 main, "get_datasets", return_value=(datasets, 2, 3)
             ),
             patch.object(main, "get_experiment_modes", return_value=modes),
-            patch.object(main, "save_demo_datasets"),
+            patch.object(main, "save_dataset_snapshots"),
             patch.object(main, "clear_error_figure_outputs"),
             patch.object(main, "run_padding_experiment") as run_padding,
             patch.object(main, "run_error_experiment") as run_error,
@@ -2022,7 +2103,7 @@ class KSweepTests(unittest.TestCase):
                 main, "configured_k_sweep_values", return_value=(2, 4)
             ) as configured_values,
             patch.object(main, "get_experiment_modes") as fixed_modes,
-            patch.object(main, "save_demo_datasets"),
+            patch.object(main, "save_dataset_snapshots"),
             patch.object(main, "clear_error_figure_outputs"),
             patch.object(main, "run_padding_experiment") as run_padding,
             patch.object(main, "run_error_experiment") as run_error,

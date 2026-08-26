@@ -1,14 +1,16 @@
-"""Load the SIPP data used by Bun et al. or a preprocessed binary matrix."""
+"""Translate configured data sources into canonical binary panel matrices."""
 
 from __future__ import annotations
 
 import gzip
+import re
 import urllib.request
 import warnings
 import zipfile
-from numbers import Integral
+from dataclasses import dataclass
+from numbers import Integral, Real
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Protocol
 
 import numpy as np
 import pandas as pd
@@ -21,6 +23,58 @@ PAPER_REPORTED_HOUSEHOLDS = 23_374
 PAPER_REPORTED_HORIZON = 12
 DEFAULT_SIPP_CHUNK_ROWS = 250_000
 SIPP_REFERENCE_PERSON_CODES = frozenset({1, 2})
+# Fixed domain separator for post-translation user subsampling.
+DATASET_SUBSAMPLE_NAMESPACE = 0x53554253
+_DATASET_IDENTIFIER_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
+_WINDOWS_RESERVED_IDENTIFIERS = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{index}" for index in range(1, 10)}
+    | {f"lpt{index}" for index in range(1, 10)}
+)
+
+
+class DatasetLoadFunction(Protocol):
+    """Translation function implemented by every dataset-specific adapter."""
+
+    def __call__(
+        self,
+        *,
+        seed: int,
+        horizon: int | None,
+    ) -> np.ndarray:
+        """Return a binary users-by-time panel before common post-processing."""
+
+
+@dataclass(frozen=True)
+class DatasetLoaderSpec:
+    """A dataset translator and the capabilities needed by orchestration.
+
+    A future dataset can provide one of these from a separate translation
+    module and assign it to ``config.DATASET_LOADER``.  The rest of the code
+    only depends on the canonical binary matrix returned by ``load``.
+    """
+
+    load: DatasetLoadFunction
+    supports_independent_draws: bool = False
+    snapshot_loaded_data: bool = False
+
+
+def normalize_dataset_identifier(value: object) -> str:
+    """Return a normalized, filesystem-safe dataset output identifier."""
+
+    if not isinstance(value, str):
+        raise ValueError("DATASET_MODE must be a string")
+    identifier = value.strip().lower()
+    if (
+        _DATASET_IDENTIFIER_PATTERN.fullmatch(identifier) is None
+        or identifier in _WINDOWS_RESERVED_IDENTIFIERS
+    ):
+        raise ValueError(
+            "DATASET_MODE must be a nonempty filesystem-safe identifier "
+            "containing only letters, numbers, underscores, or hyphens, "
+            "and it must start with a letter or number"
+        )
+    return identifier
 
 
 def _validate_binary_matrix(data: np.ndarray) -> np.ndarray:
@@ -30,6 +84,71 @@ def _validate_binary_matrix(data: np.ndarray) -> np.ndarray:
     if not np.all((matrix == 0) | (matrix == 1)):
         raise ValueError("The dataset must contain only 0/1 values.")
     return matrix.astype(np.uint8, copy=False)
+
+
+def _normalize_optional_positive_integer(
+    value: object,
+    name: str,
+) -> int | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, (bool, np.bool_))
+        or not isinstance(value, Integral)
+        or value <= 0
+    ):
+        raise ValueError(f"{name} must be None or a positive integer.")
+    return int(value)
+
+
+def _normalize_seed(value: object) -> int:
+    if (
+        isinstance(value, (bool, np.bool_))
+        or not isinstance(value, Integral)
+        or value < 0
+    ):
+        raise ValueError("seed must be a nonnegative integer.")
+    return int(value)
+
+
+def _normalize_probability(value: object, name: str) -> float:
+    if (
+        isinstance(value, (bool, np.bool_))
+        or not isinstance(value, Real)
+        or not np.isfinite(value)
+        or not 0 <= value <= 1
+    ):
+        raise ValueError(f"{name} must be a finite probability in [0, 1].")
+    return float(value)
+
+
+def _postprocess_loaded_data(
+    data: np.ndarray,
+    *,
+    seed: int,
+    horizon: int | None,
+    max_users: int | None,
+) -> np.ndarray:
+    """Enforce the canonical matrix contract after source translation."""
+
+    matrix = _validate_binary_matrix(data)
+    if horizon is not None:
+        if horizon > matrix.shape[1]:
+            raise ValueError(
+                f"Requested horizon {horizon} exceeds the dataset's "
+                f"{matrix.shape[1]} time steps."
+            )
+        matrix = matrix[:, :horizon]
+
+    if max_users is not None and max_users < matrix.shape[0]:
+        rng = np.random.default_rng(
+            np.random.SeedSequence([seed, DATASET_SUBSAMPLE_NAMESPACE])
+        )
+        indices = np.sort(
+            rng.choice(matrix.shape[0], size=max_users, replace=False)
+        )
+        matrix = matrix[indices]
+    return matrix
 
 
 def download_sipp(destination: str | Path) -> Path:
@@ -115,8 +234,12 @@ def preprocess_sipp_2021(
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(path)
-    if chunk_rows <= 0:
-        raise ValueError("chunk_rows must be a positive integer.")
+    normalized_chunk_rows = _normalize_optional_positive_integer(
+        chunk_rows,
+        "chunk_rows",
+    )
+    assert normalized_chunk_rows is not None
+    chunk_rows = normalized_chunk_rows
     if (
         isinstance(horizon, (bool, np.bool_))
         or not isinstance(horizon, Integral)
@@ -267,26 +390,12 @@ def load_binary_matrix(path: str | Path) -> np.ndarray:
         matrix = np.load(path)
     elif suffix == ".npz":
         with np.load(path) as archive:
+            if not archive.files:
+                raise ValueError("The NPZ matrix archive contains no arrays.")
             key = "data" if "data" in archive else archive.files[0]
             matrix = archive[key]
     elif suffix in {".csv", ".txt", ".tsv"}:
         sep = "\t" if suffix == ".tsv" else None
-        header = pd.read_csv(path, sep=sep, engine="python", nrows=0)
-        normalized_columns = {
-            str(column).strip().upper() for column in header.columns
-        }
-        raw_sipp_columns = {
-            "SSUID",
-            "SHHADID",
-            "MONTHCODE",
-            "THINCPOVT2",
-        }
-        if raw_sipp_columns.issubset(normalized_columns):
-            raise ValueError(
-                f"{path} is a raw SIPP person-month file, not a preprocessed "
-                "binary users-by-time matrix. Set DATASET_MODE = 'sipp' to "
-                "use this file, or point DATASET_PATH at a binary matrix."
-            )
         matrix = pd.read_csv(path, sep=sep, engine="python").to_numpy()
     else:
         raise ValueError("Matrix files must be .npy, .npz, .csv, .txt, or .tsv.")
@@ -303,6 +412,32 @@ def generate_demo_data(
 ) -> np.ndarray:
     """Generate a reproducible binary Markov panel for a quick local run."""
 
+    normalized_n_users = _normalize_optional_positive_integer(
+        n_users,
+        "n_users",
+    )
+    normalized_horizon = _normalize_optional_positive_integer(
+        horizon,
+        "horizon",
+    )
+    assert normalized_n_users is not None
+    assert normalized_horizon is not None
+    n_users = normalized_n_users
+    horizon = normalized_horizon
+    seed = _normalize_seed(seed)
+    initial_one_probability = _normalize_probability(
+        initial_one_probability,
+        "initial_one_probability",
+    )
+    zero_to_one_probability = _normalize_probability(
+        zero_to_one_probability,
+        "zero_to_one_probability",
+    )
+    one_to_one_probability = _normalize_probability(
+        one_to_one_probability,
+        "one_to_one_probability",
+    )
+
     rng = np.random.default_rng(seed)
     data = np.empty((n_users, horizon), dtype=np.uint8)
     data[:, 0] = rng.random(n_users) < initial_one_probability
@@ -314,6 +449,55 @@ def generate_demo_data(
         )
         data[:, t] = rng.random(n_users) < probability
     return data
+
+
+def _load_sipp_source(
+    path: str | Path,
+    auto_download_sipp: bool,
+    sipp_chunk_rows: int,
+    horizon: int | None,
+) -> np.ndarray:
+    """Load and translate the built-in SIPP source."""
+
+    if not isinstance(auto_download_sipp, (bool, np.bool_)):
+        raise ValueError("AUTO_DOWNLOAD_SIPP must be boolean.")
+    normalized_chunk_rows = _normalize_optional_positive_integer(
+        sipp_chunk_rows,
+        "sipp_chunk_rows",
+    )
+    assert normalized_chunk_rows is not None
+    path = Path(path)
+    if not path.exists():
+        if not auto_download_sipp:
+            raise FileNotFoundError(
+                f"{path} does not exist. Download the SIPP archive or set "
+                "AUTO_DOWNLOAD_SIPP = True in config.py."
+            )
+        download_sipp(path)
+    sipp_horizon = PAPER_REPORTED_HORIZON if horizon is None else horizon
+    return preprocess_sipp_2021(path, normalized_chunk_rows, sipp_horizon)
+
+
+def _load_demo_source(
+    n_users: int,
+    horizon: int | None,
+    seed: int,
+    initial_one_probability: float,
+    zero_to_one_probability: float,
+    one_to_one_probability: float,
+) -> np.ndarray:
+    """Generate the built-in demo source."""
+
+    if horizon is None:
+        raise ValueError("HORIZON must be a positive integer in demo mode.")
+    return generate_demo_data(
+        n_users,
+        horizon,
+        seed,
+        initial_one_probability,
+        zero_to_one_probability,
+        one_to_one_probability,
+    )
 
 
 def load_dataset(
@@ -331,40 +515,24 @@ def load_dataset(
 ) -> np.ndarray:
     """Load the configured dataset and optionally take a reproducible subsample."""
 
-    if (
-        horizon is not None
-        and (
-            isinstance(horizon, (bool, np.bool_))
-            or not isinstance(horizon, Integral)
-            or horizon <= 0
-        )
-    ):
-        raise ValueError("horizon must be None or a positive integer.")
-    if horizon is not None:
-        horizon = int(horizon)
+    horizon = _normalize_optional_positive_integer(horizon, "horizon")
+    max_users = _normalize_optional_positive_integer(max_users, "max_users")
+    seed = _normalize_seed(seed)
 
+    if not isinstance(mode, str):
+        raise ValueError("mode must be a string")
     mode = mode.strip().lower()
-    path = Path(path)
     if mode == "sipp":
-        if not path.exists():
-            if not auto_download_sipp:
-                raise FileNotFoundError(
-                    f"{path} does not exist. Download the SIPP archive or set "
-                    "AUTO_DOWNLOAD_SIPP = True in config.py."
-                )
-            download_sipp(path)
-        sipp_horizon = (
-            PAPER_REPORTED_HORIZON if horizon is None else horizon
+        data = _load_sipp_source(
+            path,
+            auto_download_sipp,
+            sipp_chunk_rows,
+            horizon,
         )
-        data = preprocess_sipp_2021(path, sipp_chunk_rows, sipp_horizon)
     elif mode == "matrix":
         data = load_binary_matrix(path)
     elif mode == "demo":
-        if horizon is None:
-            raise ValueError(
-                "HORIZON must be a positive integer in demo mode."
-            )
-        data = generate_demo_data(
+        data = _load_demo_source(
             demo_n_users,
             horizon,
             seed,
@@ -375,16 +543,103 @@ def load_dataset(
     else:
         raise ValueError("DATASET_MODE must be 'sipp', 'matrix', or 'demo'.")
 
-    if horizon is not None:
-        if horizon > data.shape[1]:
-            raise ValueError(
-                f"Requested horizon {horizon} exceeds the dataset's "
-                f"{data.shape[1]} time steps."
-            )
-        data = data[:, :horizon]
+    return _postprocess_loaded_data(
+        data,
+        seed=seed,
+        horizon=horizon,
+        max_users=max_users,
+    )
 
-    if max_users is not None and max_users < data.shape[0]:
-        rng = np.random.default_rng(seed)
-        indices = np.sort(rng.choice(data.shape[0], size=max_users, replace=False))
-        data = data[indices]
-    return _validate_binary_matrix(data)
+
+def _validate_dataset_loader(loader: object) -> DatasetLoaderSpec:
+    if not isinstance(loader, DatasetLoaderSpec):
+        if callable(loader):
+            loader = DatasetLoaderSpec(load=loader)
+        else:
+            raise ValueError(
+                "DATASET_LOADER must be None, callable, or DatasetLoaderSpec"
+            )
+    if not callable(loader.load):
+        raise ValueError("DatasetLoaderSpec.load must be callable")
+    for field_name in (
+        "supports_independent_draws",
+        "snapshot_loaded_data",
+    ):
+        if not isinstance(getattr(loader, field_name), (bool, np.bool_)):
+            raise ValueError(f"DatasetLoaderSpec.{field_name} must be boolean")
+    return loader
+
+
+def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
+    """Resolve a custom adapter or one of the three legacy built-in loaders.
+
+    Source-specific configuration is intentionally contained here.  Callers
+    such as ``main.py`` do not need to know about SIPP columns, matrix file
+    formats, demo transition probabilities, or future source-specific knobs.
+    """
+
+    configured_mode = getattr(settings, "DATASET_MODE", None)
+    mode = normalize_dataset_identifier(configured_mode)
+
+    override = getattr(settings, "DATASET_LOADER", None)
+    if override is not None:
+        return _validate_dataset_loader(override)
+
+    if mode not in {"sipp", "matrix", "demo"}:
+        raise ValueError(
+            f"Unknown built-in dataset mode {configured_mode!r}; set "
+            "DATASET_LOADER to a translation callable or DatasetLoaderSpec"
+        )
+
+    if mode == "sipp":
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed
+            return _load_sipp_source(
+                getattr(settings, "DATASET_PATH"),
+                getattr(settings, "AUTO_DOWNLOAD_SIPP"),
+                getattr(settings, "SIPP_CHUNK_ROWS"),
+                horizon,
+            )
+    elif mode == "matrix":
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed, horizon
+            return load_binary_matrix(getattr(settings, "DATASET_PATH"))
+    else:
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            return _load_demo_source(
+                getattr(settings, "DEMO_N_USERS"),
+                horizon,
+                seed,
+                getattr(settings, "DEMO_INITIAL_ONE_PROBABILITY"),
+                getattr(settings, "DEMO_ZERO_TO_ONE_PROBABILITY"),
+                getattr(settings, "DEMO_ONE_TO_ONE_PROBABILITY"),
+            )
+
+    is_generated = mode == "demo"
+    return DatasetLoaderSpec(
+        load=load_builtin,
+        supports_independent_draws=is_generated,
+        snapshot_loaded_data=is_generated,
+    )
+
+
+def load_with_dataset_loader(
+    loader: DatasetLoaderSpec,
+    *,
+    seed: int,
+    horizon: int | None,
+    max_users: int | None,
+) -> np.ndarray:
+    """Load through one adapter and enforce the shared dataset contract."""
+
+    loader = _validate_dataset_loader(loader)
+    horizon = _normalize_optional_positive_integer(horizon, "horizon")
+    max_users = _normalize_optional_positive_integer(max_users, "max_users")
+    seed = _normalize_seed(seed)
+    data = loader.load(seed=seed, horizon=horizon)
+    return _postprocess_loaded_data(
+        data,
+        seed=seed,
+        horizon=horizon,
+        max_users=max_users,
+    )

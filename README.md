@@ -166,10 +166,11 @@ Edit `config.py` to change the dataset, privacy budget, window size, selected
 horizon, number of trials, number of generated datasets, padding rule, or
 output location.
 
-Results are separated automatically by dataset mode: SIPP, matrix, and demo
-runs write to `outputs/sipp`, `outputs/matrix`, and `outputs/demo`,
-respectively. Multi-dataset demo runs use `outputs/demo/multi_dataset/` so they
-do not overwrite single-dataset results.
+Results are separated automatically by `DATASET_MODE`: the built-in SIPP,
+matrix, and demo runs write to `outputs/sipp`, `outputs/matrix`, and
+`outputs/demo`, respectively. A custom adapter uses its configured mode as the
+output namespace. Multi-dataset runs add a `multi_dataset/` subtree so they do
+not overwrite single-dataset results.
 
 For a quick smoke test, keep:
 
@@ -247,7 +248,8 @@ exponential mechanism enumerates feasible integer counts.
 
 ## Datasets
 
-Three input modes are supported.
+Three input modes are built in. Additional sources can be supplied by a small
+translation adapter without changing `main.py`, the mechanisms, or metrics.
 
 ### Generated demo data
 
@@ -282,9 +284,9 @@ N_TRIALS = 50
 The `N_DATASETS` panels are generated once and reused across all `N_TRIALS`
 algorithm trials. Each dataset-level error metric is computed separately, then
 the `N_DATASETS` metric values are averaged into one trial value. Multi-dataset
-mode is intentionally rejected for SIPP and matrix inputs: those are fixed
-files, so independent datasets would require an explicit bootstrap or
-resampling policy rather than repeated loading.
+mode is rejected for loaders that do not declare support for independent
+draws. The built-in SIPP and matrix loaders are fixed-file loaders; a custom
+bootstrap or resampling adapter can enable multi-dataset mode explicitly.
 
 ### 2021 SIPP data
 
@@ -331,10 +333,65 @@ particular, `DATASET_MODE = "matrix"` cannot be paired with `pu2021.csv`; use
 `DATASET_MODE = "sipp"` for that file. Matrix mode expects an already
 materialized array with one user per row and one time step per column.
 
+### Custom dataset translation layer
+
+All downstream mechanisms and metrics consume the same canonical contract: a
+nonempty binary NumPy matrix shaped as users by time steps. To add a raw data
+source, translate it to that representation in a separate module:
+
+```python
+# my_dataset.py
+import numpy as np
+
+from data_loader import DatasetLoaderSpec
+
+
+def translate(*, seed: int, horizon: int | None) -> np.ndarray:
+    # Read and transform the source here. `seed` is available for reproducible
+    # sampling; `horizon` may be used to avoid loading unnecessary periods.
+    panel = ...
+    return np.asarray(panel)
+
+
+LOADER = DatasetLoaderSpec(
+    load=translate,
+    supports_independent_draws=False,
+    snapshot_loaded_data=False,
+)
+```
+
+Then select it in `config.py`:
+
+```python
+from my_dataset import LOADER
+
+DATASET_MODE = "my_dataset"  # Stable output-directory identifier.
+DATASET_LOADER = LOADER
+```
+
+`DATASET_MODE` is normalized to lowercase and must be a single safe path
+component containing letters, numbers, underscores, or hyphens.
+
+The shared loader wrapper validates binary values and shape, converts to
+`uint8`, applies `HORIZON`, and performs the reproducible `MAX_USERS`
+subsample using a random stream separated from source generation. Set
+`supports_independent_draws=True` only when repeated seeds
+produce genuinely independent panels with the same shape. Set
+`snapshot_loaded_data=True` to save the translated panels under
+`outputs/<DATASET_MODE>/datasets/`. A bare translation callable is also
+accepted and defaults both capability flags to `False`; use
+`DatasetLoaderSpec` to enable either capability.
+
+These existing metrics are source-independent but intentionally binary. A raw
+categorical source must first define a binary translation to reuse them as-is;
+native categorical histograms require categorical metrics.
+
 ## Important configuration
 
 | Setting | Meaning |
 |---|---|
+| `DATASET_MODE` | Built-in loader name, or the stable output identifier for a custom loader |
+| `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` |
 | `EXPERIMENT_MODE` | `fixed_k` for the existing query-length experiment or `k_sweep` for a from-scratch run at every configured $k$ |
 | `HORIZON` | Time steps to generate/use; SIPP is limited to 12, while demo can be longer |
 | `K` | Maximum suffix length and Bun et al. window size in `fixed_k` mode |
@@ -344,8 +401,8 @@ materialized array with one user per row and one time step per column.
 | `BETA` | Failure probability used in the padding bound |
 | `DELTA` | Used only to report the equivalent $(\epsilon,\delta)$-DP value |
 | `N_TRIALS` | Independent repetitions |
-| `MULTI_DATASET_MODE` | `False` uses the original fixed single dataset; `True` averages each trial over independent generated demo datasets |
-| `N_DATASETS` | Number of demo datasets averaged inside each trial when multi-dataset mode is enabled |
+| `MULTI_DATASET_MODE` | `False` uses one fixed dataset; `True` averages each trial over independent panels from a capable loader |
+| `N_DATASETS` | Number of panels averaged inside each trial when multi-dataset mode is enabled |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `private_synopsis_plot_options` | Ordered algorithms for private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
@@ -402,8 +459,9 @@ $n$, the number of trials, $\rho$, and $\beta$.
 At the start of a valid run, old `error_*.png` files in the active mode's two
 figure folders are removed so query-length-dependent filenames cannot
 accumulate across configurations. Padding figures, CSVs, and unrelated files
-are not removed. The generated demo dataset snapshots are the exception: old
-`outputs/demo/datasets/dataset_*.csv` files are replaced as described above.
+are not removed. Dataset snapshots are the exception when the configured
+loader enables them: old
+`outputs/<mode>/datasets/dataset_*.csv` files are replaced as described above.
 Every error metric produces up to two separate figures. In the filenames below,
 `<figure-folder>` is `private_synopsis` or `private_synthetic_data`, and
 `<comparison>` is respectively `ours_vs_private_synopsis` or
@@ -431,7 +489,7 @@ existing `fixed_k` experiment:
 
 | File | Contents |
 |---|---|
-| `datasets/dataset_<number>.csv` | Exact generated demo panel used by the latest demo run |
+| `datasets/dataset_<number>.csv` | Exact translated panel when the loader enables snapshots |
 | `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins |
 | `<figure-folder>/error_average_trials_rest_max_vs_string_length_<comparison>.png` | Mean across trials after maximizing within each trial over times and strings |
 | `<figure-folder>/error_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's maximum over times and strings |
@@ -590,7 +648,7 @@ switch is `True`.
 .
 |-- algorithms.py   # Count-space implementations of all three mechanisms
 |-- config.py       # Experiment and dataset settings
-|-- data_loader.py  # Demo, SIPP, and matrix loaders
+|-- data_loader.py  # Generic adapter boundary plus demo, SIPP, and matrix loaders
 |-- main.py         # Experiment runner and plots
 |-- metrics.py      # Padding, configurable error, privacy, and tracking metrics
 |-- tests/           # Exact checks for every error aggregation
@@ -600,7 +658,7 @@ switch is `True`.
 ## Reproducibility and interpretation
 
 - All pseudo-randomness is derived from `RANDOM_SEED`.
-- Multi-dataset demo panels use reproducible independent dataset seeds.
+- Multi-dataset loaders receive reproducible independent dataset seeds.
 - Every `(dataset, trial, algorithm)` execution uses a separate child random-
   number stream. In `k_sweep`, $k$ is also part of that stream identity, while
   the same dataset collection is reused across sweep points. The fixed-mode

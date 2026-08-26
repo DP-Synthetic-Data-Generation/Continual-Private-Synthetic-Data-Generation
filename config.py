@@ -2,15 +2,22 @@
 
 from pathlib import Path
 
+from data_loader import normalize_dataset_identifier
+
 ROOT = Path(__file__).resolve().parent
 
 # ---------------------------------------------------------------------------
 # Dataset
 # ---------------------------------------------------------------------------
-# "sipp": 2021 SIPP household-poverty panel (at most 12 months).
-# "matrix": preprocessed binary users-by-time matrix.
-# "demo": reproducible binary Markov panel.
+# Stable dataset identifier and output-directory name. Built-in identifiers are
+# "sipp", "matrix", and "demo". For a new source, use a new identifier and set
+# DATASET_LOADER to a translation-layer DatasetLoaderSpec (see README.md).
 DATASET_MODE = "demo"
+
+# None selects the built-in loader named by DATASET_MODE. A future dataset can
+# assign a callable or data_loader.DatasetLoaderSpec here; its translation must
+# return a nonempty binary users-by-time NumPy matrix.
+DATASET_LOADER = None
 
 # Input file for sipp/matrix mode; ignored in demo mode.
 DATASET_PATH = ROOT / "pu2021.csv"
@@ -65,7 +72,8 @@ N_TRIALS = 50   # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 
 # False: preserve the original experiment on one fixed dataset.
-# True: generate N_DATASETS independent demo panels once, then average their
+# True: request N_DATASETS independent panels from a loader whose
+# DatasetLoaderSpec declares supports_independent_draws=True, then average their
 # separately computed error metrics within each algorithm trial.
 MULTI_DATASET_MODE = False
 N_DATASETS = 5  # Used only when MULTI_DATASET_MODE is True.
@@ -168,7 +176,7 @@ COMBINED_TIME_SYMLOG_LINSCALE = 2.0
 # OUTPUT_ROOT. fixed_k retains the original paths; k_sweep adds one subtree.
 # ---------------------------------------------------------------------------
 OUTPUT_ROOT = ROOT / "outputs"
-DATASET_OUTPUT_DIR = OUTPUT_ROOT / DATASET_MODE.strip().lower()
+DATASET_OUTPUT_DIR = OUTPUT_ROOT / normalize_dataset_identifier(DATASET_MODE)
 EVALUATION_OUTPUT_DIR = (
     DATASET_OUTPUT_DIR / "multi_dataset"
     if MULTI_DATASET_MODE
@@ -183,7 +191,9 @@ OUTPUT_DIR = (
     else EVALUATION_OUTPUT_DIR
 )
 CSV_OUTPUT_DIR = OUTPUT_DIR / "csv"
-DEMO_DATASET_OUTPUT_DIR = DATASET_OUTPUT_DIR / "datasets"
+DATASET_SNAPSHOT_OUTPUT_DIR = DATASET_OUTPUT_DIR / "datasets"
+# Backward-compatible alias for existing scripts.
+DEMO_DATASET_OUTPUT_DIR = DATASET_SNAPSHOT_OUTPUT_DIR
 PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "private_synopsis"
 PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "private_synthetic_data"
 PADDING_FIGURE = "padding_size_vs_k.png"

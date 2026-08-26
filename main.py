@@ -20,7 +20,11 @@ from algorithms import (
     run_our_private_synopsis,
     suffix_histograms,
 )
-from data_loader import load_dataset
+from data_loader import (
+    DatasetLoaderSpec,
+    configured_dataset_loader,
+    load_with_dataset_loader,
+)
 from metrics import (
     AVERAGE_TRIALS_REST_MAX,
     TIME_VARIABILITY,
@@ -158,6 +162,12 @@ def configured_dataset_count() -> int:
     """Return the number of datasets averaged within each logical trial."""
 
     return config.N_DATASETS if config.MULTI_DATASET_MODE else 1
+
+
+def get_dataset_loader() -> DatasetLoaderSpec:
+    """Return the configured dataset translation boundary."""
+
+    return configured_dataset_loader(config)
 
 
 def dataset_generation_seeds(
@@ -505,13 +515,15 @@ def clear_error_figure_outputs() -> None:
                 output.unlink()
 
 
-def save_demo_datasets(datasets: list[np.ndarray]) -> tuple[Path, ...]:
-    """Replace the CSV snapshot of the datasets used by a demo run."""
+def save_dataset_snapshots(
+    datasets: list[np.ndarray],
+) -> tuple[Path, ...]:
+    """Replace CSV snapshots when requested by the configured adapter."""
 
-    if str(config.DATASET_MODE).strip().lower() != "demo":
+    if not get_dataset_loader().snapshot_loaded_data:
         return ()
 
-    output_dir = config.DEMO_DATASET_OUTPUT_DIR
+    output_dir = config.DATASET_SNAPSHOT_OUTPUT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
     for output in output_dir.glob("dataset_*.csv"):
         if output.is_file():
@@ -528,6 +540,14 @@ def save_demo_datasets(datasets: list[np.ndarray]) -> tuple[Path, ...]:
         print(f"Saved {output}")
 
     return tuple(saved_outputs)
+
+
+def save_demo_datasets(
+    datasets: list[np.ndarray],
+) -> tuple[Path, ...]:
+    """Backward-compatible name for :func:`save_dataset_snapshots`."""
+
+    return save_dataset_snapshots(datasets)
 
 
 def comparison_trial_plot_spec(
@@ -1616,6 +1636,7 @@ def _validate_plot_options(
 
 def validate_config():
     experiment_mode = configured_experiment_mode()
+    dataset_loader = get_dataset_loader()
     if experiment_mode == K_SWEEP_MODE:
         configured_k_sweep_values()
     _validate_plot_options(
@@ -1652,11 +1673,11 @@ def validate_config():
         raise ValueError("N_DATASETS must be a positive integer")
     if (
         config.MULTI_DATASET_MODE
-        and str(config.DATASET_MODE).strip().lower() != "demo"
+        and not dataset_loader.supports_independent_draws
     ):
         raise ValueError(
-            "MULTI_DATASET_MODE currently requires DATASET_MODE = 'demo'; "
-            "fixed SIPP/matrix inputs need an explicit resampling policy"
+            "MULTI_DATASET_MODE requires a dataset loader that supports "
+            "independent draws"
         )
     if (
         isinstance(config.N_TRIALS, (bool, np.bool_))
@@ -2450,18 +2471,11 @@ def get_data(*, seed: int | None = None):
         config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     if seed is None:
         seed = config.RANDOM_SEED
-    data = load_dataset(
-        mode=config.DATASET_MODE,
-        path=config.DATASET_PATH,
-        auto_download_sipp=config.AUTO_DOWNLOAD_SIPP,
-        sipp_chunk_rows=config.SIPP_CHUNK_ROWS,
-        max_users=config.MAX_USERS,
+    data = load_with_dataset_loader(
+        get_dataset_loader(),
         seed=seed,
-        demo_n_users=config.DEMO_N_USERS,
-        demo_initial_one_probability=config.DEMO_INITIAL_ONE_PROBABILITY,
-        demo_zero_to_one_probability=config.DEMO_ZERO_TO_ONE_PROBABILITY,
-        demo_one_to_one_probability=config.DEMO_ONE_TO_ONE_PROBABILITY,
         horizon=config.HORIZON,
+        max_users=config.MAX_USERS,
     )
     n_users, horizon = data.shape
     if (
@@ -2510,7 +2524,7 @@ def main() -> None:
         resolved_k_values = configured_k_sweep_values(horizon, n_users)
         assert resolved_k_values is not None
         k_values = resolved_k_values
-    save_demo_datasets(datasets)
+    save_dataset_snapshots(datasets)
     clear_error_figure_outputs()
 
     print(
