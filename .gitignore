@@ -21,6 +21,7 @@ tmp/
 # Large local input data
 pu2021.csv
 pu2021_csv.zip
+LCL-June2015v2_*.csv
 
 # Local editor and OS metadata
 .vscode/

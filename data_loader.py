@@ -929,6 +929,7 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
 
     if mode not in {
         "sipp",
+        "london_smartmeter_binary",
         "matrix",
         "demo",
         "categorical_demo",
@@ -949,6 +950,39 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
                 getattr(settings, "AUTO_DOWNLOAD_SIPP"),
                 getattr(settings, "SIPP_CHUNK_ROWS"),
                 horizon,
+            )
+    elif mode == "london_smartmeter_binary":
+        from london_smartmeter import load_london_smartmeter_binary
+
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed, horizon
+            return load_london_smartmeter_binary(
+                data_dir=getattr(settings, "LONDON_SMARTMETER_DATA_DIR"),
+                file_pattern=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_FILE_PATTERN",
+                ),
+                calibration_start=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_CALIBRATION_START",
+                ),
+                calibration_end=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_CALIBRATION_END",
+                ),
+                evaluation_start=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_EVALUATION_START",
+                ),
+                evaluation_end=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_EVALUATION_END",
+                ),
+                tariff=getattr(settings, "LONDON_SMARTMETER_TARIFF"),
+                chunk_rows=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_CHUNK_ROWS",
+                ),
             )
     elif mode == "matrix":
         def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:

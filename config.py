@@ -10,10 +10,11 @@ ROOT = Path(__file__).resolve().parent
 # Dataset
 # ---------------------------------------------------------------------------
 # Stable dataset identifier and output-directory name. Built-in identifiers are
-# "sipp", "matrix", "demo", "categorical_matrix", and "categorical_demo".
-# For a new source, use a new identifier and set DATASET_LOADER to a
-# translation-layer DatasetLoaderSpec (see README.md).
-DATASET_MODE = "categorical_demo"
+# "sipp", "london_smartmeter_binary", "matrix", "demo",
+# "categorical_matrix", and "categorical_demo". For a new source, use a new
+# identifier and set DATASET_LOADER to a translation-layer DatasetLoaderSpec
+# (see README.md).
+DATASET_MODE = "london_smartmeter_binary"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -21,7 +22,7 @@ DATASET_MODE = "categorical_demo"
 DATASET_LOADER = None
 
 # Input file for sipp, matrix, or categorical_matrix mode; ignored by the two
-# generated demo modes.
+# generated demo modes and london_smartmeter_binary.
 DATASET_PATH = ROOT / "pu2021.csv"
 
 # Download the public SIPP archive when its input file is missing.
@@ -29,6 +30,19 @@ AUTO_DOWNLOAD_SIPP = False
 
 # SIPP rows processed per chunk; smaller values reduce peak memory.
 SIPP_CHUNK_ROWS = 250_000
+
+# London smart-meter partition files. Matching CSV files are combined without
+# recursively scanning subdirectories, so this can select one partition or a
+# collection without changing the shared experiment pipeline.
+LONDON_SMARTMETER_DATA_DIR = ROOT
+LONDON_SMARTMETER_FILE_PATTERN = "LCL-June2015v2_*.csv"
+LONDON_SMARTMETER_CALIBRATION_START = "2013-01-01"
+LONDON_SMARTMETER_CALIBRATION_END = "2013-01-31"
+LONDON_SMARTMETER_EVALUATION_START = "2013-02-01"
+LONDON_SMARTMETER_EVALUATION_END = "2013-03-02"
+LONDON_SMARTMETER_TARIFF = "Std"
+# Source rows processed per chunk; smaller values reduce peak memory.
+LONDON_SMARTMETER_CHUNK_ROWS = 250_000
 
 # Optional reproducible user subsample; None keeps all users.
 MAX_USERS = None
@@ -59,17 +73,17 @@ CATEGORICAL_ALPHABET = None
 #             k as the x-axis. Valid choices: "fixed_k" and "k_sweep".
 EXPERIMENT_MODE = "fixed_k"
 
-# Demo modes generate this many steps; matrix modes use this many leading
-# columns. SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP
-# horizon.
-HORIZON = 20
+# Demo modes generate this many steps; matrix and London modes use this many
+# leading columns. SIPP requires 1 <= HORIZON <= 12; None uses the full
+# translated horizon.
+HORIZON = 30
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 3
+K = 16
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -180,12 +194,12 @@ synthetic_dataset_plot_options = [
 # processed lengths when Sparse private synopsis (ours) is plotted; for K=16
 # this gives [1, 4, 16].
 EVALUATE_TIME_VARIABILITY = True
-TIME_VARIABILITY_ELL_VALUES = None
+TIME_VARIABILITY_ELL_VALUES = [8, 16]
 
 # Two string lengths compared using across-trial mean curves on one time axis.
 # None chooses approximately K/2 and K (using processed lengths when Sparse
 # private synopsis is selected). Set an explicit two-value list to override.
-COMBINED_TIME_VARIABILITY_ELL_VALUES = None
+COMBINED_TIME_VARIABILITY_ELL_VALUES = [8, 16]
 
 # Scale used only by the combined across-trial mean figure. Symlog keeps small
 # errors in a readable linear region while compressing very large padded errors.

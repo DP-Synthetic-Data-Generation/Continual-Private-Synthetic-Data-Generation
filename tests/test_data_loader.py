@@ -2,6 +2,7 @@ import unittest
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -559,6 +560,7 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
         expected = {
             "demo": (True, True),
             "sipp": (False, False),
+            "london_smartmeter_binary": (False, False),
             "matrix": (False, False),
         }
         for mode, capabilities in expected.items():
@@ -733,6 +735,44 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
         np.testing.assert_array_equal(
             result,
             np.array([[1, 0]], dtype=np.uint8),
+        )
+
+    def test_builtin_london_adapter_passes_only_source_settings(self) -> None:
+        expected = np.array([[0, 1]], dtype=np.uint8)
+        settings = SimpleNamespace(
+            DATASET_MODE="london_smartmeter_binary",
+            DATASET_LOADER=None,
+            LONDON_SMARTMETER_DATA_DIR=Path("raw-london"),
+            LONDON_SMARTMETER_FILE_PATTERN="part_*.csv",
+            LONDON_SMARTMETER_CALIBRATION_START="2013-01-01",
+            LONDON_SMARTMETER_CALIBRATION_END="2013-01-31",
+            LONDON_SMARTMETER_EVALUATION_START="2013-02-01",
+            LONDON_SMARTMETER_EVALUATION_END="2013-03-02",
+            LONDON_SMARTMETER_TARIFF="Std",
+            LONDON_SMARTMETER_CHUNK_ROWS=123,
+        )
+
+        with patch(
+            "london_smartmeter.load_london_smartmeter_binary",
+            return_value=expected,
+        ) as translate:
+            result = load_with_dataset_loader(
+                configured_dataset_loader(settings),
+                seed=7,
+                horizon=2,
+                max_users=None,
+            )
+
+        np.testing.assert_array_equal(result, expected)
+        translate.assert_called_once_with(
+            data_dir=Path("raw-london"),
+            file_pattern="part_*.csv",
+            calibration_start="2013-01-01",
+            calibration_end="2013-01-31",
+            evaluation_start="2013-02-01",
+            evaluation_end="2013-03-02",
+            tariff="Std",
+            chunk_rows=123,
         )
 
     def test_unknown_mode_requires_a_translation_layer(self) -> None:

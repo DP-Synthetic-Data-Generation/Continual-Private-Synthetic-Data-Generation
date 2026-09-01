@@ -188,8 +188,16 @@ python -m pip install -r requirements.txt
 
 ## Quick start
 
-The default configuration uses a generated binary Markov dataset, so no
-download is needed:
+The default configuration uses the London smart-meter binary dataset. Download
+one or more CSV partition files as described under
+[London smart-meter data](#london-smart-meter-data), place them beside
+`config.py`, and validate the preprocessing:
+
+```bash
+python london_smartmeter.py --data-dir .
+```
+
+Then run the shared experiment pipeline:
 
 ```bash
 python main.py
@@ -199,11 +207,12 @@ Edit `config.py` to change the dataset, privacy budget, window size, selected
 horizon, number of trials, number of generated datasets, padding rule, or
 output location.
 
-Results are separated automatically by `DATASET_MODE`. The five built-in modes
-write to `outputs/sipp`, `outputs/matrix`, `outputs/demo`,
-`outputs/categorical_matrix`, and `outputs/categorical_demo`. A custom adapter
-uses its configured mode as the output namespace. Multi-dataset runs add a
-`multi_dataset/` subtree so they do not overwrite single-dataset results.
+Results are separated automatically by `DATASET_MODE`. The six built-in modes
+write to `outputs/sipp`, `outputs/london_smartmeter_binary`, `outputs/matrix`,
+`outputs/demo`, `outputs/categorical_matrix`, and
+`outputs/categorical_demo`. A custom adapter uses its configured mode as the
+output namespace. Multi-dataset runs add a `multi_dataset/` subtree so they do
+not overwrite single-dataset results.
 
 For a quick smoke test, keep:
 
@@ -294,7 +303,7 @@ exponential mechanism enumerates feasible integer counts.
 
 ## Datasets
 
-Five input modes are built in: three binary modes and two categorical modes.
+Six input modes are built in: four binary modes and two categorical modes.
 Additional sources can be supplied by a small translation adapter without
 changing `main.py`, the mechanisms, or metrics.
 
@@ -333,8 +342,9 @@ algorithm trials. Each dataset-level error metric is computed separately, then
 the `N_DATASETS` metric values are averaged into one trial value. Multi-dataset
 mode is rejected for loaders that do not declare support for independent
 draws. Both built-in demo loaders support independent draws. The built-in SIPP,
-matrix, and categorical-matrix loaders are fixed-file loaders; a custom
-bootstrap or resampling adapter can enable multi-dataset mode explicitly.
+London smart-meter, matrix, and categorical-matrix loaders are fixed-file
+loaders; a custom bootstrap or resampling adapter can enable multi-dataset mode
+explicitly.
 
 ### Generated categorical demo data
 
@@ -388,6 +398,91 @@ Algorithm 1 has a clear empirical advantage at length 1 and is approximately
 tied at length 2. The twelve-month panel is not long enough to exhibit a broad
 advantage at lengths 3 and above; those results should not be hidden or
 described as an across-the-board SIPP improvement.
+
+### London smart-meter data
+
+Download the **SmartMeter Energy Consumption Data in London Households** from
+the [London Datastore dataset page](https://data.london.gov.uk/dataset/smartmeter-energy-consumption-data-in-london-households-vqm0d).
+Extract the archive and place the desired CSV partition files in the repository
+root, the same folder as `config.py`. With the default configuration, files
+such as `LCL-June2015v2_99.csv` are selected by:
+
+```python
+DATASET_MODE = "london_smartmeter_binary"
+LONDON_SMARTMETER_DATA_DIR = ROOT
+LONDON_SMARTMETER_FILE_PATTERN = "LCL-June2015v2_*.csv"
+```
+
+Every matching CSV directly inside `LONDON_SMARTMETER_DATA_DIR` is combined;
+subdirectories are not scanned. To use only one partition, set
+`LONDON_SMARTMETER_FILE_PATTERN` to its exact filename. To use ten partitions,
+place all ten in that directory and leave the wildcard pattern, or narrow the
+pattern to the desired subset. The loader combines observations before testing
+completeness, so a household trajectory may be split across partitions. It
+does not assume that any one partition contains a complete trajectory. Exact
+duplicate observations are collapsed after combining the files; conflicting
+values for the same household and timestamp exclude that household.
+
+The loader inspects the source headers to identify the household, tariff,
+timestamp, and half-hourly energy fields instead of requiring one exact header
+format. It constructs the binary panel as follows:
+
+1. Keep the configured tariff group, `Std` by default.
+2. Interpret each timestamp as the end of the preceding half-hour by
+   subtracting 30 minutes before assigning it to a calendar day. Thus a day's
+   readings run from 00:30 through 00:00 at the end of that day.
+3. Convert energy readings to numeric values and sum the 48 distinct
+   half-hourly slots for each household and day. A household is retained only
+   if every calibration and evaluation day has all 48 numeric readings.
+   Missing or nonnumeric readings are not imputed.
+4. For household $i$, compute $b_i$, the median daily consumption over the
+   fixed calibration period. For every evaluation day $t$, set
+
+   $$
+   x_i^t=\mathbf 1\{\text{daily consumption}_{i,t}>b_i\}.
+   $$
+
+   The comparison is strictly greater than: consumption equal to the median is
+   encoded as 0.
+
+The default inclusive periods are January 1--31, 2013 for calibration and
+February 1--March 2, 2013 for evaluation. They produce a users-by-days binary
+matrix with 30 evaluation columns. The initial experiment uses `HORIZON = 30`,
+`K = 16`, `ELL_VALUES = None` (all lengths 1 through 16), and time plots at
+lengths 8 and 16.
+
+Run the preprocessing and validation pass independently with:
+
+```bash
+python london_smartmeter.py --data-dir .
+```
+
+This reads all matching files, builds the matrix in memory, and reports the
+number of distinct households in the files, the retained household count, the
+minimum and maximum source timestamps, and the fraction of ones. It does not
+create a processed-data cache. The command accepts the same choices as the
+configuration; for example:
+
+```bash
+python london_smartmeter.py --data-dir path/to/partitions \
+  --file-pattern "LCL-June2015v2_*.csv" \
+  --calibration-start 2013-01-01 --calibration-end 2013-01-31 \
+  --evaluation-start 2013-02-01 --evaluation-end 2013-03-02 \
+  --tariff Std --chunk-rows 250000
+```
+
+After validation, run Algorithm 1 and the Bun et al. baseline through the same
+experiment and plotting code used for every binary dataset:
+
+```bash
+python main.py
+```
+
+Change `LONDON_SMARTMETER_DATA_DIR`, `LONDON_SMARTMETER_FILE_PATTERN`, the
+period, tariff, and chunk-size settings listed below, `HORIZON`, and the
+ordinary experiment settings in `config.py` as needed. If the evaluation
+period contains more days than `HORIZON`, common dataset postprocessing uses
+its leading `HORIZON` days.
 
 ### Preprocessed binary matrix
 
@@ -521,14 +616,22 @@ or to enable either capability.
 
 | Setting | Meaning |
 |---|---|
-| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
+| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
 | `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` with domain metadata |
+| `LONDON_SMARTMETER_DATA_DIR` | Directory containing the London partition CSVs; matching is nonrecursive |
+| `LONDON_SMARTMETER_FILE_PATTERN` | Filename or glob for the partition CSVs to combine, such as `LCL-June2015v2_*.csv` |
+| `LONDON_SMARTMETER_CALIBRATION_START` | First calibration day, inclusive |
+| `LONDON_SMARTMETER_CALIBRATION_END` | Last calibration day, inclusive |
+| `LONDON_SMARTMETER_EVALUATION_START` | First evaluation day, inclusive |
+| `LONDON_SMARTMETER_EVALUATION_END` | Last evaluation day, inclusive |
+| `LONDON_SMARTMETER_TARIFF` | Tariff group retained by the London loader; the initial experiment uses `Std` |
+| `LONDON_SMARTMETER_CHUNK_ROWS` | Number of raw London CSV rows read per chunk |
 | `CATEGORICAL_DEMO_N_USERS` | Population generated by `categorical_demo` |
 | `CATEGORICAL_ALPHABET_SIZE` | Number of integer categories generated by `categorical_demo`; require at least 2 |
 | `CATEGORICAL_DEMO_STAY_PROBABILITY` | Probability that a categorical-demo user retains its preceding category; a change is uniform over the other categories |
 | `CATEGORICAL_ALPHABET` | Optional ordered alphabet for `categorical_matrix`; `None` infers stable first-seen order from the postprocessed panel |
 | `EXPERIMENT_MODE` | `fixed_k` for the existing query-length experiment or `k_sweep` for a from-scratch run at every configured $k$ |
-| `HORIZON` | Original data time steps to generate/use; SIPP is limited to 12, while demo modes can be longer |
+| `HORIZON` | Original data time steps to generate/use; SIPP is limited to 12, while London, matrix, and demo modes can be longer |
 | `K` | Maximum suffix length in original data steps; also the Bun et al. window size for binary `fixed_k` runs |
 | `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` selects up to ten values near the $\log_2 n$ boundary (scaled by categorical bit width), or provide values in $1,\ldots,T$ |
 | `ELL_VALUES` | Fixed-mode query lengths to evaluate; `None` means all $1,\ldots,k$ |
@@ -806,6 +909,7 @@ switch is `True`.
 |-- categorical_algorithms.py # Categorical-to-binary reduction and decoding
 |-- config.py       # Experiment and dataset settings
 |-- data_loader.py  # Domain-aware adapter boundary and built-in loaders
+|-- london_smartmeter.py # London CSV translation and validation CLI
 |-- main.py         # Experiment runner and plots
 |-- metrics.py      # Padding, configurable error, privacy, and tracking metrics
 |-- tests/           # Exact checks for every error aggregation
