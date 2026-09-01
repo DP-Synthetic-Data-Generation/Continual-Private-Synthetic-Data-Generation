@@ -6,6 +6,7 @@ import numpy as np
 
 from algorithms import suffix_histograms
 from categorical_algorithms import (
+    categorical_suffix_histograms,
     materialize_algorithm_1_data,
     run_algorithm_1_adapter,
     run_categorical_algorithm,
@@ -23,6 +24,79 @@ class CategoricalAlgorithmTests(unittest.TestCase):
                 [1, 1, 1, 1],
             ],
             dtype=np.uint8,
+        )
+
+    def test_categorical_suffix_histograms_use_stable_base_d_order(
+        self,
+    ) -> None:
+        data = np.array(
+            [
+                ["a", "b", "c"],
+                ["a", "c", "c"],
+                ["b", "b", "a"],
+            ],
+            dtype=object,
+        )
+
+        counts = categorical_suffix_histograms(
+            data,
+            alphabet=("a", "b", "c"),
+            max_length=2,
+        )
+
+        self.assertEqual(counts.alphabet, ("a", "b", "c"))
+        np.testing.assert_array_equal(
+            counts[1],
+            np.array(
+                [
+                    [2, 1, 0],
+                    [0, 2, 1],
+                    [1, 0, 2],
+                ],
+                dtype=np.int64,
+            ),
+        )
+        # aa, ab, ac, ba, bb, bc, ca, cb, cc.  In particular,
+        # (a, b) -> 0 * 3 + 1 and (b, a) -> 1 * 3 + 0.
+        np.testing.assert_array_equal(
+            counts[2],
+            np.array(
+                [
+                    [0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    [0, 1, 1, 0, 1, 0, 0, 0, 0],
+                    [0, 0, 0, 1, 0, 1, 0, 0, 1],
+                ],
+                dtype=np.int64,
+            ),
+        )
+
+    def test_categorical_suffix_histograms_match_binary_special_case(
+        self,
+    ) -> None:
+        expected = suffix_histograms(self.binary_data, 3)
+        actual = categorical_suffix_histograms(
+            self.binary_data,
+            alphabet=(0, 1),
+            max_length=3,
+        )
+
+        for ell in range(1, 4):
+            np.testing.assert_array_equal(actual[ell], expected[ell])
+
+    def test_categorical_suffix_histograms_keep_unobserved_bins(
+        self,
+    ) -> None:
+        counts = categorical_suffix_histograms(
+            np.array([["a", "c"], ["c", "a"]], dtype=object),
+            alphabet=("a", "b", "c", "d"),
+            max_length=2,
+        )
+
+        self.assertEqual(counts[1].shape, (2, 4))
+        self.assertEqual(counts[2].shape, (2, 16))
+        np.testing.assert_array_equal(
+            np.flatnonzero(counts[2][1]),
+            np.array([2, 8]),
         )
 
     def test_black_box_receives_lsb_encoding_and_transformed_parameters(

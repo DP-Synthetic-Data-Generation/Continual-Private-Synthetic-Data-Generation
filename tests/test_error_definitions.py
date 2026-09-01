@@ -1,13 +1,18 @@
+import math
 import unittest
 
 import numpy as np
 import pandas as pd
 
+from categorical_algorithms import categorical_suffix_histograms
 from metrics import (
     AVERAGE_TRIALS_REST_MAX,
     TRIAL_VARIABILITY,
     average_error_rows_across_datasets,
+    categorical_privacy_table,
+    evaluate_categorical_error_metrics,
     evaluate_error_metrics,
+    privacy_table,
     summarize_error_by_length,
     summarize_trial_variability,
 )
@@ -504,6 +509,151 @@ class ErrorDefinitionTests(unittest.TestCase):
                 compute_max_time_max_string=True,
                 compute_average_time_max_string=False,
             )
+
+    def test_categorical_errors_use_the_existing_metric_row_schema(
+        self,
+    ) -> None:
+        alphabet = ("a", "b", "c")
+        source = np.array(
+            [
+                ["a", "b", "c"],
+                ["a", "c", "c"],
+                ["b", "b", "a"],
+            ],
+            dtype=object,
+        )
+        synthetic = source.copy()
+        synthetic[2, 2] = "c"
+        truth = categorical_suffix_histograms(source, alphabet, 2)
+        result = {
+            "name": "Categorical continual mechanism",
+            "synthetic_data": synthetic,
+            "population_size": 3,
+            "alphabet": alphabet,
+        }
+
+        evaluated = evaluate_categorical_error_metrics(
+            result,
+            truth,
+            n_users=3,
+            k=2,
+            ell_values=[1, 2],
+            trial=7,
+            time_ell_values=[1, 2],
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=True,
+        )
+
+        self.assertEqual(len(evaluated.by_length), 2)
+        for row in evaluated.by_length:
+            self.assertEqual(row["trial"], 7)
+            self.assertEqual(
+                row["algorithm"], "Categorical continual mechanism"
+            )
+            self.assertEqual(row["mode"], "categorical")
+            self.assertEqual(row["estimator"], "synthetic_count / n")
+            self.assertAlmostEqual(
+                row["max_time_max_string_error"], 1 / 3
+            )
+            self.assertAlmostEqual(
+                row["average_time_max_string_error"], 1 / 6
+            )
+
+        self.assertEqual(
+            [(row["ell"], row["time"]) for row in evaluated.by_time],
+            [(1, 2), (1, 3), (2, 2), (2, 3)],
+        )
+        np.testing.assert_allclose(
+            [row["max_string_error"] for row in evaluated.by_time],
+            [0.0, 1 / 3, 0.0, 1 / 3],
+        )
+
+    def test_categorical_identity_output_has_zero_error(self) -> None:
+        alphabet = (0, 1, 2, 3)
+        source = np.array([[0, 3], [3, 0]], dtype=np.int64)
+        truth = categorical_suffix_histograms(source, alphabet, 2)
+        evaluated = evaluate_categorical_error_metrics(
+            {
+                "synthetic_data": source.copy(),
+                "population_size": 2,
+                "alphabet": alphabet,
+            },
+            truth,
+            n_users=2,
+            k=2,
+            ell_values=[2],
+            trial=0,
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=False,
+        )
+
+        self.assertEqual(
+            evaluated.by_length[0]["max_time_max_string_error"],
+            0.0,
+        )
+
+    def test_categorical_error_rejects_mismatched_alphabet_order(self) -> None:
+        source = np.array([["a", "b"], ["b", "a"]], dtype=object)
+        truth = categorical_suffix_histograms(source, ("a", "b"), 1)
+
+        with self.assertRaisesRegex(ValueError, "same order"):
+            evaluate_categorical_error_metrics(
+                {
+                    "synthetic_data": source.copy(),
+                    "population_size": 2,
+                    "alphabet": ("b", "a"),
+                },
+                truth,
+                n_users=2,
+                k=1,
+                ell_values=[1],
+                trial=0,
+                compute_max_time_max_string=True,
+                compute_average_time_max_string=False,
+            )
+
+    def test_categorical_privacy_uses_expanded_binary_parameters(self) -> None:
+        table = categorical_privacy_table(
+            k=2,
+            horizon=4,
+            rho=0.25,
+            delta=1e-6,
+            alphabet_size=5,
+        )
+
+        self.assertEqual(len(table), 1)
+        row = table.iloc[0]
+        self.assertEqual(row["algorithm"], "Categorical continual mechanism")
+        self.assertEqual(row["binary_algorithm"], "Algorithm 1 (ours)")
+        self.assertEqual(row["categorical_window_length"], 2)
+        self.assertEqual(row["categorical_horizon"], 4)
+        self.assertEqual(row["alphabet_size"], 5)
+        self.assertEqual(row["bits_per_category"], 3)
+        self.assertEqual(row["binary_window_length"], 6)
+        self.assertEqual(row["binary_horizon"], 12)
+        self.assertEqual(row["zCDP_rho"], 0.25)
+        self.assertEqual(row["max_privacy_relevant_calls"], 144)
+        self.assertAlmostEqual(
+            row["per_call_epsilon"],
+            math.sqrt(0.25 / (6 * 12)),
+        )
+
+        binary_special_case = categorical_privacy_table(
+            k=2,
+            horizon=4,
+            rho=0.25,
+            delta=1e-6,
+            alphabet_size=2,
+        ).iloc[0]
+        ordinary = privacy_table(2, 4, 0.25, 1e-6).iloc[0]
+        self.assertEqual(
+            binary_special_case["max_privacy_relevant_calls"],
+            ordinary["max_privacy_relevant_calls"],
+        )
+        self.assertEqual(
+            binary_special_case["per_call_epsilon"],
+            ordinary["per_call_epsilon"],
+        )
 
 
 if __name__ == "__main__":

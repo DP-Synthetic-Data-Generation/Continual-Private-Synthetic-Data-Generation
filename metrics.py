@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from numbers import Integral
 
@@ -108,6 +108,7 @@ ESTIMATOR_DEFINITIONS = {
     "bun-raw": "released_padded_count / n",
     "bun-raw-proportion": "released_padded_count / n_star",
     "bun-debiased": "(released_padded_count - padding_count) / n",
+    "categorical": "synthetic_count / n",
 }
 
 
@@ -307,6 +308,178 @@ def evaluate_error_metrics(
                 }
                 for time, value in enumerate(max_string_error, start=k)
             )
+    return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
+
+
+def evaluate_categorical_error_metrics(
+    result: Mapping[str, object],
+    true_counts: Mapping[int, np.ndarray],
+    n_users: int,
+    k: int,
+    ell_values: Iterable[int],
+    trial: int,
+    *,
+    time_ell_values: Iterable[int] = (),
+    compute_max_time_max_string: bool,
+    compute_average_time_max_string: bool,
+) -> EvaluatedErrors:
+    """Evaluate a categorical synthetic panel with the binary-flow metrics.
+
+    ``result`` is the public mapping returned by
+    :func:`categorical_algorithms.run_categorical_algorithm`.  Its synthetic
+    rows are converted to categorical suffix histograms using the result's
+    ordered alphabet.  For every requested length and release time, the error
+    is ``abs(synthetic_count - true_count) / n_users``.  The returned rows use
+    the same schema and aggregation definitions as :func:`evaluate_error_metrics`,
+    so the existing across-dataset summaries and plotting code can consume
+    them unchanged.
+    """
+
+    if not isinstance(result, Mapping):
+        raise TypeError("result must be a mapping")
+    if not isinstance(true_counts, Mapping):
+        raise TypeError("true_counts must be a mapping")
+    truth_alphabet = getattr(true_counts, "alphabet", None)
+    if truth_alphabet is None:
+        raise ValueError(
+            "true_counts must carry the ordered categorical alphabet"
+        )
+    try:
+        result_alphabet = tuple(result.get("alphabet"))
+        truth_alphabet = tuple(truth_alphabet)
+    except TypeError as error:
+        raise ValueError("Categorical alphabet metadata must be ordered") from error
+    if result_alphabet != truth_alphabet:
+        raise ValueError(
+            "Synthetic and true categorical alphabets must have the same order"
+        )
+    if (
+        isinstance(n_users, (bool, np.bool_))
+        or not isinstance(n_users, (int, np.integer))
+        or n_users <= 0
+    ):
+        raise ValueError("n_users must be a positive integer")
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, (int, np.integer))
+        or k <= 0
+    ):
+        raise ValueError("k must be a positive integer")
+
+    synthetic_data = np.asarray(result.get("synthetic_data"))
+    if synthetic_data.ndim != 2 or synthetic_data.shape[0] == 0 or synthetic_data.shape[1] == 0:
+        raise ValueError(
+            "result['synthetic_data'] must be a nonempty users-by-time matrix"
+        )
+    if synthetic_data.shape[0] != int(n_users):
+        raise ValueError("Categorical synthetic data must preserve n_users")
+    horizon = synthetic_data.shape[1]
+    if k > horizon:
+        raise ValueError("k must lie in [1, synthetic horizon]")
+
+    population_value = result.get("population_size")
+    if (
+        isinstance(population_value, (bool, np.bool_))
+        or not isinstance(population_value, (int, np.integer))
+        or int(population_value) != int(n_users)
+    ):
+        raise ValueError(
+            "result population_size must equal the original n_users"
+        )
+
+    length_ell_values = {int(ell) for ell in ell_values}
+    time_ell_values = {int(ell) for ell in time_ell_values}
+    requested_ell_values = sorted(length_ell_values | time_ell_values)
+    if any(not 1 <= ell <= k for ell in requested_ell_values):
+        raise ValueError("ell values must lie in [1, k]")
+    if not requested_ell_values:
+        return EvaluatedErrors(by_length=[], by_time=[])
+
+    # Import locally to keep the general metrics module independent at import
+    # time while still accepting the categorical mechanism's public result.
+    from categorical_algorithms import categorical_suffix_histograms
+
+    estimated_counts = categorical_suffix_histograms(
+        synthetic_data,
+        result_alphabet,
+        max(requested_ell_values),
+    )
+    alphabet_size = estimated_counts[1].shape[1]
+    label = "Categorical continual mechanism"
+    mode = "categorical"
+    estimator = ESTIMATOR_DEFINITIONS[mode]
+    length_rows: list[dict[str, object]] = []
+    time_rows: list[dict[str, object]] = []
+
+    for ell in requested_ell_values:
+        if ell not in true_counts:
+            raise KeyError(f"Missing true length-{ell} histogram")
+        estimated = np.asarray(estimated_counts[ell])
+        truth = np.asarray(true_counts[ell])
+        expected_shape = (horizon, alphabet_size**ell)
+        if estimated.shape != expected_shape or truth.shape != expected_shape:
+            raise ValueError(
+                f"Length-{ell} estimated and true histograms must have "
+                f"matching shape {expected_shape}"
+            )
+        if not np.issubdtype(truth.dtype, np.integer):
+            raise ValueError("True categorical histograms must contain integers")
+        if np.any(truth < 0):
+            raise ValueError("True categorical histograms must be nonnegative")
+
+        estimated = estimated[k - 1 :]
+        truth = truth[k - 1 :]
+        if estimated.shape[0] == 0:
+            raise ValueError("No common evaluation times t = k,...,T")
+        if not np.all(truth.sum(axis=1, dtype=np.int64) == n_users):
+            raise ValueError("True histograms must sum to n_users")
+        if not np.all(estimated.sum(axis=1, dtype=np.int64) == n_users):
+            raise ValueError(
+                "Categorical synthetic histograms must sum to n_users"
+            )
+
+        error = estimated.astype(float)
+        error -= truth
+        error /= n_users
+        absolute = np.abs(error, out=error)
+
+        if (
+            ell in length_ell_values
+            and (
+                compute_max_time_max_string
+                or compute_average_time_max_string
+            )
+        ):
+            row: dict[str, object] = {
+                "trial": trial,
+                "algorithm": label,
+                "mode": mode,
+                "estimator": estimator,
+                "ell": ell,
+            }
+            if compute_max_time_max_string:
+                row["max_time_max_string_error"] = float(absolute.max())
+            if compute_average_time_max_string:
+                row["average_time_max_string_error"] = float(
+                    absolute.max(axis=1).mean()
+                )
+            length_rows.append(row)
+
+        if ell in time_ell_values:
+            max_string_error = absolute.max(axis=1)
+            time_rows.extend(
+                {
+                    "trial": trial,
+                    "algorithm": label,
+                    "mode": mode,
+                    "estimator": estimator,
+                    "ell": ell,
+                    "time": time,
+                    "max_string_error": float(value),
+                }
+                for time, value in enumerate(max_string_error, start=k)
+            )
+
     return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
 
 
@@ -623,3 +796,68 @@ def privacy_table(k: int, horizon: int, rho: float, delta: float) -> pd.DataFram
             },
         ]
     )
+
+
+def categorical_privacy_table(
+    k: int,
+    horizon: int,
+    rho: float,
+    delta: float,
+    alphabet_size: int,
+) -> pd.DataFrame:
+    """Account for the binary Algorithm 1 call in the categorical reduction.
+
+    An alphabet of size ``d`` uses ``b = ceil(log2(d))`` bits per category.
+    The categorical reduction invokes Algorithm 1 once with window length
+    ``b * k`` and horizon ``b * horizon`` while passing the global ``rho``
+    budget through unchanged.  The returned one-row table retains the columns
+    of :func:`privacy_table` and records both the public categorical parameters
+    and the internal binary parameters used for the accounting.
+    """
+
+    if (
+        isinstance(alphabet_size, (bool, np.bool_))
+        or not isinstance(alphabet_size, Integral)
+        or alphabet_size < 2
+    ):
+        raise ValueError("alphabet_size must be an integer at least 2")
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or isinstance(horizon, (bool, np.bool_))
+        or not isinstance(horizon, Integral)
+        or not 1 <= k <= horizon
+    ):
+        raise ValueError("Require integer parameters 1 <= k <= horizon")
+
+    k = int(k)
+    horizon = int(horizon)
+    alphabet_size = int(alphabet_size)
+    bits_per_category = (alphabet_size - 1).bit_length()
+    binary_window_length = bits_per_category * k
+    binary_horizon = bits_per_category * horizon
+    binary_accounting = privacy_table(
+        binary_window_length,
+        binary_horizon,
+        rho,
+        delta,
+    )
+    algorithm_1 = binary_accounting.loc[
+        binary_accounting["algorithm"] == "Algorithm 1 (ours)"
+    ].copy()
+    if len(algorithm_1) != 1:
+        raise RuntimeError("Algorithm 1 privacy accounting row is missing")
+
+    algorithm_1.loc[:, "algorithm"] = "Categorical continual mechanism"
+    algorithm_1.insert(1, "categorical_window_length", k)
+    algorithm_1.insert(2, "categorical_horizon", horizon)
+    algorithm_1.insert(3, "alphabet_size", alphabet_size)
+    algorithm_1.insert(4, "bits_per_category", bits_per_category)
+    algorithm_1.insert(
+        5,
+        "binary_window_length",
+        binary_window_length,
+    )
+    algorithm_1.insert(6, "binary_horizon", binary_horizon)
+    algorithm_1.insert(7, "binary_algorithm", "Algorithm 1 (ours)")
+    return algorithm_1.reset_index(drop=True)

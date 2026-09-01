@@ -7,15 +7,21 @@ import numpy as np
 import pandas as pd
 
 from data_loader import (
+    BINARY_DATA_KIND,
+    CATEGORICAL_DATA_KIND,
     DATASET_SUBSAMPLE_NAMESPACE,
     DatasetLoaderSpec,
     configured_dataset_loader,
+    generate_categorical_demo_data,
     generate_demo_data,
     load_binary_matrix,
+    load_categorical_matrix,
     load_dataset,
     load_with_dataset_loader,
     normalize_dataset_identifier,
     preprocess_sipp_2021,
+    resolve_categorical_alphabet,
+    validate_categorical_alphabet,
 )
 
 TEST_TMP_DIR = Path(__file__).resolve().parents[1] / "tmp"
@@ -192,6 +198,173 @@ class SippPreprocessingTests(unittest.TestCase):
             load_binary_matrix(path)
 
 
+class CategoricalDataLoaderTests(unittest.TestCase):
+    def _fixture_path(self, name: str) -> Path:
+        TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
+        path = TEST_TMP_DIR / name
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+    def test_categorical_demo_is_reproducible_and_sticky(self) -> None:
+        arguments = {
+            "n_users": 40,
+            "horizon": 6,
+            "seed": 123,
+            "alphabet_size": 4,
+            "stay_probability": 1.0,
+        }
+
+        first = generate_categorical_demo_data(**arguments)
+        second = generate_categorical_demo_data(**arguments)
+
+        np.testing.assert_array_equal(first, second)
+        self.assertEqual(first.shape, (40, 6))
+        self.assertEqual(first.dtype, np.int64)
+        np.testing.assert_array_equal(
+            first[:, 0],
+            np.random.default_rng(123).integers(4, size=40),
+        )
+        np.testing.assert_array_equal(
+            first,
+            np.repeat(first[:, :1], 6, axis=1),
+        )
+        self.assertTrue(set(first.flat).issubset(range(4)))
+
+        always_moves = generate_categorical_demo_data(
+            **{**arguments, "stay_probability": 0.0}
+        )
+        self.assertTrue(
+            np.all(always_moves[:, 1:] != always_moves[:, :-1])
+        )
+
+    def test_categorical_demo_rejects_invalid_parameters(self) -> None:
+        valid = {
+            "n_users": 2,
+            "horizon": 2,
+            "seed": 1,
+            "alphabet_size": 3,
+            "stay_probability": 0.8,
+        }
+        invalid_parameters = (
+            ("n_users", 0),
+            ("n_users", None),
+            ("horizon", True),
+            ("horizon", None),
+            ("seed", -1),
+            ("alphabet_size", 1),
+            ("alphabet_size", True),
+            ("alphabet_size", None),
+            ("stay_probability", -0.1),
+            ("stay_probability", np.nan),
+        )
+        for name, value in invalid_parameters:
+            with self.subTest(name=name, value=value):
+                with self.assertRaisesRegex(ValueError, name):
+                    generate_categorical_demo_data(
+                        **{**valid, name: value}
+                    )
+
+    def test_categorical_matrix_preserves_labels_and_checks_alphabet(
+        self,
+    ) -> None:
+        path = self._fixture_path("test_categorical_matrix.csv")
+        expected = np.array(
+            [["red", "NA", "001"], ["blue", "red", "green"]],
+            dtype=object,
+        )
+        pd.DataFrame(expected).to_csv(path, index=False)
+
+        inferred = load_categorical_matrix(path)
+        explicit = load_categorical_matrix(
+            path,
+            alphabet=("amber", "red", "green", "blue", "NA", "001"),
+        )
+
+        np.testing.assert_array_equal(inferred, expected)
+        np.testing.assert_array_equal(explicit, expected)
+        with self.assertRaisesRegex(ValueError, "outside.*alphabet"):
+            load_categorical_matrix(path, alphabet=("red", "green"))
+
+        pd.DataFrame([["red", None], ["blue", "green"]]).to_csv(
+            path,
+            index=False,
+        )
+        with self.assertRaisesRegex(ValueError, "missing value"):
+            load_categorical_matrix(path)
+
+    def test_alphabet_validation_is_ordered_and_strict(self) -> None:
+        self.assertEqual(
+            validate_categorical_alphabet(["later", "earlier"]),
+            ("later", "earlier"),
+        )
+        invalid = (
+            {"a", "b"},
+            ("a",),
+            ("a", "a"),
+            ("a", np.nan),
+            ("a", ["unhashable"]),
+        )
+        for alphabet in invalid:
+            with self.subTest(alphabet=alphabet):
+                with self.assertRaises(ValueError):
+                    validate_categorical_alphabet(alphabet)
+
+    def test_resolver_infers_first_occurrence_across_datasets(self) -> None:
+        loader = DatasetLoaderSpec(
+            load=lambda *, seed, horizon: np.empty((1, 1)),
+            data_kind=CATEGORICAL_DATA_KIND,
+        )
+        datasets = [
+            np.array([["z", "a"], ["z", "z"]], dtype=object),
+            np.array([["b", "a"]], dtype=object),
+        ]
+
+        alphabet = resolve_categorical_alphabet(loader, datasets)
+
+        self.assertEqual(alphabet, ("z", "a", "b"))
+
+    def test_resolver_uses_explicit_unobserved_categories(self) -> None:
+        loader = DatasetLoaderSpec(
+            load=lambda *, seed, horizon: np.empty((1, 1)),
+            data_kind=CATEGORICAL_DATA_KIND,
+            alphabet=("a", "b", "c"),
+        )
+
+        alphabet = resolve_categorical_alphabet(
+            loader,
+            [np.array([["c", "a"]], dtype=object)],
+        )
+
+        self.assertEqual(alphabet, ("a", "b", "c"))
+        with self.assertRaisesRegex(ValueError, "outside.*alphabet"):
+            resolve_categorical_alphabet(
+                loader,
+                [np.array([["unknown"]], dtype=object)],
+            )
+
+    def test_resolver_requires_a_usable_categorical_collection(self) -> None:
+        categorical = DatasetLoaderSpec(
+            load=lambda *, seed, horizon: np.empty((1, 1)),
+            data_kind=CATEGORICAL_DATA_KIND,
+        )
+        binary = DatasetLoaderSpec(
+            load=lambda *, seed, horizon: np.empty((1, 1)),
+        )
+
+        with self.assertRaisesRegex(ValueError, "At least one"):
+            resolve_categorical_alphabet(categorical, [])
+        with self.assertRaisesRegex(ValueError, "at least two"):
+            resolve_categorical_alphabet(
+                categorical,
+                [np.array([["only"]], dtype=object)],
+            )
+        with self.assertRaisesRegex(ValueError, "categorical dataset loader"):
+            resolve_categorical_alphabet(
+                binary,
+                [np.array([[0, 1]], dtype=np.uint8)],
+            )
+
+
 class DatasetLoaderInterfaceTests(unittest.TestCase):
     def test_common_loader_controls_are_strictly_validated(self) -> None:
         calls: list[tuple[int, int | None]] = []
@@ -316,6 +489,55 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
         self.assertEqual(result.dtype, np.uint8)
         self.assertEqual(calls, [(17, 2)])
 
+    def test_custom_categorical_translation_uses_shared_controls(self) -> None:
+        source = np.array(
+            [
+                ["red", "green", "blue"],
+                ["blue", "green", "red"],
+                ["green", "red", "blue"],
+                ["red", "blue", "green"],
+            ],
+            dtype=object,
+        )
+        calls: list[tuple[int, int | None]] = []
+
+        def translate(*, seed: int, horizon: int | None) -> np.ndarray:
+            calls.append((seed, horizon))
+            return source.copy()
+
+        loader = DatasetLoaderSpec(
+            load=translate,
+            data_kind=CATEGORICAL_DATA_KIND,
+            alphabet=("red", "green", "blue"),
+        )
+        resolved = configured_dataset_loader(
+            SimpleNamespace(
+                DATASET_MODE="future_household_states",
+                DATASET_LOADER=loader,
+            )
+        )
+        result = load_with_dataset_loader(
+            resolved,
+            seed=17,
+            horizon=2,
+            max_users=2,
+        )
+
+        expected_indices = np.sort(
+            np.random.default_rng(
+                np.random.SeedSequence(
+                    [17, DATASET_SUBSAMPLE_NAMESPACE]
+                )
+            ).choice(4, size=2, replace=False)
+        )
+        np.testing.assert_array_equal(
+            result,
+            source[expected_indices, :2],
+        )
+        self.assertIs(resolved, loader)
+        self.assertEqual(resolved.data_kind, CATEGORICAL_DATA_KIND)
+        self.assertEqual(calls, [(17, 2)])
+
     def test_custom_loader_bypasses_the_builtin_mode_registry(self) -> None:
         loader = DatasetLoaderSpec(
             load=lambda *, seed, horizon: np.zeros((2, 3)),
@@ -351,6 +573,89 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
                     ),
                     capabilities,
                 )
+
+    def test_builtin_categorical_demo_declares_domain_and_capabilities(
+        self,
+    ) -> None:
+        settings = SimpleNamespace(
+            DATASET_MODE="categorical_demo",
+            DATASET_LOADER=None,
+            CATEGORICAL_DEMO_N_USERS=12,
+            CATEGORICAL_ALPHABET_SIZE=4,
+            CATEGORICAL_DEMO_STAY_PROBABILITY=0.75,
+        )
+
+        loader = configured_dataset_loader(settings)
+        data = load_with_dataset_loader(
+            loader,
+            seed=42,
+            horizon=5,
+            max_users=None,
+        )
+
+        self.assertEqual(loader.data_kind, CATEGORICAL_DATA_KIND)
+        self.assertEqual(loader.alphabet, (0, 1, 2, 3))
+        self.assertTrue(loader.supports_independent_draws)
+        self.assertTrue(loader.snapshot_loaded_data)
+        self.assertEqual(data.shape, (12, 5))
+        self.assertEqual(
+            resolve_categorical_alphabet(loader, [data]),
+            (0, 1, 2, 3),
+        )
+
+    def test_builtin_categorical_matrix_can_infer_or_declare_alphabet(
+        self,
+    ) -> None:
+        TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
+        path = TEST_TMP_DIR / "test_builtin_categorical_matrix.csv"
+        self.addCleanup(path.unlink, missing_ok=True)
+        expected = np.array(
+            [["medium", "low", "high"], ["high", "medium", "low"]],
+            dtype=object,
+        )
+        pd.DataFrame(expected).to_csv(path, index=False)
+
+        inferred_loader = configured_dataset_loader(
+            SimpleNamespace(
+                DATASET_MODE="categorical_matrix",
+                DATASET_LOADER=None,
+                DATASET_PATH=path,
+            )
+        )
+        inferred_data = load_with_dataset_loader(
+            inferred_loader,
+            seed=1,
+            horizon=2,
+            max_users=None,
+        )
+
+        self.assertEqual(inferred_loader.data_kind, CATEGORICAL_DATA_KIND)
+        self.assertIsNone(inferred_loader.alphabet)
+        np.testing.assert_array_equal(inferred_data, expected[:, :2])
+        self.assertEqual(
+            resolve_categorical_alphabet(inferred_loader, [inferred_data]),
+            ("medium", "low", "high"),
+        )
+
+        explicit_loader = configured_dataset_loader(
+            SimpleNamespace(
+                DATASET_MODE="categorical_matrix",
+                DATASET_LOADER=None,
+                DATASET_PATH=path,
+                CATEGORICAL_ALPHABET=("low", "medium", "high", "absent"),
+            )
+        )
+        explicit_data = load_with_dataset_loader(
+            explicit_loader,
+            seed=1,
+            horizon=None,
+            max_users=None,
+        )
+        np.testing.assert_array_equal(explicit_data, expected)
+        self.assertEqual(
+            resolve_categorical_alphabet(explicit_loader, [explicit_data]),
+            ("low", "medium", "high", "absent"),
+        )
 
     def test_builtin_adapter_preserves_demo_loading_behavior(self) -> None:
         settings = SimpleNamespace(
@@ -457,6 +762,94 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
                         horizon=None,
                         max_users=None,
                     )
+
+    def test_categorical_loader_rejects_missing_and_out_of_domain_values(
+        self,
+    ) -> None:
+        invalid_outputs = [
+            np.array([["a", None]], dtype=object),
+            np.array([["a", "outside"]], dtype=object),
+        ]
+        for output in invalid_outputs:
+            with self.subTest(output=output):
+                loader = DatasetLoaderSpec(
+                    load=lambda *, seed, horizon, value=output: value,
+                    data_kind=CATEGORICAL_DATA_KIND,
+                    alphabet=("a", "b"),
+                )
+                with self.assertRaises(ValueError):
+                    load_with_dataset_loader(
+                        loader,
+                        seed=1,
+                        horizon=None,
+                        max_users=None,
+                    )
+
+    def test_loader_metadata_is_strictly_validated(self) -> None:
+        invalid_loaders = (
+            DatasetLoaderSpec(
+                load=lambda **kwargs: np.zeros((1, 1)),
+                data_kind="counts",
+            ),
+            DatasetLoaderSpec(
+                load=lambda **kwargs: np.zeros((1, 1)),
+                data_kind=BINARY_DATA_KIND,
+                alphabet=(0, 1),
+            ),
+            DatasetLoaderSpec(
+                load=lambda **kwargs: np.array([["a"]], dtype=object),
+                data_kind=CATEGORICAL_DATA_KIND,
+                alphabet=("a", "a"),
+            ),
+        )
+        for loader in invalid_loaders:
+            with self.subTest(loader=loader):
+                with self.assertRaises(ValueError):
+                    load_with_dataset_loader(
+                        loader,
+                        seed=1,
+                        horizon=None,
+                        max_users=None,
+                    )
+
+    def test_legacy_loader_supports_both_categorical_modes(self) -> None:
+        common = {
+            "auto_download_sipp": False,
+            "max_users": None,
+            "seed": 12,
+            "demo_n_users": 2,
+            "demo_initial_one_probability": 0.2,
+            "demo_zero_to_one_probability": 0.3,
+            "demo_one_to_one_probability": 0.8,
+        }
+        demo = load_dataset(
+            mode="categorical_demo",
+            path="unused",
+            horizon=4,
+            categorical_demo_n_users=6,
+            categorical_alphabet_size=3,
+            categorical_demo_stay_probability=1.0,
+            **common,
+        )
+        self.assertEqual(demo.shape, (6, 4))
+        np.testing.assert_array_equal(
+            demo,
+            np.repeat(demo[:, :1], 4, axis=1),
+        )
+
+        TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
+        path = TEST_TMP_DIR / "test_legacy_categorical_matrix.csv"
+        self.addCleanup(path.unlink, missing_ok=True)
+        expected = np.array([["a", "b"], ["b", "c"]], dtype=object)
+        pd.DataFrame(expected).to_csv(path, index=False)
+        matrix = load_dataset(
+            mode="categorical_matrix",
+            path=path,
+            horizon=None,
+            categorical_alphabet=("a", "b", "c"),
+            **common,
+        )
+        np.testing.assert_array_equal(matrix, expected)
 
 
 if __name__ == "__main__":

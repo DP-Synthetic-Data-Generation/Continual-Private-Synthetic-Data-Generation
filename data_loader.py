@@ -1,4 +1,4 @@
-"""Translate configured data sources into canonical binary panel matrices."""
+"""Translate configured data sources into canonical longitudinal panels."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import re
 import urllib.request
 import warnings
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Hashable, Sequence
+from dataclasses import dataclass, replace
 from numbers import Integral, Real
 from pathlib import Path
 from typing import Iterable, Protocol
@@ -23,6 +24,9 @@ PAPER_REPORTED_HOUSEHOLDS = 23_374
 PAPER_REPORTED_HORIZON = 12
 DEFAULT_SIPP_CHUNK_ROWS = 250_000
 SIPP_REFERENCE_PERSON_CODES = frozenset({1, 2})
+BINARY_DATA_KIND = "binary"
+CATEGORICAL_DATA_KIND = "categorical"
+_VALID_DATA_KINDS = frozenset({BINARY_DATA_KIND, CATEGORICAL_DATA_KIND})
 # Fixed domain separator for post-translation user subsampling.
 DATASET_SUBSAMPLE_NAMESPACE = 0x53554253
 _DATASET_IDENTIFIER_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
@@ -42,7 +46,7 @@ class DatasetLoadFunction(Protocol):
         seed: int,
         horizon: int | None,
     ) -> np.ndarray:
-        """Return a binary users-by-time panel before common post-processing."""
+        """Return a users-by-time panel before common post-processing."""
 
 
 @dataclass(frozen=True)
@@ -51,12 +55,17 @@ class DatasetLoaderSpec:
 
     A future dataset can provide one of these from a separate translation
     module and assign it to ``config.DATASET_LOADER``.  The rest of the code
-    only depends on the canonical binary matrix returned by ``load``.
+    only depends on the canonical matrix returned by ``load`` and the declared
+    data kind.  Categorical translators may provide an ordered alphabet.  When
+    it is omitted, orchestration resolves one from the complete fixed dataset
+    collection before running any mechanisms.
     """
 
     load: DatasetLoadFunction
     supports_independent_draws: bool = False
     snapshot_loaded_data: bool = False
+    data_kind: str = BINARY_DATA_KIND
+    alphabet: Sequence[Hashable] | None = None
 
 
 def normalize_dataset_identifier(value: object) -> str:
@@ -84,6 +93,104 @@ def _validate_binary_matrix(data: np.ndarray) -> np.ndarray:
     if not np.all((matrix == 0) | (matrix == 1)):
         raise ValueError("The dataset must contain only 0/1 values.")
     return matrix.astype(np.uint8, copy=False)
+
+
+def validate_categorical_alphabet(
+    alphabet: Sequence[Hashable],
+) -> tuple[Hashable, ...]:
+    """Return one validated, immutable categorical alphabet.
+
+    Alphabet order defines the codes consumed by the categorical mechanism,
+    so unordered containers are rejected instead of being silently sorted.
+    """
+
+    if isinstance(alphabet, (str, bytes, set, frozenset, dict)):
+        raise ValueError("alphabet must be an ordered sequence of categories")
+    try:
+        categories = tuple(alphabet)
+    except TypeError as error:
+        raise ValueError(
+            "alphabet must be an ordered sequence of categories"
+        ) from error
+    if len(categories) < 2:
+        raise ValueError("alphabet must contain at least two categories")
+
+    observed: dict[Hashable, int] = {}
+    for category in categories:
+        try:
+            missing = pd.isna(category)
+        except (TypeError, ValueError):
+            missing = False
+        if isinstance(missing, (bool, np.bool_)) and bool(missing):
+            raise ValueError("alphabet categories must not be missing values")
+        try:
+            if category in observed:
+                raise ValueError("alphabet categories must be unique")
+            observed[category] = len(observed)
+        except TypeError as error:
+            raise ValueError("alphabet categories must be hashable") from error
+    return categories
+
+
+def _validate_categorical_matrix(
+    data: np.ndarray,
+    alphabet: Sequence[Hashable] | None = None,
+) -> np.ndarray:
+    """Validate a categorical users-by-time panel without changing labels."""
+
+    matrix = np.asarray(data)
+    if matrix.ndim != 2 or matrix.shape[0] == 0 or matrix.shape[1] == 0:
+        raise ValueError("The dataset must be a nonempty 2-D users-by-time matrix.")
+
+    category_to_code = None
+    if alphabet is not None:
+        categories = validate_categorical_alphabet(alphabet)
+        category_to_code = {category: code for code, category in enumerate(categories)}
+
+    for index, category in np.ndenumerate(matrix):
+        try:
+            missing = pd.isna(category)
+        except (TypeError, ValueError):
+            missing = False
+        if isinstance(missing, (bool, np.bool_)) and bool(missing):
+            raise ValueError(
+                f"The categorical dataset contains a missing value at {index}."
+            )
+        try:
+            hash(category)
+        except TypeError as error:
+            raise ValueError(
+                f"The categorical dataset contains an unhashable value at {index}."
+            ) from error
+        if category_to_code is not None and category not in category_to_code:
+            raise ValueError(
+                "The categorical dataset contains a category outside the "
+                f"configured alphabet at {index}."
+            )
+    return matrix
+
+
+def _infer_categorical_alphabet(
+    datasets: Iterable[np.ndarray],
+) -> tuple[Hashable, ...]:
+    categories: list[Hashable] = []
+    observed: dict[Hashable, int] = {}
+    found_dataset = False
+    for data in datasets:
+        found_dataset = True
+        matrix = _validate_categorical_matrix(data)
+        for category in matrix.flat:
+            if category not in observed:
+                observed[category] = len(categories)
+                categories.append(category)
+    if not found_dataset:
+        raise ValueError("At least one categorical dataset is required.")
+    if len(categories) < 2:
+        raise ValueError(
+            "Categorical datasets must collectively contain at least two "
+            "categories when no alphabet is configured."
+        )
+    return tuple(categories)
 
 
 def _normalize_optional_positive_integer(
@@ -122,16 +229,37 @@ def _normalize_probability(value: object, name: str) -> float:
     return float(value)
 
 
+def _normalize_data_kind(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError(
+            "DatasetLoaderSpec.data_kind must be 'binary' or 'categorical'"
+        )
+    data_kind = value.strip().lower()
+    if data_kind not in _VALID_DATA_KINDS:
+        raise ValueError(
+            "DatasetLoaderSpec.data_kind must be 'binary' or 'categorical'"
+        )
+    return data_kind
+
+
 def _postprocess_loaded_data(
     data: np.ndarray,
     *,
     seed: int,
     horizon: int | None,
     max_users: int | None,
+    data_kind: str = BINARY_DATA_KIND,
+    alphabet: Sequence[Hashable] | None = None,
 ) -> np.ndarray:
     """Enforce the canonical matrix contract after source translation."""
 
-    matrix = _validate_binary_matrix(data)
+    data_kind = _normalize_data_kind(data_kind)
+    if data_kind == BINARY_DATA_KIND:
+        if alphabet is not None:
+            raise ValueError("Binary dataset loaders must not declare an alphabet.")
+        matrix = _validate_binary_matrix(data)
+    else:
+        matrix = _validate_categorical_matrix(data, alphabet)
     if horizon is not None:
         if horizon > matrix.shape[1]:
             raise ValueError(
@@ -379,8 +507,12 @@ def preprocess_sipp_2021(
     return matrix
 
 
-def load_binary_matrix(path: str | Path) -> np.ndarray:
-    """Load a preprocessed users-by-time binary matrix."""
+def _load_matrix_file(
+    path: str | Path,
+    *,
+    preserve_text_labels: bool = False,
+) -> np.ndarray:
+    """Load one supported matrix file without imposing a value domain."""
 
     path = Path(path)
     if not path.exists():
@@ -396,10 +528,47 @@ def load_binary_matrix(path: str | Path) -> np.ndarray:
             matrix = archive[key]
     elif suffix in {".csv", ".txt", ".tsv"}:
         sep = "\t" if suffix == ".tsv" else None
-        matrix = pd.read_csv(path, sep=sep, engine="python").to_numpy()
+        text_options = (
+            {
+                "dtype": str,
+                "keep_default_na": False,
+                "na_values": [""],
+            }
+            if preserve_text_labels
+            else {}
+        )
+        matrix = pd.read_csv(
+            path,
+            sep=sep,
+            engine="python",
+            **text_options,
+        ).to_numpy()
     else:
         raise ValueError("Matrix files must be .npy, .npz, .csv, .txt, or .tsv.")
+    return np.asarray(matrix)
+
+
+def load_binary_matrix(path: str | Path) -> np.ndarray:
+    """Load a preprocessed users-by-time binary matrix."""
+
+    matrix = _load_matrix_file(path)
     return _validate_binary_matrix(matrix)
+
+
+def load_categorical_matrix(
+    path: str | Path,
+    alphabet: Sequence[Hashable] | None = None,
+) -> np.ndarray:
+    """Load a preprocessed users-by-time categorical matrix.
+
+    The supported file formats and header conventions match
+    :func:`load_binary_matrix`. Text cells are preserved as literal strings;
+    NumPy inputs retain their dtype. When an ordered alphabet is supplied,
+    every loaded label is checked against it.
+    """
+
+    matrix = _load_matrix_file(path, preserve_text_labels=True)
+    return _validate_categorical_matrix(matrix, alphabet)
 
 
 def generate_demo_data(
@@ -448,6 +617,62 @@ def generate_demo_data(
             zero_to_one_probability,
         )
         data[:, t] = rng.random(n_users) < probability
+    return data
+
+
+def generate_categorical_demo_data(
+    n_users: int,
+    horizon: int,
+    seed: int,
+    alphabet_size: int,
+    stay_probability: float,
+) -> np.ndarray:
+    """Generate a reproducible categorical sticky-Markov panel.
+
+    Initial categories are uniform on ``range(alphabet_size)``.  At every
+    later time a user retains the previous category with ``stay_probability``;
+    otherwise one of the other categories is chosen uniformly.
+    """
+
+    normalized_n_users = _normalize_optional_positive_integer(
+        n_users,
+        "n_users",
+    )
+    normalized_horizon = _normalize_optional_positive_integer(
+        horizon,
+        "horizon",
+    )
+    normalized_alphabet_size = _normalize_optional_positive_integer(
+        alphabet_size,
+        "alphabet_size",
+    )
+    if normalized_n_users is None:
+        raise ValueError("n_users must be a positive integer.")
+    if normalized_horizon is None:
+        raise ValueError("horizon must be a positive integer.")
+    if normalized_alphabet_size is None:
+        raise ValueError("alphabet_size must be an integer of at least 2.")
+    if normalized_alphabet_size < 2:
+        raise ValueError("alphabet_size must be an integer of at least 2.")
+
+    n_users = normalized_n_users
+    horizon = normalized_horizon
+    alphabet_size = normalized_alphabet_size
+    seed = _normalize_seed(seed)
+    stay_probability = _normalize_probability(
+        stay_probability,
+        "stay_probability",
+    )
+
+    rng = np.random.default_rng(seed)
+    data = np.empty((n_users, horizon), dtype=np.int64)
+    data[:, 0] = rng.integers(alphabet_size, size=n_users)
+    for time in range(1, horizon):
+        previous = data[:, time - 1]
+        stays = rng.random(n_users) < stay_probability
+        alternatives = rng.integers(alphabet_size - 1, size=n_users)
+        alternatives += alternatives >= previous
+        data[:, time] = np.where(stays, previous, alternatives)
     return data
 
 
@@ -500,6 +725,28 @@ def _load_demo_source(
     )
 
 
+def _load_categorical_demo_source(
+    n_users: int,
+    horizon: int | None,
+    seed: int,
+    alphabet_size: int,
+    stay_probability: float,
+) -> np.ndarray:
+    """Generate the built-in categorical demo source."""
+
+    if horizon is None:
+        raise ValueError(
+            "HORIZON must be a positive integer in categorical_demo mode."
+        )
+    return generate_categorical_demo_data(
+        n_users,
+        horizon,
+        seed,
+        alphabet_size,
+        stay_probability,
+    )
+
+
 def load_dataset(
     mode: str,
     path: str | Path,
@@ -512,8 +759,18 @@ def load_dataset(
     demo_one_to_one_probability: float,
     sipp_chunk_rows: int = DEFAULT_SIPP_CHUNK_ROWS,
     horizon: int | None = None,
+    categorical_demo_n_users: int | None = None,
+    categorical_alphabet_size: int | None = None,
+    categorical_demo_stay_probability: float | None = None,
+    categorical_alphabet: Sequence[Hashable] | None = None,
 ) -> np.ndarray:
-    """Load the configured dataset and optionally take a reproducible subsample."""
+    """Load a built-in dataset and optionally take a reproducible subsample.
+
+    This compatibility API predates :class:`DatasetLoaderSpec`; new
+    orchestration should prefer :func:`configured_dataset_loader` and
+    :func:`load_with_dataset_loader` so the data kind and alphabet travel with
+    the translator.
+    """
 
     horizon = _normalize_optional_positive_integer(horizon, "horizon")
     max_users = _normalize_optional_positive_integer(max_users, "max_users")
@@ -522,6 +779,8 @@ def load_dataset(
     if not isinstance(mode, str):
         raise ValueError("mode must be a string")
     mode = mode.strip().lower()
+    data_kind = BINARY_DATA_KIND
+    alphabet: Sequence[Hashable] | None = None
     if mode == "sipp":
         data = _load_sipp_source(
             path,
@@ -540,14 +799,53 @@ def load_dataset(
             demo_zero_to_one_probability,
             demo_one_to_one_probability,
         )
+    elif mode == "categorical_matrix":
+        data_kind = CATEGORICAL_DATA_KIND
+        alphabet = (
+            None
+            if categorical_alphabet is None
+            else validate_categorical_alphabet(categorical_alphabet)
+        )
+        data = load_categorical_matrix(path, alphabet)
+    elif mode == "categorical_demo":
+        data_kind = CATEGORICAL_DATA_KIND
+        categorical_n_users = _normalize_optional_positive_integer(
+            categorical_demo_n_users,
+            "categorical_demo_n_users",
+        )
+        if categorical_n_users is None:
+            raise ValueError(
+                "categorical_demo_n_users must be a positive integer."
+            )
+        alphabet_size = _normalize_optional_positive_integer(
+            categorical_alphabet_size,
+            "categorical_alphabet_size",
+        )
+        if alphabet_size is None or alphabet_size < 2:
+            raise ValueError(
+                "categorical_alphabet_size must be an integer of at least 2."
+            )
+        alphabet = tuple(range(alphabet_size))
+        data = _load_categorical_demo_source(
+            categorical_n_users,
+            horizon,
+            seed,
+            alphabet_size,
+            categorical_demo_stay_probability,
+        )
     else:
-        raise ValueError("DATASET_MODE must be 'sipp', 'matrix', or 'demo'.")
+        raise ValueError(
+            "DATASET_MODE must be 'sipp', 'matrix', 'demo', "
+            "'categorical_matrix', or 'categorical_demo'."
+        )
 
     return _postprocess_loaded_data(
         data,
         seed=seed,
         horizon=horizon,
         max_users=max_users,
+        data_kind=data_kind,
+        alphabet=alphabet,
     )
 
 
@@ -567,11 +865,55 @@ def _validate_dataset_loader(loader: object) -> DatasetLoaderSpec:
     ):
         if not isinstance(getattr(loader, field_name), (bool, np.bool_)):
             raise ValueError(f"DatasetLoaderSpec.{field_name} must be boolean")
+    data_kind = _normalize_data_kind(loader.data_kind)
+    if data_kind == BINARY_DATA_KIND:
+        if loader.alphabet is not None:
+            raise ValueError("Binary dataset loaders must not declare an alphabet.")
+        alphabet = None
+    else:
+        alphabet = (
+            None
+            if loader.alphabet is None
+            else validate_categorical_alphabet(loader.alphabet)
+        )
+    if data_kind != loader.data_kind or alphabet is not loader.alphabet:
+        loader = replace(loader, data_kind=data_kind, alphabet=alphabet)
     return loader
 
 
+def resolve_categorical_alphabet(
+    loader: DatasetLoaderSpec,
+    datasets: Iterable[np.ndarray] | np.ndarray,
+) -> tuple[Hashable, ...]:
+    """Resolve one ordered alphabet valid for every categorical dataset.
+
+    A loader-declared alphabet is authoritative and may include categories not
+    observed in a particular panel.  Otherwise categories are inferred in
+    deterministic first-occurrence order across datasets and rows.
+    """
+
+    loader = _validate_dataset_loader(loader)
+    if loader.data_kind != CATEGORICAL_DATA_KIND:
+        raise ValueError(
+            "resolve_categorical_alphabet requires a categorical dataset loader"
+        )
+    dataset_collection = (
+        [datasets] if isinstance(datasets, np.ndarray) else list(datasets)
+    )
+    if not dataset_collection:
+        raise ValueError("At least one categorical dataset is required.")
+
+    if loader.alphabet is None:
+        return _infer_categorical_alphabet(dataset_collection)
+
+    alphabet = validate_categorical_alphabet(loader.alphabet)
+    for data in dataset_collection:
+        _validate_categorical_matrix(data, alphabet)
+    return alphabet
+
+
 def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
-    """Resolve a custom adapter or one of the three legacy built-in loaders.
+    """Resolve a custom adapter or one of the built-in loaders.
 
     Source-specific configuration is intentionally contained here.  Callers
     such as ``main.py`` do not need to know about SIPP columns, matrix file
@@ -585,12 +927,20 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
     if override is not None:
         return _validate_dataset_loader(override)
 
-    if mode not in {"sipp", "matrix", "demo"}:
+    if mode not in {
+        "sipp",
+        "matrix",
+        "demo",
+        "categorical_demo",
+        "categorical_matrix",
+    }:
         raise ValueError(
             f"Unknown built-in dataset mode {configured_mode!r}; set "
             "DATASET_LOADER to a translation callable or DatasetLoaderSpec"
         )
 
+    data_kind = BINARY_DATA_KIND
+    alphabet: tuple[Hashable, ...] | None = None
     if mode == "sipp":
         def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
             del seed
@@ -604,7 +954,7 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
         def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
             del seed, horizon
             return load_binary_matrix(getattr(settings, "DATASET_PATH"))
-    else:
+    elif mode == "demo":
         def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
             return _load_demo_source(
                 getattr(settings, "DEMO_N_USERS"),
@@ -614,12 +964,49 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
                 getattr(settings, "DEMO_ZERO_TO_ONE_PROBABILITY"),
                 getattr(settings, "DEMO_ONE_TO_ONE_PROBABILITY"),
             )
+    elif mode == "categorical_matrix":
+        data_kind = CATEGORICAL_DATA_KIND
+        configured_alphabet = getattr(settings, "CATEGORICAL_ALPHABET", None)
+        alphabet = (
+            None
+            if configured_alphabet is None
+            else validate_categorical_alphabet(configured_alphabet)
+        )
 
-    is_generated = mode == "demo"
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed, horizon
+            return load_categorical_matrix(
+                getattr(settings, "DATASET_PATH"),
+                alphabet,
+            )
+    else:
+        data_kind = CATEGORICAL_DATA_KIND
+        alphabet_size = _normalize_optional_positive_integer(
+            getattr(settings, "CATEGORICAL_ALPHABET_SIZE"),
+            "CATEGORICAL_ALPHABET_SIZE",
+        )
+        if alphabet_size is None or alphabet_size < 2:
+            raise ValueError(
+                "CATEGORICAL_ALPHABET_SIZE must be an integer of at least 2."
+            )
+        alphabet = tuple(range(alphabet_size))
+
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            return _load_categorical_demo_source(
+                getattr(settings, "CATEGORICAL_DEMO_N_USERS"),
+                horizon,
+                seed,
+                alphabet_size,
+                getattr(settings, "CATEGORICAL_DEMO_STAY_PROBABILITY"),
+            )
+
+    is_generated = mode in {"demo", "categorical_demo"}
     return DatasetLoaderSpec(
         load=load_builtin,
         supports_independent_draws=is_generated,
         snapshot_loaded_data=is_generated,
+        data_kind=data_kind,
+        alphabet=alphabet,
     )
 
 
@@ -630,7 +1017,7 @@ def load_with_dataset_loader(
     horizon: int | None,
     max_users: int | None,
 ) -> np.ndarray:
-    """Load through one adapter and enforce the shared dataset contract."""
+    """Load through one adapter and enforce its declared panel contract."""
 
     loader = _validate_dataset_loader(loader)
     horizon = _normalize_optional_positive_integer(horizon, "horizon")
@@ -642,4 +1029,6 @@ def load_with_dataset_loader(
         seed=seed,
         horizon=horizon,
         max_users=max_users,
+        data_kind=loader.data_kind,
+        alphabet=loader.alphabet,
     )

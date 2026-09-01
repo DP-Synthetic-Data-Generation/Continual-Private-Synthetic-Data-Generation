@@ -10,16 +10,18 @@ ROOT = Path(__file__).resolve().parent
 # Dataset
 # ---------------------------------------------------------------------------
 # Stable dataset identifier and output-directory name. Built-in identifiers are
-# "sipp", "matrix", and "demo". For a new source, use a new identifier and set
-# DATASET_LOADER to a translation-layer DatasetLoaderSpec (see README.md).
-DATASET_MODE = "demo"
+# "sipp", "matrix", "demo", "categorical_matrix", and "categorical_demo".
+# For a new source, use a new identifier and set DATASET_LOADER to a
+# translation-layer DatasetLoaderSpec (see README.md).
+DATASET_MODE = "categorical_demo"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
-# assign a callable or data_loader.DatasetLoaderSpec here; its translation must
-# return a nonempty binary users-by-time NumPy matrix.
+# assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
+# data_kind and alphabet metadata for a categorical source.
 DATASET_LOADER = None
 
-# Input file for sipp/matrix mode; ignored in demo mode.
+# Input file for sipp, matrix, or categorical_matrix mode; ignored by the two
+# generated demo modes.
 DATASET_PATH = ROOT / "pu2021.csv"
 
 # Download the public SIPP archive when its input file is missing.
@@ -37,6 +39,18 @@ DEMO_INITIAL_ONE_PROBABILITY = 0.20
 DEMO_ZERO_TO_ONE_PROBABILITY = 0.30
 DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 
+# categorical_demo uses integer categories 0, ..., d-1. Initial categories are
+# uniform. At later times a user stays in the same category with the configured
+# probability; otherwise it moves uniformly to one of the other categories.
+CATEGORICAL_DEMO_N_USERS = 2000
+CATEGORICAL_ALPHABET_SIZE = 4
+CATEGORICAL_DEMO_STAY_PROBABILITY = 0.90
+
+# Optional ordered alphabet for categorical_matrix. None infers the alphabet in
+# stable first-seen order after HORIZON/MAX_USERS processing. Set an explicit
+# sequence to retain absent categories or control their encoding order.
+CATEGORICAL_ALPHABET = None
+
 # ---------------------------------------------------------------------------
 # Experiment parameters
 # ---------------------------------------------------------------------------
@@ -45,20 +59,24 @@ DEMO_ONE_TO_ONE_PROBABILITY = 0.95
 #             k as the x-axis. Valid choices: "fixed_k" and "k_sweep".
 EXPERIMENT_MODE = "fixed_k"
 
-# Demo generates this many steps; matrix uses this many leading columns.
-# SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP horizon.
-HORIZON = 30
-# Fixed-mode maximum suffix length and Bun et al. window size; require
-# 1 <= K <= HORIZON. k_sweep uses K_SWEEP_VALUES instead.
-# For a clear, tractable demo at 20 <= T <= 30, use
+# Demo modes generate this many steps; matrix modes use this many leading
+# columns. SIPP requires 1 <= HORIZON <= 12; None uses the full matrix/SIPP
+# horizon.
+HORIZON = 20
+# Fixed-mode maximum suffix length in original data steps and, for binary data,
+# the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
+# K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
+# internal binary window ceil(log2(d)) * K, so keep categorical K small.
+# For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 16
+K = 3
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
-# None automatically selects up to 10 consecutive values ending at
-# ceil(log2(n)) + 1. Memory and work grow exponentially in k, so explicit
-# lists should be extended cautiously.
+# None automatically selects up to 10 consecutive values ending near the
+# encoded log2(n) boundary: ceil(log2(n)) + 1 for binary data, divided by
+# ceil(log2(d)) and rounded up for categorical data. Categorical metrics still
+# have d^k bins, so prefer a short explicit list when this is too expensive.
 K_SWEEP_VALUES = None
 
 # Fixed-mode query lengths; None uses every ell in {1, ..., K}.
@@ -66,7 +84,7 @@ K_SWEEP_VALUES = None
 ELL_VALUES = None
 
 RHO = 0.05       # Total zCDP privacy budget.
-BETA = 0.05      # Failure probability in the padding guarantee.
+BETA = 0.05      # Failure probability in the binary padding guarantee.
 DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
 N_TRIALS = 50   # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
@@ -78,7 +96,7 @@ RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 MULTI_DATASET_MODE = False
 N_DATASETS = 5  # Used only when MULTI_DATASET_MODE is True.
 
-# Bun fixed-window padding per length-K bin:
+# Binary Bun fixed-window padding per length-K bin (unused categorically):
 # "corrected": our paper's sufficient bound for nonnegative reconciliation.
 # "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency.
 # "fixed": the manually specified FIXED_PADDING_PER_BIN value.
@@ -102,36 +120,40 @@ RAW_BASELINE_ESTIMAND = "normalized-count"
 # estimated_count is the released count for Algorithm 1 or the sparse private
 # synopsis, the padded count for the raw baseline, or the padding-subtracted
 # count for the potentially negative baseline.
-# Here R is the number of successful logical trials and s ranges over
-# {0,1}^ell. In multi-dataset mode, each displayed per-trial metric is first
-# computed separately on every dataset, then averaged over d. A trial is kept
-# only when that mechanism succeeds on all N_DATASETS panels.
+# Here R is the number of successful logical trials. The pattern s ranges over
+# {0,1}^ell for binary data and the d^ell alphabet strings for categorical
+# data. In multi-dataset mode, each displayed per-trial metric is first computed
+# separately on every dataset, then averaged over d. A trial is kept only when
+# that mechanism succeeds on all N_DATASETS panels.
 # Let D be N_DATASETS in multi-dataset mode and 1 otherwise. For the
 # paper-proportion raw baseline only, e[r,d,t,s] is instead
 #   |released_padded_count[r,d,t,s] / n_star - true_count[d,t,s] / n|.
 
 # E_ell = (1/R) sum_r (1/D) sum_d max_{K<=t<=T}
-#         max_{s in {0,1}^ell} e[r,d,t,s].
+#         max_{s in domain^ell} e[r,d,t,s].
 EVALUATE_AVERAGE_TRIALS_REST_MAX = True
 
 # The strip and violin plots show the across-trial distributions of
 #   M[r,ell] = (1/D) sum_d max_{K<=t<=T}
-#              max_{s in {0,1}^ell} e[r,d,t,s]
+#              max_{s in domain^ell} e[r,d,t,s]
 # and
 #   A[r,ell] = (1/(D*(T-K+1))) sum_d sum_{t=K}^T
-#              max_{s in {0,1}^ell} e[r,d,t,s].
+#              max_{s in domain^ell} e[r,d,t,s].
 EVALUATE_TRIAL_VARIABILITY = True
 
-# Vertical scale for the two error-plot families. False uses the
-# default linear axis. True uses log, or symmetric-log if an error is zero.
+# Vertical scales for error figures. False uses the default linear axis. True
+# uses log, or symmetric-log if an error is zero.
 PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE = False
 PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = True
+# Vertical scale for the categorical mechanism's error figures.
+CATEGORICAL_PLOTS_USE_LOG_SCALE = True
 
 # ---------------------------------------------------------------------------
 # Algorithms shown in each plot family
 # ---------------------------------------------------------------------------
-# Algorithms included in each family of error figures. Remove entries to hide
-# a mechanism from that family; the order here is also the legend order.
+# Binary algorithms included in each family of error figures. Categorical runs
+# ignore both lists and plot their one categorical mechanism. Remove entries to
+# hide a binary mechanism from that family; order is also the legend order.
 # In fixed_k these lists affect plots only and every mechanism is still run.
 # In k_sweep their deduplicated union determines which mechanisms run, while
 # each list independently determines the lines in its own figure family.

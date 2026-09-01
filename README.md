@@ -4,15 +4,16 @@ Experimental code for comparing two mechanisms from our work—the continual
 synthetic-data mechanism and Sparse private synopsis (ours)—with the
 fixed-window mechanism of Bun, Gaboardi, Neunhoeffer, and Zhang (2024).
 
-The setting is a longitudinal binary dataset with one row per user and one
-column per time step. The synthetic-data mechanisms publish consistent counts
-for binary suffix queries. Sparse private synopsis (ours) instead publishes
-thresholded counts at selected lengths; its released bins need not form a
-consistent population histogram. Every mechanism protects each user's complete
-trajectory.
+The original comparison uses a longitudinal binary dataset with one row per
+user and one column per time step. The binary synthetic-data mechanisms publish
+consistent counts for suffix queries. Sparse private synopsis (ours) instead
+publishes thresholded counts at selected lengths; its released bins need not
+form a consistent population histogram. The categorical modes extend Algorithm
+1 to an ordered finite alphabet and evaluate native categorical suffix
+histograms. Every mechanism protects each user's complete trajectory.
 
 
-## How the three algorithms compare
+## How the three binary algorithms compare
 
 | Property | Algorithm 1 (ours) | Sparse private synopsis (ours) | Bun et al. fixed-window mechanism |
 |---|---|---|---|
@@ -126,6 +127,38 @@ $n^*$. Set `RAW_BASELINE_ESTIMAND = "paper-proportion"` to select it instead;
 only one raw estimand is plotted at a time, so the two are never presented as
 the same metric.
 
+### Categorical reduction
+
+The categorical mechanism extends the continual Algorithm 1 flow to an ordered
+alphabet of size $d$. It assigns codes $0,\ldots,d-1$ in alphabet order and
+encodes each category using
+
+$$
+b=\lceil\log_2 d\rceil
+$$
+
+bits, least-significant bit first. The binary mechanism is then invoked once on
+the expanded panel with internal window length $bk$, internal horizon $bT$, and
+the unchanged total privacy budget `RHO`. Its coherent binary rows are decoded
+back into categorical rows. When $d$ is not a power of two, an unused bit code
+is deterministically mapped to the first alphabet category.
+
+Categorical accuracy is evaluated natively rather than on the intermediate
+bits. A length-$\ell$ categorical suffix histogram has $d^\ell$ bins, and the
+reported errors use the same normalized absolute count discrepancy and the same
+aggregations over patterns, times, datasets, and trials as the binary flow.
+`K` and `ELL_VALUES` are therefore measured in categorical time steps, not
+bits. The privacy summary additionally records the expanded $bk$ and $bT$
+parameters used by the internal binary invocation.
+
+Categorical dataset modes run only this categorical mechanism. They do not run
+the binary Bun et al. baseline or Sparse private synopsis, and they do not
+produce a Bun padding experiment. Native evaluation histograms have $d^\ell$
+bins for each requested $\ell$. Independently of `ELL_VALUES`, a fixed-mode run
+invokes Algorithm 1 at encoded window length $bK$, whose largest internal
+binary domain has $2^{bK}$ patterns. Start with a small `K` and increase it
+gradually.
+
 
 
 
@@ -166,11 +199,11 @@ Edit `config.py` to change the dataset, privacy budget, window size, selected
 horizon, number of trials, number of generated datasets, padding rule, or
 output location.
 
-Results are separated automatically by `DATASET_MODE`: the built-in SIPP,
-matrix, and demo runs write to `outputs/sipp`, `outputs/matrix`, and
-`outputs/demo`, respectively. A custom adapter uses its configured mode as the
-output namespace. Multi-dataset runs add a `multi_dataset/` subtree so they do
-not overwrite single-dataset results.
+Results are separated automatically by `DATASET_MODE`. The five built-in modes
+write to `outputs/sipp`, `outputs/matrix`, `outputs/demo`,
+`outputs/categorical_matrix`, and `outputs/categorical_demo`. A custom adapter
+uses its configured mode as the output namespace. Multi-dataset runs add a
+`multi_dataset/` subtree so they do not overwrite single-dataset results.
 
 For a quick smoke test, keep:
 
@@ -202,13 +235,22 @@ HORIZON = 50
 K_SWEEP_VALUES = None
 ```
 
-Because the pattern domain has size $2^k$, the relevant logarithm is base 2.
-When `K_SWEEP_VALUES` is `None`, the runner automatically chooses up to ten
-consecutive values ending at $\lceil\log_2 n\rceil+1$, limited by the loaded
-horizon. For the default demo population $n=2000$, $\log_2 n\approx10.97$, so
-the automatic values are `[3, 4, ..., 12]`; this includes $k=11$ and $k=12$
-in the requested $k>\log_2 n$ regime. To choose the points directly, assign
-an explicit list such as `K_SWEEP_VALUES = [8, 10, 11, 12]`.
+For binary data the pattern domain has size $2^k$, so the relevant logarithm is
+base 2. When `K_SWEEP_VALUES` is `None`, the runner automatically chooses up to
+ten consecutive values ending at $\lceil\log_2 n\rceil+1$, limited by the
+loaded horizon. For the default demo population $n=2000$,
+$\log_2 n\approx10.97$, so the automatic values are `[3, 4, ..., 12]`; this
+includes $k=11$ and $k=12$ in the requested $k>\log_2 n$ regime. To choose the
+points directly, assign an explicit list such as
+`K_SWEEP_VALUES = [8, 10, 11, 12]`.
+
+Categorical sweeps likewise rerun the categorical mechanism from scratch with
+$\ell=k$ at every point, but the native metric has $d^k$ bins and the binary
+reduction works over $2^{bk}$ patterns. When `K_SWEEP_VALUES` is `None`, the
+automatic upper endpoint scales the binary $\lceil\log_2 n\rceil+1$ boundary
+down by the encoding width $b$, rounding up so the encoded window reaches that
+boundary. Prefer an explicit, conservative list when even that range is too
+expensive.
 
 For every value `k` in `K_SWEEP_VALUES`, the runner starts each selected
 mechanism from scratch with the same horizon $T$ and with pattern length
@@ -216,30 +258,34 @@ $\ell=k$. The plotted value is
 
 $$
 E_k=\frac1R\sum_r\frac1D\sum_d
-\max_{k\le t\le T}\max_{s\in\{0,1\}^k}
+\max_{k\le t\le T}\max_{s\in\mathcal X^k}
 |e_{r,d,t,s}|.
 $$
 
-Here $D=1$ in single-dataset mode and `N_DATASETS` otherwise. The same fixed
-dataset (or generated collection of datasets) is reused at every value of
-$k$, while every `(k, dataset, trial, mechanism)` execution has its own
-reproducible random-number stream. Every mechanism run at a sweep point uses
-the full configured `RHO`; the privacy budget is not divided across sweep
-points. If the resulting releases were jointly deployed on the same people,
-their privacy losses would therefore need to be composed.
+Here $\mathcal X=\{0,1\}$ for binary data and is the ordered alphabet for
+categorical data. Also, $D=1$ in single-dataset mode and `N_DATASETS`
+otherwise. The same fixed dataset (or generated collection of datasets) is
+reused at every value of $k$, while every `(k, dataset, trial, mechanism)`
+execution has its own reproducible random-number stream. Every mechanism run at
+a sweep point uses the full configured `RHO`; the privacy budget is not divided
+across sweep points. If the resulting releases were jointly deployed on the
+same people, their privacy losses would therefore need to be composed.
 
-The two option lists independently control their figure families in this
-mode. The runner executes the deduplicated union of mechanisms named in
-`private_synopsis_plot_options` and `synthetic_dataset_plot_options`, while
-each figure shows only the mechanisms in its own list. `K` and `ELL_VALUES`
-remain the fixed-mode settings and do not choose the sweep points.
+For binary data, the two option lists independently control their figure
+families in this mode. The runner executes the deduplicated union of mechanisms
+named in `private_synopsis_plot_options` and `synthetic_dataset_plot_options`,
+while each figure shows only the mechanisms in its own list. Categorical modes
+instead run their one categorical mechanism. `K` and `ELL_VALUES` remain the
+fixed-mode settings and do not choose the sweep points.
 
-The implementation stores dense length-$k$ histograms, so peak memory and
-work grow exponentially with $k$. One all-length `int64` histogram collection
-alone uses approximately $8T(2^{k+1}-2)$ bytes, and several collections and
-temporary arrays are needed during a run. Each increment of $k$ therefore
-roughly doubles memory. Keep `K_SWEEP_VALUES` conservative and increase it
-gradually; reducing the horizon or number of trials does not remove this
+The implementation stores dense suffix histograms, so peak memory and work
+grow exponentially with $k$. For binary data, one all-length `int64`
+collection alone uses approximately $8T(2^{k+1}-2)$ bytes and each increment
+of $k$ roughly doubles it. Native categorical counts instead scale as
+$8T\sum_{\ell=1}^k d^\ell$, while the reduction also runs a binary mechanism at
+window $bk$ and horizon $bT$. Several collections and temporary arrays are
+needed in either case. Keep `K_SWEEP_VALUES` conservative and increase it
+gradually; reducing the horizon or number of trials does not remove the
 dominant per-run allocation. Sweep points run sequentially, so completed
 points do not retain their large mechanism arrays while the next point runs.
 
@@ -248,8 +294,9 @@ exponential mechanism enumerates feasible integer counts.
 
 ## Datasets
 
-Three input modes are built in. Additional sources can be supplied by a small
-translation adapter without changing `main.py`, the mechanisms, or metrics.
+Five input modes are built in: three binary modes and two categorical modes.
+Additional sources can be supplied by a small translation adapter without
+changing `main.py`, the mechanisms, or metrics.
 
 ### Generated demo data
 
@@ -285,8 +332,32 @@ The `N_DATASETS` panels are generated once and reused across all `N_TRIALS`
 algorithm trials. Each dataset-level error metric is computed separately, then
 the `N_DATASETS` metric values are averaged into one trial value. Multi-dataset
 mode is rejected for loaders that do not declare support for independent
-draws. The built-in SIPP and matrix loaders are fixed-file loaders; a custom
+draws. Both built-in demo loaders support independent draws. The built-in SIPP,
+matrix, and categorical-matrix loaders are fixed-file loaders; a custom
 bootstrap or resampling adapter can enable multi-dataset mode explicitly.
+
+### Generated categorical demo data
+
+```python
+DATASET_MODE = "categorical_demo"
+CATEGORICAL_DEMO_N_USERS = 2000
+CATEGORICAL_ALPHABET_SIZE = 4
+CATEGORICAL_DEMO_STAY_PROBABILITY = 0.90
+HORIZON = 20
+K = 3
+```
+
+This creates a reproducible categorical Markov panel with integer alphabet
+`0, ..., CATEGORICAL_ALPHABET_SIZE - 1`. Every user's initial category is
+uniform over that alphabet. At each later time it remains unchanged with
+probability `CATEGORICAL_DEMO_STAY_PROBABILITY`; otherwise it changes uniformly
+to a different category. The alphabet must contain at least two categories,
+and the stay probability must lie in `[0, 1]`.
+
+`HORIZON` and `MAX_USERS` have the same meanings as in binary modes. The exact
+generated panels are saved under `outputs/categorical_demo/datasets/`, and
+`MULTI_DATASET_MODE = True` requests `N_DATASETS` independent panels that are
+then averaged within each logical trial.
 
 ### 2021 SIPP data
 
@@ -333,11 +404,40 @@ particular, `DATASET_MODE = "matrix"` cannot be paired with `pu2021.csv`; use
 `DATASET_MODE = "sipp"` for that file. Matrix mode expects an already
 materialized array with one user per row and one time step per column.
 
+### Preprocessed categorical matrix
+
+```python
+DATASET_MODE = "categorical_matrix"
+DATASET_PATH = ROOT / "my_categorical_panel.csv"
+CATEGORICAL_ALPHABET = None
+```
+
+This mode accepts the same `.npy`, `.npz`, `.csv`, `.txt`, and `.tsv` formats as
+binary matrix mode. The file must contain a nonempty users-by-time matrix. With
+`CATEGORICAL_ALPHABET = None`, the loader infers an ordered alphabet in stable
+first-seen order from the panel remaining after `HORIZON` and `MAX_USERS` are
+applied. Text formats preserve every nonempty cell literally as a string,
+including labels such as `NA` and `001`; use a string-valued explicit alphabet
+with those formats. NumPy files retain their numeric or Unicode dtype.
+Object-dtype NumPy arrays are intentionally not unpickled; save string labels
+as a Unicode array or use a text format instead. Alternatively, provide an
+explicit ordered sequence, for example
+`("unemployed", "part_time", "full_time")`.
+An explicit alphabet fixes the encoding order, may include unobserved
+categories, and causes values outside that alphabet to be rejected.
+
+`CATEGORICAL_ALPHABET_SIZE` controls only `categorical_demo`; it is not used to
+infer a matrix alphabet. Common post-processing applies `HORIZON` first and a
+reproducible `MAX_USERS` subsample second. Like binary matrix mode,
+`categorical_matrix` represents one fixed file and therefore does not support
+built-in multi-dataset draws.
+
 ### Custom dataset translation layer
 
-All downstream mechanisms and metrics consume the same canonical contract: a
-nonempty binary NumPy matrix shaped as users by time steps. To add a raw data
-source, translate it to that representation in a separate module:
+Every translation returns a nonempty NumPy matrix shaped as users by time
+steps. `DatasetLoaderSpec.data_kind` determines whether the shared wrapper
+validates a binary or categorical domain. To add a raw binary source, translate
+it in a separate module:
 
 ```python
 # my_dataset.py
@@ -355,6 +455,7 @@ def translate(*, seed: int, horizon: int | None) -> np.ndarray:
 
 LOADER = DatasetLoaderSpec(
     load=translate,
+    data_kind="binary",
     supports_independent_draws=False,
     snapshot_loaded_data=False,
 )
@@ -369,33 +470,67 @@ DATASET_MODE = "my_dataset"  # Stable output-directory identifier.
 DATASET_LOADER = LOADER
 ```
 
+For a future categorical source, including a SIPP-like source with any mode
+name, declare the data kind and its ordered alphabet in the adapter rather than
+teaching `main.py` about that name:
+
+```python
+# my_categorical_dataset.py
+import numpy as np
+
+from data_loader import DatasetLoaderSpec
+
+
+ALPHABET = ("category_a", "category_b", "category_c")
+
+
+def translate(*, seed: int, horizon: int | None) -> np.ndarray:
+    panel = ...
+    return np.asarray(panel)
+
+
+LOADER = DatasetLoaderSpec(
+    load=translate,
+    data_kind="categorical",
+    alphabet=ALPHABET,
+    supports_independent_draws=False,
+    snapshot_loaded_data=False,
+)
+```
+
+Select it using any stable identifier, for example
+`DATASET_MODE = "my_categorical_dataset"`, and assign `DATASET_LOADER = LOADER`.
+The `data_kind="categorical"` metadata—not a prefix or hard-coded dataset
+name—routes it through the categorical algorithm and metrics.
+
 `DATASET_MODE` is normalized to lowercase and must be a single safe path
 component containing letters, numbers, underscores, or hyphens.
 
-The shared loader wrapper validates binary values and shape, converts to
-`uint8`, applies `HORIZON`, and performs the reproducible `MAX_USERS`
-subsample using a random stream separated from source generation. Set
-`supports_independent_draws=True` only when repeated seeds
-produce genuinely independent panels with the same shape. Set
-`snapshot_loaded_data=True` to save the translated panels under
-`outputs/<DATASET_MODE>/datasets/`. A bare translation callable is also
-accepted and defaults both capability flags to `False`; use
-`DatasetLoaderSpec` to enable either capability.
-
-These existing metrics are source-independent but intentionally binary. A raw
-categorical source must first define a binary translation to reuse them as-is;
-native categorical histograms require categorical metrics.
+The shared loader wrapper validates shape and values against the declared
+domain, applies `HORIZON`, and performs the reproducible `MAX_USERS` subsample
+using a random stream separated from source generation. Binary matrices are
+converted to `uint8`; categorical values retain their category labels. Set
+`supports_independent_draws=True` only when repeated seeds produce genuinely
+independent panels with the same shape. Set `snapshot_loaded_data=True` to save
+the translated panels under `outputs/<DATASET_MODE>/datasets/`. A bare
+translation callable is also accepted and remains a binary loader with both
+capability flags set to `False`; use `DatasetLoaderSpec` for categorical data
+or to enable either capability.
 
 ## Important configuration
 
 | Setting | Meaning |
 |---|---|
-| `DATASET_MODE` | Built-in loader name, or the stable output identifier for a custom loader |
-| `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` |
+| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
+| `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` with domain metadata |
+| `CATEGORICAL_DEMO_N_USERS` | Population generated by `categorical_demo` |
+| `CATEGORICAL_ALPHABET_SIZE` | Number of integer categories generated by `categorical_demo`; require at least 2 |
+| `CATEGORICAL_DEMO_STAY_PROBABILITY` | Probability that a categorical-demo user retains its preceding category; a change is uniform over the other categories |
+| `CATEGORICAL_ALPHABET` | Optional ordered alphabet for `categorical_matrix`; `None` infers stable first-seen order from the postprocessed panel |
 | `EXPERIMENT_MODE` | `fixed_k` for the existing query-length experiment or `k_sweep` for a from-scratch run at every configured $k$ |
-| `HORIZON` | Time steps to generate/use; SIPP is limited to 12, while demo can be longer |
-| `K` | Maximum suffix length and Bun et al. window size in `fixed_k` mode |
-| `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` automatically selects up to ten values around the $\log_2 n$ boundary, or provide a list whose values lie in $1,\ldots,T$ |
+| `HORIZON` | Original data time steps to generate/use; SIPP is limited to 12, while demo modes can be longer |
+| `K` | Maximum suffix length in original data steps; also the Bun et al. window size for binary `fixed_k` runs |
+| `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` selects up to ten values near the $\log_2 n$ boundary (scaled by categorical bit width), or provide values in $1,\ldots,T$ |
 | `ELL_VALUES` | Fixed-mode query lengths to evaluate; `None` means all $1,\ldots,k$ |
 | `RHO` | Total zCDP privacy budget |
 | `BETA` | Failure probability used in the padding bound |
@@ -403,15 +538,16 @@ native categorical histograms require categorical metrics.
 | `N_TRIALS` | Independent repetitions |
 | `MULTI_DATASET_MODE` | `False` uses one fixed dataset; `True` averages each trial over independent panels from a capable loader |
 | `N_DATASETS` | Number of panels averaged inside each trial when multi-dataset mode is enabled |
-| `PADDING_RULE` | `corrected`, `bun-original`, or `fixed` |
+| `PADDING_RULE` | `corrected`, `bun-original`, or `fixed`; used only by the binary Bun baseline |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
-| `private_synopsis_plot_options` | Ordered algorithms for private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
-| `synthetic_dataset_plot_options` | Ordered algorithms for synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
+| `private_synopsis_plot_options` | Ordered algorithms for binary private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
+| `synthetic_dataset_plot_options` | Ordered algorithms for binary synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
 | `MAX_USERS` | Optional reproducible user subsample |
 | `EVALUATE_AVERAGE_TRIALS_REST_MAX` | Enable average over trials after maximizing over times and strings |
 | `EVALUATE_TRIAL_VARIABILITY` | Enable strip and violin plots for both per-trial error statistics described below |
 | `PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE` | Vertical scale for private synopsis figures; `False` is linear and `True` is log |
 | `PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE` | Vertical scale for private synthetic dataset figures; `False` is linear and `True` is log |
+| `CATEGORICAL_PLOTS_USE_LOG_SCALE` | Vertical scale for categorical mechanism figures; `False` is linear and `True` is log |
 | `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of worst-string error across trials |
 | `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
 | `COMBINED_TIME_VARIABILITY_ELL_VALUES` | Two lengths compared by across-trial mean curves in an additional single-axis time figure; `None` chooses approximately $k/2$ and $k$ |
@@ -419,9 +555,11 @@ native categorical histograms require categorical metrics.
 | `COMBINED_TIME_SYMLOG_LINTHRESH` | Boundary of the combined figure's linear symlog region; default `0.25` |
 | `COMBINED_TIME_SYMLOG_LINSCALE` | Relative visual size of that linear region; default `2.0` |
 
-List order determines legend order. An empty list disables that figure family,
-but at least one of the two algorithm lists must be nonempty. Unknown entries
-and duplicates are rejected before data is loaded. When
+For binary runs, list order determines legend order. An empty list disables
+that figure family, but at least one of the two algorithm lists must be
+nonempty. Categorical runs ignore both binary algorithm lists and always plot
+the categorical mechanism using `CATEGORICAL_PLOTS_USE_LOG_SCALE`. Unknown
+entries and duplicates are rejected before data is loaded. When
 `our_private_synopsis` is selected, mechanisms that support every configured
 length retain all of those lengths. The green Sparse private synopsis (ours)
 series has points only at its processed lengths—powers of two and, when needed,
@@ -452,21 +590,30 @@ uses `outputs/demo/k_sweep/`, and a multi-dataset demo run uses
 `outputs/demo/multi_dataset/k_sweep/`. Its `csv/`, `private_synopsis/`, and
 `private_synthetic_data/` directories live beneath that dedicated subtree.
 
-The fixed-mode padding figure remains directly under the evaluation folder,
-and CSV files remain in its `csv/` folder. Every multi-dataset figure footer
-reports the number of datasets averaged per trial in addition to $k$, $T$,
-$n$, the number of trials, $\rho$, and $\beta$.
+Categorical figures reuse the `private_synthetic_data/` directory and have the
+`categorical_private_synthetic_data` filename suffix. They contain the
+categorical mechanism's single series rather than one of the configurable
+binary comparison families.
+
+For binary runs, the fixed-mode padding figure remains directly under the
+evaluation folder. Categorical runs omit that figure and its padding CSV. All
+other CSV files remain in the run's `csv/` folder. Every multi-dataset figure
+footer reports the number of datasets averaged per trial in addition to $k$,
+$T$, $n$, the number of trials, and $\rho$. Binary figures also report $\beta$;
+categorical figures report the alphabet size $d$.
 At the start of a valid run, old `error_*.png` files in the active mode's two
 figure folders are removed so query-length-dependent filenames cannot
 accumulate across configurations. Padding figures, CSVs, and unrelated files
 are not removed. Dataset snapshots are the exception when the configured
 loader enables them: old
 `outputs/<mode>/datasets/dataset_*.csv` files are replaced as described above.
-Every error metric produces up to two separate figures. In the filenames below,
-`<figure-folder>` is `private_synopsis` or `private_synthetic_data`, and
-`<comparison>` is respectively `ours_vs_private_synopsis` or
-`ours_vs_private_synthetic_data`. Each figure contains the algorithms selected
-in its corresponding configuration list, so a figure may contain three modes.
+For binary runs, every error metric produces up to two separate figures. In the
+filenames below, `<figure-folder>` is `private_synopsis` or
+`private_synthetic_data`, and `<comparison>` is respectively
+`ours_vs_private_synopsis` or `ours_vs_private_synthetic_data`. Each binary
+figure contains the algorithms selected in its corresponding configuration
+list, so a figure may contain three modes. Categorical runs substitute the
+categorical filename suffix and one mechanism.
 For fixed-mode plots, the title gives the within-trial aggregation formula and
 the y-axis gives a short verbal description; the outer average over trials is
 intentionally omitted from that formula label. The sweep title instead shows
@@ -480,7 +627,7 @@ The dedicated `k_sweep/` subtree contains these sweep-specific outputs:
 | `csv/error_by_k_trials.csv` | Per-trial, per-$k$ worst-time/worst-pattern errors before averaging over trials |
 | `csv/error_by_k_summary.csv` | Mean sweep error and supporting summary fields by mechanism and $k$ |
 | `csv/mechanism_tracking.csv` | Per-$k$, per-dataset runtime, success status, padding, and operation counters |
-| `csv/privacy_summary.csv` | Per-run privacy parameters for each mechanism and $k$ |
+| `csv/privacy_summary.csv` | Per-run privacy parameters for each mechanism and $k$; categorical rows include the internal $bk$ window and $bT$ horizon |
 
 These filenames are separate from the fixed-mode length CSVs, and the
 dedicated subtree prevents the identically named tracking and privacy files
@@ -490,7 +637,7 @@ existing `fixed_k` experiment:
 | File | Contents |
 |---|---|
 | `datasets/dataset_<number>.csv` | Exact translated panel when the loader enables snapshots |
-| `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins |
+| `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins (binary runs only) |
 | `<figure-folder>/error_average_trials_rest_max_vs_string_length_<comparison>.png` | Mean across trials after maximizing within each trial over times and strings |
 | `<figure-folder>/error_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's maximum over times and strings |
 | `<figure-folder>/error_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's maximum over times and strings |
@@ -498,13 +645,13 @@ existing `fixed_k` experiment:
 | `<figure-folder>/error_average_time_max_string_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's time-average after maximizing over strings |
 | `<figure-folder>/error_max_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin of the worst-string error at every time for one selected string length |
 | `<figure-folder>/error_average_trials_max_string_combined_vs_time_<comparison>.png` | Across-trial mean curve for every mechanism-length combination in `COMBINED_TIME_VARIABILITY_ELL_VALUES` |
-| `csv/padding_results.csv` | Per-bin and total padding calculations |
+| `csv/padding_results.csv` | Per-bin and total padding calculations (binary runs only) |
 | `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
 | `csv/error_max_string_by_time_trials.csv` | Per-trial worst-string error at each time for all individual and combined-figure lengths |
 | `csv/mechanism_tracking.csv` | Per-dataset runtime, failures, whole-trial validity, padding, and operation counters |
-| `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters |
+| `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters; categorical rows include the internal $bk$ window and $bT$ horizon |
 
 Let
 
@@ -521,6 +668,8 @@ $$
 \begin{cases}
 \widehat C_{r,d,t,s}/n,
   & \text{Algorithm 1},\\
+\widehat C^{\mathrm{cat}}_{r,d,t,s}/n,
+  & \text{categorical mechanism},\\
 \widetilde C_{r,d,t,s}/n,
   & \text{Sparse private synopsis (ours)},\\
 p_{r,d,t,s}/n,
@@ -531,14 +680,17 @@ p_{r,d,t,s}/n,
 $$
 
 Thus every curve in these figures uses the same original-population
-denominator. Padding-included and padding-subtracted estimates need not be
-valid proportions, so their errors are not bounded by $1$. Selecting
+denominator. The categorical count ranges over the $d^\ell$ native categorical
+patterns after decoding. Padding-included and padding-subtracted estimates need
+not be valid proportions, so their errors are not bounded by $1$. Selecting
 `RAW_BASELINE_ESTIMAND = "paper-proportion"` instead uses
 $p_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it compares two valid
 proportions.
 
-Let $R$ be the number of successful logical trials and let $D$ be the effective
-dataset count: $D=1$ in single-dataset mode and `N_DATASETS` otherwise.
+Let $\mathcal X=\{0,1\}$ for binary data and let $\mathcal X$ be the ordered
+size-$d$ alphabet for categorical data. Let $R$ be the number of successful
+logical trials and let $D$ be the effective dataset count: $D=1$ in
+single-dataset mode and `N_DATASETS` otherwise.
 Every dataset-level metric is computed before the average over $d$; this order
 matters for maxima and absolute errors. Summary curves then average the $R$
 logical trial values, while strip and violin plots retain those $R$ values:
@@ -547,7 +699,7 @@ logical trial values, while strip and violin plots retain those $R$ values:
 
    $$
    E_\ell=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
+   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
    $$
 
    The summary curve averages these per-trial worst-case values. Its plot
@@ -558,14 +710,14 @@ logical trial values, while strip and violin plots retain those $R$ values:
 
    $$
    M_{r,\ell}=\frac1D\sum_d\max_{k\le t\le T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|
+   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|
    $$
 
    and
 
    $$
    A_{r,\ell}=\frac1D\sum_d\frac1{T-k+1}\sum_{t=k}^{T}
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
+   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
    $$
 
    The single dataset or generated collection of $D$ datasets is fixed across
@@ -603,7 +755,7 @@ logical trial values, while strip and violin plots retain those $R$ values:
 
    $$
    B_{r,t,\ell}=\frac1D\sum_d
-   \max_{s\in\{0,1\}^{\ell}}|e_{r,d,t,s}|.
+   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
    $$
 
    The x-axis is $t$, and each violin is the across-trial distribution of
@@ -626,14 +778,18 @@ logical trial values, while strip and violin plots retain those $R$ values:
    padding-inclusive errors remain visible. Its y-axis includes regular ticks
    throughout the linear region instead of placing values next to individual
    curves. These settings affect only this figure; the comparison-family scale
-   settings continue to control every other error plot. `None` chooses $k$ and
-   the available length closest to $k/2$; an explicit setting such as `[4, 16]`
-   overrides it. When Sparse private synopsis is enabled, both explicit lengths
-   must be processed by that mechanism. The existing individual violin figures
-   remain unchanged. The displayed time range is $t=k,\ldots,T$.
+   settings continue to control every other error plot. Categorical runs have
+   one mechanism and therefore one curve per selected length. `None` chooses
+   $k$ and the available length closest to $k/2$; an explicit setting such as
+   `[4, 16]` overrides it. When Sparse private synopsis is enabled, both
+   explicit lengths must be processed by that mechanism. The existing
+   individual violin figures remain unchanged. The displayed time range is
+   $t=k,\ldots,T$.
 
-All comparisons use the common range $t=k,\ldots,T$, because the Bun et al.
-implementation does not release comparable suffix histograms before $t=k$.
+All binary comparisons use the common range $t=k,\ldots,T$, because the Bun et
+al. implementation does not release comparable suffix histograms before
+$t=k$. Categorical metrics use the same range, so every requested suffix length
+is compared over one consistent set of release times.
 Every summary reports `normalized_error` and `n_scaled_error`, which is the
 same error multiplied by the original population $n$. The `estimator` column
 records the mode-specific formula above. For the shared plotted modes,
@@ -647,8 +803,9 @@ switch is `True`.
 ```text
 .
 |-- algorithms.py   # Count-space implementations of all three mechanisms
+|-- categorical_algorithms.py # Categorical-to-binary reduction and decoding
 |-- config.py       # Experiment and dataset settings
-|-- data_loader.py  # Generic adapter boundary plus demo, SIPP, and matrix loaders
+|-- data_loader.py  # Domain-aware adapter boundary and built-in loaders
 |-- main.py         # Experiment runner and plots
 |-- metrics.py      # Padding, configurable error, privacy, and tracking metrics
 |-- tests/           # Exact checks for every error aggregation
@@ -670,6 +827,9 @@ switch is `True`.
 - The privacy table describes one mechanism invocation. Dataset generation and
   repeated experimental invocations evaluate accuracy; they are not a combined
   release on one shared population and are not composed in that table.
+- A categorical invocation uses the unchanged configured `RHO` once. Its
+  privacy accounting is based on the expanded binary window $bk$ and horizon
+  $bT$, not on a composition of $b$ separately released mechanisms.
 - `bun-original` reproduces the padding expression attributed to Bun et al.;
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.

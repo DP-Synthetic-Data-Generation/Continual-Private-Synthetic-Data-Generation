@@ -2121,5 +2121,176 @@ class KSweepTests(unittest.TestCase):
         )
 
 
+class CategoricalFlowTests(unittest.TestCase):
+    @staticmethod
+    def loader(data):
+        return main.DatasetLoaderSpec(
+            load=lambda *, seed, horizon: data.copy(),
+            data_kind=main.CATEGORICAL_DATA_KIND,
+            alphabet=("a", "b", "c"),
+        )
+
+    @staticmethod
+    def modes() -> main.ExperimentModes:
+        return main.ExperimentModes(
+            ell_values=[1],
+            time_variability_ell_values=[],
+            enabled_definitions={
+                main.AVERAGE_TRIALS_REST_MAX: True,
+                main.TRIAL_VARIABILITY: False,
+                main.TIME_VARIABILITY: False,
+            },
+            compute_max_time_max_string=True,
+            compute_average_time_max_string=False,
+        )
+
+    def test_categorical_configuration_has_one_plot_family(self) -> None:
+        data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
+        loader = self.loader(data)
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(main.config, "private_synopsis_plot_options", "ignored"),
+            patch.object(main.config, "synthetic_dataset_plot_options", []),
+            patch.object(main.config, "RAW_BASELINE_ESTIMAND", "ignored"),
+            patch.object(main.config, "BETA", main.np.nan),
+        ):
+            main.validate_config()
+            comparisons = main.pairwise_comparisons()
+
+        self.assertEqual(len(comparisons), 1)
+        self.assertEqual(comparisons[0].key, main.CATEGORICAL_COMPARISON_KEY)
+        self.assertEqual(
+            comparisons[0].modes, (main.CATEGORICAL_EVALUATION_MODE,)
+        )
+
+    def test_categorical_core_runs_only_categorical_mechanism(self) -> None:
+        data = main.np.array(
+            [["a", "b"], ["b", "b"], ["c", "a"]],
+            dtype=object,
+        )
+        loader = self.loader(data)
+
+        def identity_result(data, alphabet, k, rho, rng):
+            del k, rho, rng
+            return {
+                "name": "Categorical continual mechanism",
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(main.config, "N_TRIALS", 2),
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(
+                main,
+                "run_categorical_algorithm",
+                side_effect=identity_result,
+            ) as categorical,
+            patch.object(main, "run_algorithm_1") as binary_ours,
+            patch.object(main, "run_algorithm_2") as bun,
+            patch.object(main, "run_our_private_synopsis") as synopsis,
+        ):
+            result = main._run_error_experiment_for_k(
+                data,
+                n_users=3,
+                horizon=2,
+                modes=self.modes(),
+                k=1,
+                seed_grid=main.mechanism_seed_grid(8, 2, 1),
+                evaluation_modes=(main.CATEGORICAL_EVALUATION_MODE,),
+                present_fixed_outputs=False,
+            )
+
+        self.assertEqual(categorical.call_count, 2)
+        binary_ours.assert_not_called()
+        bun.assert_not_called()
+        synopsis.assert_not_called()
+        self.assertEqual(set(result.error_by_length_trials["mode"]), {"categorical"})
+        self.assertTrue(
+            (result.error_by_length_trials["max_time_max_string_error"] == 0).all()
+        )
+        self.assertEqual(len(result.tracking), 2)
+        self.assertEqual(result.privacy.iloc[0]["alphabet_size"], 3)
+
+    def test_main_skips_binary_padding_for_categorical_fixed_k(self) -> None:
+        data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
+        datasets = [data]
+        loader = self.loader(data)
+        modes = self.modes()
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(main, "validate_config"),
+            patch.object(main, "configured_experiment_mode", return_value="fixed_k"),
+            patch.object(main, "get_datasets", return_value=(datasets, 2, 2)),
+            patch.object(main, "get_experiment_modes", return_value=modes),
+            patch.object(main, "save_dataset_snapshots"),
+            patch.object(main, "clear_error_figure_outputs"),
+            patch.object(main, "run_padding_experiment") as padding,
+            patch.object(main, "run_error_experiment") as run_error,
+            patch("builtins.print"),
+        ):
+            main.main()
+
+        padding.assert_not_called()
+        run_error.assert_called_once_with(datasets, 2, 2, modes)
+
+    def test_categorical_automatic_sweep_accounts_for_bit_width(self) -> None:
+        self.assertEqual(
+            main.automatic_k_sweep_values(50, 2000, bits_per_category=2),
+            tuple(range(1, 7)),
+        )
+        self.assertEqual(
+            main.automatic_k_sweep_values(50, 1024, bits_per_category=3),
+            (1, 2, 3, 4),
+        )
+
+    def test_categorical_k_sweep_runs_each_point(self) -> None:
+        data = main.np.array(
+            [["a", "b"], ["b", "c"], ["c", "a"]],
+            dtype=object,
+        )
+        loader = self.loader(data)
+
+        def identity_result(data, alphabet, k, rho, rng):
+            del k, rho, rng
+            return {
+                "name": "Categorical continual mechanism",
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(main.config, "N_TRIALS", 1),
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(
+                main,
+                "run_categorical_algorithm",
+                side_effect=identity_result,
+            ) as categorical,
+            patch.object(main, "csv_k_sweep_results"),
+            patch.object(main, "plot_error_by_k") as plot_error,
+        ):
+            result = main.run_k_sweep_experiment(
+                data,
+                n_users=3,
+                horizon=2,
+                k_values=(1, 2),
+            )
+
+        self.assertEqual(categorical.call_count, 2)
+        self.assertEqual(set(result.error_by_k_summary["mode"]), {"categorical"})
+        self.assertEqual(set(result.error_by_k_summary["k"]), {1, 2})
+        self.assertTrue((result.error_by_k_summary["normalized_error"] == 0).all())
+        self.assertEqual(plot_error.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

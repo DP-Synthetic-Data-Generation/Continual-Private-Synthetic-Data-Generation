@@ -38,6 +38,14 @@ _DEFAULT_FALLBACK = object()
 _RESERVED_BINARY_ARGUMENTS = frozenset({"data", "k", "rho", "rng"})
 
 
+class CategoricalHistograms(dict[int, np.ndarray]):
+    """Suffix histograms carrying the category order used for their bins."""
+
+    def __init__(self, alphabet: tuple[Hashable, ...]) -> None:
+        super().__init__()
+        self.alphabet = alphabet
+
+
 def _validate_alphabet(
     alphabet: Sequence[Hashable],
 ) -> tuple[tuple[Hashable, ...], dict[Hashable, int]]:
@@ -79,6 +87,52 @@ def _validate_categorical_matrix(
                 f"data contains a category outside the alphabet at {index}"
             ) from error
     return matrix, codes
+
+
+def categorical_suffix_histograms(
+    data: np.ndarray,
+    alphabet: Sequence[Hashable],
+    max_length: int,
+) -> CategoricalHistograms:
+    """Return categorical suffix counts in stable base-``d`` bin order.
+
+    The position of a category in the ordered ``alphabet`` is its base-``d``
+    digit.  Consequently, a suffix with category codes
+    ``(c_1, ..., c_ell)`` is stored in bin
+    ``c_1 * d**(ell - 1) + ... + c_ell``.  This is the lexicographic order of
+    :func:`itertools.product` over ``alphabet`` and gives every length-``ell``
+    histogram exactly ``d**ell`` bins, including bins with zero observations.
+    Rows before a suffix's first valid release are all zero, matching the
+    binary :func:`algorithms.suffix_histograms` convention.
+    """
+
+    categories, category_to_code = _validate_alphabet(alphabet)
+    _, codes = _validate_categorical_matrix(data, category_to_code)
+    _, horizon = codes.shape
+    if (
+        isinstance(max_length, (bool, np.bool_))
+        or not isinstance(max_length, Integral)
+        or not 1 <= max_length <= horizon
+    ):
+        raise ValueError("max_length must be an integer in [1, horizon]")
+
+    max_length = int(max_length)
+    alphabet_size = len(categories)
+    histograms = CategoricalHistograms(categories)
+    for ell in range(1, max_length + 1):
+        number_of_bins = alphabet_size**ell
+        values = np.zeros((horizon, number_of_bins), dtype=np.int64)
+        for time_index in range(ell - 1, horizon):
+            suffix_codes = np.zeros(codes.shape[0], dtype=np.int64)
+            for column in range(time_index - ell + 1, time_index + 1):
+                suffix_codes *= alphabet_size
+                suffix_codes += codes[:, column]
+            values[time_index] = np.bincount(
+                suffix_codes,
+                minlength=number_of_bins,
+            )
+        histograms[ell] = values
+    return histograms
 
 
 def _encode_codes(codes: np.ndarray, bits_per_category: int) -> np.ndarray:

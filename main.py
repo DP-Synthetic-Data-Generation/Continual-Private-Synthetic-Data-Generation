@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 from numbers import Integral, Real
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -20,16 +21,24 @@ from algorithms import (
     run_our_private_synopsis,
     suffix_histograms,
 )
+from categorical_algorithms import (
+    categorical_suffix_histograms,
+    run_categorical_algorithm,
+)
 from data_loader import (
+    CATEGORICAL_DATA_KIND,
     DatasetLoaderSpec,
     configured_dataset_loader,
     load_with_dataset_loader,
+    resolve_categorical_alphabet,
 )
 from metrics import (
     AVERAGE_TRIALS_REST_MAX,
     TIME_VARIABILITY,
     TRIAL_VARIABILITY,
     average_error_rows_across_datasets,
+    categorical_privacy_table,
+    evaluate_categorical_error_metrics,
     evaluate_error_metrics,
     padding_per_bin,
     padding_table,
@@ -61,6 +70,8 @@ SYNTHETIC_DATASET_OPTION_MODES = {
     "bun_et_al_debiased": "bun-debiased",
     "algorithm_1_ours": "ours",
 }
+CATEGORICAL_EVALUATION_MODE = "categorical"
+CATEGORICAL_COMPARISON_KEY = "categorical_private_synthetic_data"
 
 # The normalized-count padding-inclusive baseline shares the left axis with
 # ours. Only the optional paper-proportion estimand needs a separate scale.
@@ -71,6 +82,7 @@ FIXED_K_MODE = "fixed_k"
 K_SWEEP_MODE = "k_sweep"
 VALID_EXPERIMENT_MODES = frozenset({FIXED_K_MODE, K_SWEEP_MODE})
 DEFAULT_K_SWEEP_POINT_COUNT = 10
+_ACTIVE_CATEGORICAL_ALPHABET: tuple[object, ...] | None = None
 
 
 def configured_experiment_mode() -> str:
@@ -116,8 +128,9 @@ def _normalize_k_sweep_values(
 def automatic_k_sweep_values(
     horizon: int,
     n_users: int,
+    bits_per_category: int = 1,
 ) -> tuple[int, ...]:
-    """Choose up to ten values spanning the log2(n) boundary."""
+    """Choose up to ten values spanning the encoded log2(n) boundary."""
 
     for name, value in (("horizon", horizon), ("n_users", n_users)):
         if (
@@ -126,10 +139,21 @@ def automatic_k_sweep_values(
             or value <= 0
         ):
             raise ValueError(f"{name} must be a positive integer")
+    if (
+        isinstance(bits_per_category, (bool, np.bool_))
+        or not isinstance(bits_per_category, Integral)
+        or bits_per_category <= 0
+    ):
+        raise ValueError("bits_per_category must be a positive integer")
 
     # For positive integer n, (n - 1).bit_length() is ceil(log2(n)).
     log2_n_ceiling = (int(n_users) - 1).bit_length()
-    last_k = min(int(horizon), max(1, log2_n_ceiling + 1))
+    encoded_boundary = log2_n_ceiling + 1
+    bit_width = int(bits_per_category)
+    last_k = min(
+        int(horizon),
+        max(1, (encoded_boundary + bit_width - 1) // bit_width),
+    )
     first_k = max(1, last_k - DEFAULT_K_SWEEP_POINT_COUNT + 1)
     return tuple(range(first_k, last_k + 1))
 
@@ -137,6 +161,7 @@ def automatic_k_sweep_values(
 def configured_k_sweep_values(
     horizon: int | None = None,
     n_users: int | None = None,
+    bits_per_category: int = 1,
 ) -> tuple[int, ...] | None:
     """Resolve configured or automatic sweep values in plotting order."""
 
@@ -148,7 +173,11 @@ def configured_k_sweep_values(
             raise ValueError(
                 "Automatic K_SWEEP_VALUES requires horizon and n_users"
             )
-        return automatic_k_sweep_values(horizon, n_users)
+        return automatic_k_sweep_values(
+            horizon,
+            n_users,
+            bits_per_category,
+        )
     if not isinstance(values, list) or not values:
         raise ValueError("K_SWEEP_VALUES must be None or a nonempty list")
     return _normalize_k_sweep_values(
@@ -168,6 +197,52 @@ def get_dataset_loader() -> DatasetLoaderSpec:
     """Return the configured dataset translation boundary."""
 
     return configured_dataset_loader(config)
+
+
+def configured_data_kind() -> str:
+    """Return the explicit data domain declared by the configured loader."""
+
+    return get_dataset_loader().data_kind
+
+
+def is_categorical_experiment() -> bool:
+    """Return whether orchestration should use the categorical mechanism."""
+
+    return configured_data_kind() == CATEGORICAL_DATA_KIND
+
+
+def categorical_bits_per_category(
+    datasets: list[np.ndarray] | np.ndarray,
+) -> int:
+    """Return the bit width used by the configured categorical reduction."""
+
+    alphabet = resolve_experiment_alphabet(datasets)
+    return (len(alphabet) - 1).bit_length()
+
+
+def resolve_experiment_alphabet(
+    datasets: list[np.ndarray] | np.ndarray,
+) -> tuple[object, ...]:
+    """Resolve and retain categorical metadata for this process's run."""
+
+    global _ACTIVE_CATEGORICAL_ALPHABET
+    collection = [datasets] if isinstance(datasets, np.ndarray) else datasets
+    alphabet = tuple(
+        resolve_categorical_alphabet(get_dataset_loader(), collection)
+    )
+    _ACTIVE_CATEGORICAL_ALPHABET = alphabet
+    return alphabet
+
+
+def active_categorical_alphabet() -> tuple[object, ...] | None:
+    """Return exact runtime metadata, falling back to a declared alphabet."""
+
+    if not is_categorical_experiment():
+        return None
+    alphabet = get_dataset_loader().alphabet
+    if alphabet is not None:
+        return tuple(alphabet)
+    return _ACTIVE_CATEGORICAL_ALPHABET
 
 
 def dataset_generation_seeds(
@@ -338,7 +413,7 @@ class PairwiseComparison:
 
 def algorithm_color(label: str) -> str:
     """Return a stable color for each mechanism across all figures."""
-    if label.startswith("Algorithm 1"):
+    if label.startswith(("Algorithm 1", "Categorical continual mechanism")):
         return OUR_COLOR
     if label == "Sparse private synopsis (ours)":
         return OUR_PRIVATE_SYNOPSIS_COLOR
@@ -375,6 +450,16 @@ def _configured_modes(
 
 def pairwise_comparisons() -> tuple[PairwiseComparison, ...]:
     """Return the configured private-output figure families."""
+    if is_categorical_experiment():
+        return (
+            PairwiseComparison(
+                key=CATEGORICAL_COMPARISON_KEY,
+                modes=(CATEGORICAL_EVALUATION_MODE,),
+                caption="Categorical private synthetic dataset",
+                use_log_scale=config.CATEGORICAL_PLOTS_USE_LOG_SCALE,
+            ),
+        )
+
     raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
     synthetic_caption = (
         "Private synthetic dataset comparison"
@@ -493,6 +578,8 @@ def comparison_output_dir(comparison: PairwiseComparison) -> Path:
     if comparison.key == "ours_vs_private_synopsis":
         return config.PRIVATE_SYNOPSIS_OUTPUT_DIR
     if comparison.key == "ours_vs_private_synthetic_data":
+        return config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
+    if comparison.key == CATEGORICAL_COMPARISON_KEY:
         return config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
     raise ValueError(f"Unknown comparison key: {comparison.key}")
 
@@ -734,6 +821,15 @@ def parameter_text(k: int, horizon: int, n_users: int) -> str:
         if config.MULTI_DATASET_MODE
         else ""
     )
+    if is_categorical_experiment():
+        alphabet = active_categorical_alphabet()
+        alphabet_text = (
+            f", d={len(alphabet)}" if alphabet is not None else ", d=inferred"
+        )
+        return (
+            f"k={k}, T={horizon}, n={n_users}, trials={config.N_TRIALS}, "
+            f"rho={config.RHO:g}{alphabet_text}{dataset_text}"
+        )
     return (
         f"k={k}, T={horizon}, n={n_users}, trials={config.N_TRIALS}, "
         f"rho={config.RHO:g}, beta={config.BETA:g}{dataset_text}"
@@ -751,6 +847,16 @@ def k_sweep_parameter_text(
         else ""
     )
     values_text = ",".join(str(k) for k in k_values)
+    if is_categorical_experiment():
+        alphabet = active_categorical_alphabet()
+        alphabet_text = (
+            f", d={len(alphabet)}" if alphabet is not None else ", d=inferred"
+        )
+        return (
+            f"k values={values_text}, T={horizon}, n={n_users}, "
+            f"trials={config.N_TRIALS}, rho per run={config.RHO:g}"
+            f"{alphabet_text}{dataset_text}"
+        )
     return (
         f"k values={values_text}, T={horizon}, n={n_users}, "
         f"trials={config.N_TRIALS}, rho per run={config.RHO:g}, "
@@ -768,6 +874,11 @@ def add_parameters(
     result["n"] = n_users
     result["rho"] = config.RHO
     result["beta"] = config.BETA
+    result["data_kind"] = configured_data_kind()
+    alphabet = active_categorical_alphabet()
+    if alphabet is not None:
+        result["alphabet_size"] = len(alphabet)
+        result["bits_per_category"] = (len(alphabet) - 1).bit_length()
     result["multi_dataset_mode"] = config.MULTI_DATASET_MODE
     result["datasets_per_trial"] = configured_dataset_count()
     return result
@@ -783,6 +894,11 @@ def add_k_sweep_parameters(
     result["n"] = n_users
     result["rho_per_mechanism_run"] = config.RHO
     result["beta"] = config.BETA
+    result["data_kind"] = configured_data_kind()
+    alphabet = active_categorical_alphabet()
+    if alphabet is not None:
+        result["alphabet_size"] = len(alphabet)
+        result["bits_per_category"] = (len(alphabet) - 1).bit_length()
     result["multi_dataset_mode"] = config.MULTI_DATASET_MODE
     result["datasets_per_trial"] = configured_dataset_count()
     return result
@@ -997,7 +1113,8 @@ def time_variability_available_lengths(k: int) -> tuple[list[int], bool]:
     """Return lengths available to every configured time-plot mechanism."""
 
     synopsis_is_plotted = (
-        "our_private_synopsis" in config.private_synopsis_plot_options
+        not is_categorical_experiment()
+        and "our_private_synopsis" in config.private_synopsis_plot_options
     )
     available = (
         list(private_synopsis_processed_lengths(k))
@@ -1634,28 +1751,33 @@ def _validate_plot_options(
         raise ValueError(f"{setting} must not contain duplicates")
 
 
-def validate_config():
+def validate_config() -> None:
     experiment_mode = configured_experiment_mode()
     dataset_loader = get_dataset_loader()
+    categorical = dataset_loader.data_kind == CATEGORICAL_DATA_KIND
     if experiment_mode == K_SWEEP_MODE:
         configured_k_sweep_values()
-    _validate_plot_options(
-        "private_synopsis_plot_options",
-        set(PRIVATE_SYNOPSIS_OPTION_MODES),
-    )
-    _validate_plot_options(
-        "synthetic_dataset_plot_options",
-        set(SYNTHETIC_DATASET_OPTION_MODES),
-    )
-    if not (
-        config.private_synopsis_plot_options
-        or config.synthetic_dataset_plot_options
-    ):
-        raise ValueError("Enable at least one algorithm plot option")
-    for scale_setting in (
-        "PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE",
-        "PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE",
-    ):
+    if categorical:
+        scale_settings = ("CATEGORICAL_PLOTS_USE_LOG_SCALE",)
+    else:
+        _validate_plot_options(
+            "private_synopsis_plot_options",
+            set(PRIVATE_SYNOPSIS_OPTION_MODES),
+        )
+        _validate_plot_options(
+            "synthetic_dataset_plot_options",
+            set(SYNTHETIC_DATASET_OPTION_MODES),
+        )
+        if not (
+            config.private_synopsis_plot_options
+            or config.synthetic_dataset_plot_options
+        ):
+            raise ValueError("Enable at least one algorithm plot option")
+        scale_settings = (
+            "PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE",
+            "PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE",
+        )
+    for scale_setting in scale_settings:
         if not isinstance(getattr(config, scale_setting), (bool, np.bool_)):
             raise ValueError(f"{scale_setting} must be boolean")
     if (
@@ -1688,8 +1810,11 @@ def validate_config():
     if not np.isfinite(config.RHO) or config.RHO <= 0:
         raise ValueError("RHO must be positive and finite")
     if (
-        not np.isfinite(config.BETA)
-        or not 0 < config.BETA < 1
+        not categorical
+        and (
+            not np.isfinite(config.BETA)
+            or not 0 < config.BETA < 1
+        )
     ):
         raise ValueError("BETA must lie in (0, 1)")
     if (
@@ -1698,8 +1823,11 @@ def validate_config():
     ):
         raise ValueError("DELTA must lie in (0, 1)")
     if (
-        not isinstance(config.RAW_BASELINE_ESTIMAND, str)
-        or config.RAW_BASELINE_ESTIMAND not in RAW_BASELINE_MODES
+        not categorical
+        and (
+            not isinstance(config.RAW_BASELINE_ESTIMAND, str)
+            or config.RAW_BASELINE_ESTIMAND not in RAW_BASELINE_MODES
+        )
     ):
         raise ValueError(
             "RAW_BASELINE_ESTIMAND must be 'normalized-count' or "
@@ -1707,18 +1835,175 @@ def validate_config():
         )
 
 
-def _run_error_experiment_for_k(
-    datasets: list[np.ndarray] | np.ndarray,
+def _assemble_error_experiment_result(
+    dataset_length_rows: list[dict[str, object]],
+    dataset_time_rows: list[dict[str, object]],
+    tracking_rows: list[dict[str, object]],
+    *,
+    dataset_count: int,
     n_users: int,
-    horizon: int,
+    modes: ExperimentModes,
+    privacy: pd.DataFrame,
+    failed_mode_trials: set[tuple[str, int]] | None = None,
+) -> ErrorExperimentResult:
+    """Apply shared dataset/trial aggregation to mechanism-level rows."""
+
+    error_by_length_rows = average_error_rows_across_datasets(
+        dataset_length_rows,
+        dataset_count,
+        excluded_mode_trials=failed_mode_trials,
+    )
+    error_by_time_rows = average_error_rows_across_datasets(
+        dataset_time_rows,
+        dataset_count,
+        excluded_mode_trials=failed_mode_trials,
+    )
+    error_by_length_trials = pd.DataFrame(error_by_length_rows)
+    error_by_time_trials = pd.DataFrame(error_by_time_rows)
+    summarize_max_error = bool(
+        modes.enabled_definitions.get(AVERAGE_TRIALS_REST_MAX, False)
+    )
+    summarize_variability = bool(
+        modes.enabled_definitions.get(TRIAL_VARIABILITY, False)
+    )
+    error_by_length_summary = (
+        summarize_error_by_length(
+            error_by_length_trials,
+            n_users,
+            summarize_max_error,
+        )
+        if not error_by_length_trials.empty
+        else pd.DataFrame()
+    )
+    trial_variability_summary = (
+        summarize_trial_variability(error_by_length_trials)
+        if summarize_variability
+        else pd.DataFrame()
+    )
+
+    tracking = pd.DataFrame(tracking_rows)
+    if not tracking.empty:
+        tracking_groups = tracking.groupby(
+            ["algorithm", "trial"], sort=False
+        )["succeeded"]
+        execution_counts = tracking_groups.transform("size")
+        if not bool((execution_counts == dataset_count).all()):
+            raise RuntimeError(
+                "Mechanism tracking is missing a dataset execution"
+            )
+        tracking["logical_trial_succeeded"] = (
+            tracking_groups.transform("all").astype(bool)
+        )
+        if "algorithm" in privacy.columns:
+            executed_algorithms = set(tracking["algorithm"].astype(str))
+            privacy = privacy.loc[
+                privacy["algorithm"].isin(executed_algorithms)
+            ].reset_index(drop=True)
+
+    return ErrorExperimentResult(
+        error_by_length_trials=error_by_length_trials,
+        error_by_time_trials=error_by_time_trials,
+        error_by_length_summary=error_by_length_summary,
+        trial_variability_summary=trial_variability_summary,
+        tracking=tracking,
+        privacy=privacy,
+    )
+
+
+def _present_fixed_error_experiment_result(
+    result: ErrorExperimentResult,
     modes: ExperimentModes,
     *,
     k: int,
-    seed_grid: list[list[tuple[np.random.SeedSequence, ...]]],
-    evaluation_modes: tuple[str, ...],
-    present_fixed_outputs: bool,
-) -> ErrorExperimentResult:
-    """Run fresh mechanism trials for one explicit k."""
+    horizon: int,
+    n_users: int,
+) -> None:
+    """Persist and plot the common fixed-k result schema."""
+
+    length_plot_settings = [
+        (
+            config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
+            AVERAGE_TRIALS_REST_MAX,
+            AVERAGE_TRIALS_REST_MAX_FORMULA,
+            config.AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE,
+        ),
+    ]
+    # Save diagnostics before plotting so an empty successful-trial set remains
+    # inspectable when plot coverage validation raises an actionable error.
+    csv_error_experiment_results(
+        n_users,
+        horizon,
+        result.error_by_length_trials,
+        result.error_by_time_trials,
+        result.error_by_length_summary,
+        result.trial_variability_summary,
+        result.tracking,
+        result.privacy,
+    )
+    if any(enabled for enabled, *_ in length_plot_settings):
+        for comparison, comparison_summary in pairwise_comparison_frames(
+            result.error_by_length_summary
+        ):
+            for enabled, definition, title, filename in length_plot_settings:
+                if enabled:
+                    plot_error_by_length(
+                        comparison_summary,
+                        k,
+                        definition,
+                        title,
+                        comparison_filename(filename, comparison),
+                        horizon,
+                        n_users,
+                        comparison,
+                    )
+    if config.EVALUATE_TRIAL_VARIABILITY:
+        for comparison, comparison_trials in pairwise_comparison_frames(
+            result.error_by_length_trials
+        ):
+            for spec in trial_plot_specs():
+                pair_spec = comparison_trial_plot_spec(spec, comparison)
+                plot_trial_strip_chart(
+                    comparison_trials,
+                    k,
+                    horizon,
+                    n_users,
+                    pair_spec,
+                    comparison,
+                )
+                plot_trial_violin(
+                    comparison_trials,
+                    k,
+                    horizon,
+                    n_users,
+                    x_column="ell",
+                    value_column=spec.value_column,
+                    x_label=r"String length $\ell$",
+                    y_label=spec.y_label,
+                    title=pair_spec.violin_title,
+                    filename=pair_spec.violin_filename,
+                    comparison=comparison,
+                )
+    if config.EVALUATE_TIME_VARIABILITY:
+        plot_time_variability_outputs(
+            result.error_by_time_trials,
+            modes,
+            k,
+            horizon,
+            n_users,
+        )
+    print_error_experiment_results(
+        result.error_by_length_summary,
+        result.privacy,
+        length_plot_settings,
+    )
+
+
+def _validated_dataset_collection(
+    datasets: list[np.ndarray] | np.ndarray,
+    n_users: int,
+    horizon: int,
+) -> list[np.ndarray]:
+    """Normalize one experiment's panels and enforce their shared shape."""
 
     dataset_collection = (
         [datasets] if isinstance(datasets, np.ndarray) else list(datasets)
@@ -1738,6 +2023,143 @@ def _run_error_experiment_for_k(
                 f"Dataset {dataset} has shape {data.shape}; expected "
                 f"{expected_shape}"
             )
+    return dataset_collection
+
+
+def _run_categorical_error_experiment_for_k(
+    datasets: list[np.ndarray] | np.ndarray,
+    n_users: int,
+    horizon: int,
+    modes: ExperimentModes,
+    *,
+    k: int,
+    seed_grid: list[list[tuple[np.random.SeedSequence, ...]]],
+    evaluation_modes: tuple[str, ...],
+    present_fixed_outputs: bool,
+) -> ErrorExperimentResult:
+    """Run the categorical reduction and native categorical metrics."""
+
+    dataset_collection = _validated_dataset_collection(
+        datasets, n_users, horizon
+    )
+    if not 1 <= k <= horizon:
+        raise ValueError(f"k={k} must lie in [1, {horizon}]")
+    selected_modes = tuple(dict.fromkeys(evaluation_modes))
+    if selected_modes != (CATEGORICAL_EVALUATION_MODE,):
+        raise ValueError(
+            "Categorical evaluation_modes must contain only 'categorical'"
+        )
+
+    alphabet = resolve_experiment_alphabet(dataset_collection)
+    metric_options = modes.metric_options
+    dataset_length_rows: list[dict[str, object]] = []
+    dataset_time_rows: list[dict[str, object]] = []
+    tracking_rows: list[dict[str, object]] = []
+    dataset_count = len(dataset_collection)
+
+    for dataset, data in enumerate(dataset_collection):
+        true_counts = categorical_suffix_histograms(
+            data,
+            alphabet=alphabet,
+            max_length=k,
+        )
+        for trial in range(config.N_TRIALS):
+            categorical_seed = seed_grid[dataset][trial][0]
+            started = perf_counter()
+            categorical_result = run_categorical_algorithm(
+                data,
+                alphabet,
+                k,
+                config.RHO,
+                np.random.default_rng(categorical_seed),
+            )
+            categorical_result["runtime_seconds"] = perf_counter() - started
+            errors = evaluate_categorical_error_metrics(
+                categorical_result,
+                true_counts,
+                n_users,
+                k,
+                modes.ell_values,
+                trial,
+                time_ell_values=modes.evaluated_time_ell_values,
+                **metric_options,
+            )
+            dataset_length_rows.extend(
+                {**row, "dataset": dataset} for row in errors.by_length
+            )
+            dataset_time_rows.extend(
+                {**row, "dataset": dataset} for row in errors.by_time
+            )
+            tracking_rows.append(
+                {
+                    **tracking_record(categorical_result, trial),
+                    "dataset": dataset,
+                }
+            )
+
+            if dataset_count == 1:
+                print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
+            else:
+                print(
+                    f"Completed dataset {dataset + 1}/{dataset_count}, "
+                    f"trial {trial + 1}/{config.N_TRIALS}"
+                )
+
+    privacy = categorical_privacy_table(
+        k,
+        horizon,
+        config.RHO,
+        config.DELTA,
+        len(alphabet),
+    )
+    result = _assemble_error_experiment_result(
+        dataset_length_rows,
+        dataset_time_rows,
+        tracking_rows,
+        dataset_count=dataset_count,
+        n_users=n_users,
+        modes=modes,
+        privacy=privacy,
+    )
+    if present_fixed_outputs:
+        _present_fixed_error_experiment_result(
+            result,
+            modes,
+            k=k,
+            horizon=horizon,
+            n_users=n_users,
+        )
+    return result
+
+
+def _run_error_experiment_for_k(
+    datasets: list[np.ndarray] | np.ndarray,
+    n_users: int,
+    horizon: int,
+    modes: ExperimentModes,
+    *,
+    k: int,
+    seed_grid: list[list[tuple[np.random.SeedSequence, ...]]],
+    evaluation_modes: tuple[str, ...],
+    present_fixed_outputs: bool,
+) -> ErrorExperimentResult:
+    """Run fresh mechanism trials for one explicit k."""
+
+    if is_categorical_experiment():
+        return _run_categorical_error_experiment_for_k(
+            datasets,
+            n_users,
+            horizon,
+            modes,
+            k=k,
+            seed_grid=seed_grid,
+            evaluation_modes=evaluation_modes,
+            present_fixed_outputs=present_fixed_outputs,
+        )
+
+    dataset_collection = _validated_dataset_collection(
+        datasets, n_users, horizon
+    )
     if not 1 <= k <= horizon:
         raise ValueError(f"k={k} must lie in [1, {horizon}]")
 
@@ -1939,143 +2361,25 @@ def _run_error_experiment_for_k(
                 )
         del true_counts
 
-    error_by_length_rows = average_error_rows_across_datasets(
-        dataset_length_rows,
-        dataset_count,
-        excluded_mode_trials=failed_mode_trials,
-    )
-    error_by_time_rows = average_error_rows_across_datasets(
-        dataset_time_rows,
-        dataset_count,
-        excluded_mode_trials=failed_mode_trials,
-    )
-
-    error_by_length_trials = pd.DataFrame(error_by_length_rows)
-    error_by_time_trials = pd.DataFrame(error_by_time_rows)
-    summarize_max_error = bool(
-        modes.enabled_definitions.get(AVERAGE_TRIALS_REST_MAX, False)
-    )
-    summarize_variability = bool(
-        modes.enabled_definitions.get(TRIAL_VARIABILITY, False)
-    )
-    error_by_length_summary = (
-        summarize_error_by_length(
-            error_by_length_trials,
-            n_users,
-            summarize_max_error,
-        )
-        if not error_by_length_trials.empty
-        else pd.DataFrame()
-    )
-    trial_variability_summary = (
-        summarize_trial_variability(error_by_length_trials)
-        if summarize_variability
-        else pd.DataFrame()
-    )
-    tracking = pd.DataFrame(tracking_rows)
-    if not tracking.empty:
-        tracking_groups = tracking.groupby(
-            ["algorithm", "trial"], sort=False
-        )["succeeded"]
-        execution_counts = tracking_groups.transform("size")
-        if not bool((execution_counts == dataset_count).all()):
-            raise RuntimeError(
-                "Mechanism tracking is missing a dataset execution"
-            )
-        tracking["logical_trial_succeeded"] = (
-            tracking_groups.transform("all").astype(bool)
-        )
     privacy = privacy_table(k, horizon, config.RHO, config.DELTA)
-    if not tracking.empty and "algorithm" in privacy.columns:
-        executed_algorithms = set(tracking["algorithm"].astype(str))
-        privacy = privacy.loc[
-            privacy["algorithm"].isin(executed_algorithms)
-        ].reset_index(drop=True)
-
-    result = ErrorExperimentResult(
-        error_by_length_trials=error_by_length_trials,
-        error_by_time_trials=error_by_time_trials,
-        error_by_length_summary=error_by_length_summary,
-        trial_variability_summary=trial_variability_summary,
-        tracking=tracking,
+    result = _assemble_error_experiment_result(
+        dataset_length_rows,
+        dataset_time_rows,
+        tracking_rows,
+        dataset_count=dataset_count,
+        n_users=n_users,
+        modes=modes,
         privacy=privacy,
+        failed_mode_trials=failed_mode_trials,
     )
     if not present_fixed_outputs:
         return result
-
-    length_plot_settings = [
-        (
-            config.EVALUATE_AVERAGE_TRIALS_REST_MAX,
-            AVERAGE_TRIALS_REST_MAX,
-            AVERAGE_TRIALS_REST_MAX_FORMULA,
-            config.AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE,
-        ),
-    ]
-    # Persist trial/failure diagnostics even if a requested plotting mode has
-    # no successful runs and plotting must stop with an actionable error.
-    csv_error_experiment_results(
-        n_users,
-        horizon,
-        error_by_length_trials,
-        error_by_time_trials,
-        error_by_length_summary,
-        trial_variability_summary,
-        tracking,
-        privacy,
-    )
-    if any(enabled for enabled, *_ in length_plot_settings):
-        for comparison, comparison_summary in pairwise_comparison_frames(
-            error_by_length_summary
-        ):
-            for enabled, definition, title, filename in length_plot_settings:
-                if enabled:
-                    plot_error_by_length(
-                        comparison_summary,
-                        config.K,
-                        definition,
-                        title,
-                        comparison_filename(filename, comparison),
-                        horizon,
-                        n_users,
-                        comparison,
-                    )
-    if config.EVALUATE_TRIAL_VARIABILITY:
-        for comparison, comparison_trials in pairwise_comparison_frames(
-            error_by_length_trials
-        ):
-            for spec in trial_plot_specs():
-                pair_spec = comparison_trial_plot_spec(spec, comparison)
-                plot_trial_strip_chart(
-                    comparison_trials,
-                    config.K,
-                    horizon,
-                    n_users,
-                    pair_spec,
-                    comparison,
-                )
-                plot_trial_violin(
-                    comparison_trials,
-                    config.K,
-                    horizon,
-                    n_users,
-                    x_column="ell",
-                    value_column=spec.value_column,
-                    x_label=r"String length $\ell$",
-                    y_label=spec.y_label,
-                    title=pair_spec.violin_title,
-                    filename=pair_spec.violin_filename,
-                    comparison=comparison,
-                )
-    if config.EVALUATE_TIME_VARIABILITY:
-        plot_time_variability_outputs(
-            error_by_time_trials,
-            modes,
-            config.K,
-            horizon,
-            n_users,
-        )
-    print_error_experiment_results(
-        error_by_length_summary, privacy, length_plot_settings
+    _present_fixed_error_experiment_result(
+        result,
+        modes,
+        k=k,
+        horizon=horizon,
+        n_users=n_users,
     )
     return result
 
@@ -2086,9 +2390,18 @@ def run_error_experiment(
     horizon: int,
     modes: ExperimentModes,
 ) -> ErrorExperimentResult:
-    """Run and present the backward-compatible fixed-k experiment."""
+    """Run and present the configured fixed-k mechanism family."""
 
-    raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
+    if is_categorical_experiment():
+        evaluation_modes = (CATEGORICAL_EVALUATION_MODE,)
+    else:
+        raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
+        evaluation_modes = (
+            "ours",
+            "our-private-synopsis",
+            "bun-debiased",
+            raw_mode,
+        )
     return _run_error_experiment_for_k(
         datasets,
         n_users,
@@ -2100,12 +2413,7 @@ def run_error_experiment(
             config.N_TRIALS,
             configured_dataset_count(),
         ),
-        evaluation_modes=(
-            "ours",
-            "our-private-synopsis",
-            "bun-debiased",
-            raw_mode,
-        ),
+        evaluation_modes=evaluation_modes,
         present_fixed_outputs=True,
     )
 
@@ -2288,7 +2596,14 @@ def run_k_sweep_experiment(
     """Run every selected mechanism from scratch for each configured k."""
 
     if k_values is None:
-        k_values = configured_k_sweep_values(horizon, n_users)
+        if is_categorical_experiment():
+            k_values = configured_k_sweep_values(
+                horizon,
+                n_users,
+                categorical_bits_per_category(datasets),
+            )
+        else:
+            k_values = configured_k_sweep_values(horizon, n_users)
         assert k_values is not None
     else:
         if not isinstance(k_values, (list, tuple)):
@@ -2413,6 +2728,7 @@ def get_experiment_modes() -> ExperimentModes:
     )
     if (
         length_metrics_enabled
+        and not is_categorical_experiment()
         and "our_private_synopsis" in config.private_synopsis_plot_options
     ):
         processed = set(private_synopsis_processed_lengths(config.K))
@@ -2489,6 +2805,8 @@ def get_data(*, seed: int | None = None):
 def get_datasets() -> tuple[list[np.ndarray], int, int]:
     """Load the fixed dataset collection used by every algorithm trial."""
 
+    global _ACTIVE_CATEGORICAL_ALPHABET
+    _ACTIVE_CATEGORICAL_ALPHABET = None
     dataset_count = configured_dataset_count()
     seeds = dataset_generation_seeds(config.RANDOM_SEED, dataset_count)
     datasets: list[np.ndarray] = []
@@ -2507,6 +2825,10 @@ def get_datasets() -> tuple[list[np.ndarray], int, int]:
 
     if expected_shape is None:
         raise RuntimeError("No datasets were generated")
+    if is_categorical_experiment():
+        # Resolve once across the complete collection so inferred alphabets are
+        # stable even when independently generated panels omit a category.
+        resolve_experiment_alphabet(datasets)
     return datasets, expected_shape[0], expected_shape[1]
 
 
@@ -2521,7 +2843,14 @@ def main() -> None:
         k_values: tuple[int, ...] = ()
     else:
         modes = None
-        resolved_k_values = configured_k_sweep_values(horizon, n_users)
+        if is_categorical_experiment():
+            resolved_k_values = configured_k_sweep_values(
+                horizon,
+                n_users,
+                categorical_bits_per_category(datasets),
+            )
+        else:
+            resolved_k_values = configured_k_sweep_values(horizon, n_users)
         assert resolved_k_values is not None
         k_values = resolved_k_values
     save_dataset_snapshots(datasets)
@@ -2531,6 +2860,9 @@ def main() -> None:
         f"Dataset collection: {len(datasets)} x "
         f"({n_users:,} users x {horizon} time steps)"
     )
+    if is_categorical_experiment():
+        alphabet = resolve_experiment_alphabet(datasets)
+        print(f"Categorical alphabet ({len(alphabet)}): {alphabet}")
     if experiment_mode == FIXED_K_MODE:
         assert modes is not None
         enabled = [
@@ -2543,7 +2875,8 @@ def main() -> None:
             f"k={config.K}, ell={modes.ell_values}, rho={config.RHO}, "
             f"trials={config.N_TRIALS}, datasets/trial={len(datasets)}"
         )
-        run_padding_experiment(n_users, horizon)
+        if not is_categorical_experiment():
+            run_padding_experiment(n_users, horizon)
         run_error_experiment(datasets, n_users, horizon, modes)
     else:
         print(
