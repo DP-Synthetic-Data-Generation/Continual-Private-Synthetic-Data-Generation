@@ -468,6 +468,7 @@ def run_categorical_algorithm(
 
     return {
         "name": "Categorical continual mechanism",
+        "mechanism": "categorical",
         "synthetic_data": categorical_synthetic,
         "population_size": int(categorical_synthetic.shape[0]),
         "alphabet": categories,

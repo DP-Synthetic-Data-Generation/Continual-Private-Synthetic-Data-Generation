@@ -7,6 +7,17 @@ import main
 
 
 class OutputConfigurationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # These legacy figure-contract tests exercise the binary plot families
+        # regardless of the dataset selected for an actual local run.
+        binary_mode = patch.object(
+            main,
+            "is_categorical_experiment",
+            return_value=False,
+        )
+        binary_mode.start()
+        self.addCleanup(binary_mode.stop)
+
     def test_output_directory_is_scoped_by_dataset_mode(self) -> None:
         self.assertEqual(
             config.DATASET_OUTPUT_DIR,
@@ -471,6 +482,58 @@ class OutputConfigurationTests(unittest.TestCase):
                 self.assertEqual(labels, [algorithm])
                 self.assertNotIn("Mean across trials", labels)
 
+    def test_time_violin_caps_tick_labels_and_keeps_endpoints(self) -> None:
+        times = list(range(16, 117))
+        trials = main.pd.DataFrame(
+            {
+                "trial": [0] * len(times),
+                "algorithm": ["Algorithm 1 (ours)"] * len(times),
+                "mode": ["ours"] * len(times),
+                "ell": [4] * len(times),
+                "time": times,
+                "max_string_error": [0.25] * len(times),
+            }
+        )
+        comparison = main.PairwiseComparison(
+            key="ours_only",
+            modes=("ours",),
+            caption="Ours",
+            use_log_scale=False,
+        )
+        figure = Mock()
+        axis = Mock()
+
+        with (
+            patch.object(main.plt, "subplots", return_value=(figure, axis)),
+            patch.object(
+                main,
+                "comparison_output_dir",
+                return_value=Path("time-test-output"),
+            ),
+            patch.object(main.plt, "close"),
+        ):
+            main.plot_time_max_string_violin(
+                trials,
+                ell=4,
+                k=16,
+                horizon=116,
+                n_users=100,
+                comparison=comparison,
+            )
+
+        tick_values = axis.set_xticks.call_args.args[0]
+        self.assertEqual(len(tick_values), main.MAX_TIME_X_TICKS)
+        self.assertLessEqual(len(tick_values), 40)
+        self.assertEqual(tick_values[0], times[0])
+        self.assertEqual(tick_values[-1], times[-1])
+
+    def test_limited_x_ticks_leave_short_and_sparse_axes_unchanged(self) -> None:
+        values = [3, 8, 21, 55]
+
+        self.assertEqual(main.limited_x_tick_values(values, 20), values)
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            main.limited_x_tick_values(values, 0)
+
     def test_combined_time_plot_uses_four_distinct_trial_mean_curves(
         self,
     ) -> None:
@@ -673,6 +736,17 @@ class OutputConfigurationTests(unittest.TestCase):
 
 
 class MainValidationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Runtime config is intentionally user-editable. Keep binary validation
+        # tests independent from a locally selected categorical dataset.
+        binary_config = patch.multiple(
+            main.config,
+            DATASET_MODE="demo",
+            DATASET_LOADER=None,
+        )
+        binary_config.start()
+        self.addCleanup(binary_config.stop)
+
     def test_legacy_demo_snapshot_helper_delegates(self) -> None:
         datasets = [main.np.zeros((1, 1), dtype=main.np.uint8)]
         expected = (Path("dataset_1.csv"),)
@@ -1625,6 +1699,17 @@ class MainValidationTests(unittest.TestCase):
 
 
 class KSweepTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # K-sweep tests in this class cover the binary orchestration path; the
+        # categorical path has its own explicit test class below.
+        binary_config = patch.multiple(
+            main.config,
+            DATASET_MODE="demo",
+            DATASET_LOADER=None,
+        )
+        binary_config.start()
+        self.addCleanup(binary_config.stop)
+
     @staticmethod
     def seed_grid_states(seed_grid) -> tuple[tuple[int, ...], ...]:
         """Return a compact, comparable fingerprint for a seed grid."""
@@ -2153,7 +2238,7 @@ class CategoricalFlowTests(unittest.TestCase):
             patch.object(main.config, "private_synopsis_plot_options", "ignored"),
             patch.object(main.config, "synthetic_dataset_plot_options", []),
             patch.object(main.config, "RAW_BASELINE_ESTIMAND", "ignored"),
-            patch.object(main.config, "BETA", main.np.nan),
+            patch.object(main.config, "BETA", 0.05),
         ):
             main.validate_config()
             comparisons = main.pairwise_comparisons()
@@ -2161,10 +2246,44 @@ class CategoricalFlowTests(unittest.TestCase):
         self.assertEqual(len(comparisons), 1)
         self.assertEqual(comparisons[0].key, main.CATEGORICAL_COMPARISON_KEY)
         self.assertEqual(
-            comparisons[0].modes, (main.CATEGORICAL_EVALUATION_MODE,)
+            comparisons[0].modes, main.CATEGORICAL_EVALUATION_MODES
         )
 
-    def test_categorical_core_runs_only_categorical_mechanism(self) -> None:
+    def test_categorical_plot_data_keeps_both_mechanisms(self) -> None:
+        data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
+        loader = self.loader(data)
+        frame = main.pd.DataFrame(
+            [
+                {
+                    "algorithm": "Categorical continual mechanism",
+                    "mode": main.CATEGORICAL_EVALUATION_MODE,
+                },
+                {
+                    "algorithm": "Bun et al. through binary reduction",
+                    "mode": main.BUN_BLACKBOX_CATEGORICAL_MODE,
+                },
+            ]
+        )
+
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+        ):
+            [(comparison, selected)] = main.pairwise_comparison_frames(frame)
+
+        self.assertEqual(comparison.modes, main.CATEGORICAL_EVALUATION_MODES)
+        self.assertEqual(
+            tuple(selected["mode"]), main.CATEGORICAL_EVALUATION_MODES
+        )
+        self.assertEqual(
+            set(selected["algorithm"]),
+            {
+                "Categorical continual mechanism",
+                "Bun et al. through binary reduction",
+            },
+        )
+
+    def test_categorical_core_runs_both_categorical_mechanisms(self) -> None:
         data = main.np.array(
             [["a", "b"], ["b", "b"], ["c", "a"]],
             dtype=object,
@@ -2175,10 +2294,23 @@ class CategoricalFlowTests(unittest.TestCase):
             del k, rho, rng
             return {
                 "name": "Categorical continual mechanism",
+                "mechanism": main.CATEGORICAL_EVALUATION_MODE,
                 "synthetic_data": data.copy(),
                 "population_size": data.shape[0],
                 "alphabet": tuple(alphabet),
             }
+
+        def bun_identity_result(data, alphabet, k, rho, n_pad, rng):
+            del k, rho, n_pad, rng
+            return {
+                "name": "Bun et al. through binary reduction",
+                "mechanism": main.BUN_BLACKBOX_CATEGORICAL_MODE,
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
+        seed_grid = main.mechanism_seed_grid(8, 2, 1)
 
         with (
             patch.object(main.config, "DATASET_MODE", "future_source"),
@@ -2190,6 +2322,11 @@ class CategoricalFlowTests(unittest.TestCase):
                 "run_categorical_algorithm",
                 side_effect=identity_result,
             ) as categorical,
+            patch.object(
+                main,
+                "bun_blackbox_categorical",
+                side_effect=bun_identity_result,
+            ) as categorical_bun,
             patch.object(main, "run_algorithm_1") as binary_ours,
             patch.object(main, "run_algorithm_2") as bun,
             patch.object(main, "run_our_private_synopsis") as synopsis,
@@ -2200,21 +2337,63 @@ class CategoricalFlowTests(unittest.TestCase):
                 horizon=2,
                 modes=self.modes(),
                 k=1,
-                seed_grid=main.mechanism_seed_grid(8, 2, 1),
-                evaluation_modes=(main.CATEGORICAL_EVALUATION_MODE,),
+                seed_grid=seed_grid,
+                evaluation_modes=main.CATEGORICAL_EVALUATION_MODES,
                 present_fixed_outputs=False,
             )
 
         self.assertEqual(categorical.call_count, 2)
+        self.assertEqual(categorical_bun.call_count, 2)
         binary_ours.assert_not_called()
         bun.assert_not_called()
         synopsis.assert_not_called()
-        self.assertEqual(set(result.error_by_length_trials["mode"]), {"categorical"})
+        self.assertEqual(
+            set(result.error_by_length_trials["mode"]),
+            set(main.CATEGORICAL_EVALUATION_MODES),
+        )
+        self.assertEqual(
+            set(result.error_by_length_trials["mechanism"]),
+            set(main.CATEGORICAL_EVALUATION_MODES),
+        )
         self.assertTrue(
             (result.error_by_length_trials["max_time_max_string_error"] == 0).all()
         )
-        self.assertEqual(len(result.tracking), 2)
-        self.assertEqual(result.privacy.iloc[0]["alphabet_size"], 3)
+        self.assertEqual(len(result.tracking), 4)
+        self.assertEqual(
+            set(result.tracking["algorithm"]),
+            {
+                "Categorical continual mechanism",
+                "Bun et al. through binary reduction",
+            },
+        )
+        self.assertEqual(
+            set(result.tracking["mechanism"]),
+            set(main.CATEGORICAL_EVALUATION_MODES),
+        )
+        self.assertEqual(len(result.privacy), 2)
+        self.assertTrue((result.privacy["alphabet_size"] == 3).all())
+
+        for trial, (ours_call, bun_call) in enumerate(
+            zip(categorical.call_args_list, categorical_bun.call_args_list)
+        ):
+            self.assertIs(ours_call.args[0], data)
+            self.assertIs(bun_call.args[0], data)
+            self.assertEqual(tuple(ours_call.args[1]), ("a", "b", "c"))
+            self.assertEqual(tuple(bun_call.args[1]), ("a", "b", "c"))
+            self.assertEqual(ours_call.args[2:4], (1, main.config.RHO))
+            self.assertEqual(bun_call.args[2:4], (1, main.config.RHO))
+
+            actual_ours = ours_call.args[4].integers(0, 2**31, size=4)
+            actual_bun = bun_call.args[5].integers(0, 2**31, size=4)
+            expected_ours = main.np.random.default_rng(
+                seed_grid[0][trial][0]
+            ).integers(0, 2**31, size=4)
+            expected_bun = main.np.random.default_rng(
+                seed_grid[0][trial][1]
+            ).integers(0, 2**31, size=4)
+            main.np.testing.assert_array_equal(actual_ours, expected_ours)
+            main.np.testing.assert_array_equal(actual_bun, expected_bun)
+            self.assertFalse(main.np.array_equal(actual_ours, actual_bun))
 
     def test_main_skips_binary_padding_for_categorical_fixed_k(self) -> None:
         data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
@@ -2238,6 +2417,36 @@ class CategoricalFlowTests(unittest.TestCase):
 
         padding.assert_not_called()
         run_error.assert_called_once_with(datasets, 2, 2, modes)
+
+    def test_london_categorical_mode_selects_both_mechanisms(self) -> None:
+        data = main.np.array([[0, 1], [2, 3]], dtype=object)
+        modes = self.modes()
+        sentinel = object()
+
+        with (
+            patch.object(
+                main.config,
+                "DATASET_MODE",
+                "london_smartmeter_categorical",
+            ),
+            patch.object(main.config, "DATASET_LOADER", None),
+            patch.object(main.config, "K", 1),
+            patch.object(main.config, "N_TRIALS", 1),
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(
+                main,
+                "_run_error_experiment_for_k",
+                return_value=sentinel,
+            ) as core,
+        ):
+            self.assertTrue(main.is_categorical_experiment())
+            result = main.run_error_experiment(data, 2, 2, modes)
+
+        self.assertIs(result, sentinel)
+        self.assertEqual(
+            core.call_args.kwargs["evaluation_modes"],
+            main.CATEGORICAL_EVALUATION_MODES,
+        )
 
     def test_categorical_automatic_sweep_accounts_for_bit_width(self) -> None:
         self.assertEqual(
@@ -2265,6 +2474,16 @@ class CategoricalFlowTests(unittest.TestCase):
                 "alphabet": tuple(alphabet),
             }
 
+        def bun_identity_result(data, alphabet, k, rho, n_pad, rng):
+            del k, rho, n_pad, rng
+            return {
+                "name": "Bun et al. through binary reduction",
+                "mechanism": main.BUN_BLACKBOX_CATEGORICAL_MODE,
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
         with (
             patch.object(main.config, "DATASET_MODE", "future_source"),
             patch.object(main.config, "DATASET_LOADER", loader),
@@ -2275,6 +2494,11 @@ class CategoricalFlowTests(unittest.TestCase):
                 "run_categorical_algorithm",
                 side_effect=identity_result,
             ) as categorical,
+            patch.object(
+                main,
+                "bun_blackbox_categorical",
+                side_effect=bun_identity_result,
+            ) as categorical_bun,
             patch.object(main, "csv_k_sweep_results"),
             patch.object(main, "plot_error_by_k") as plot_error,
         ):
@@ -2286,7 +2510,11 @@ class CategoricalFlowTests(unittest.TestCase):
             )
 
         self.assertEqual(categorical.call_count, 2)
-        self.assertEqual(set(result.error_by_k_summary["mode"]), {"categorical"})
+        self.assertEqual(categorical_bun.call_count, 2)
+        self.assertEqual(
+            set(result.error_by_k_summary["mode"]),
+            set(main.CATEGORICAL_EVALUATION_MODES),
+        )
         self.assertEqual(set(result.error_by_k_summary["k"]), {1, 2})
         self.assertTrue((result.error_by_k_summary["normalized_error"] == 0).all())
         self.assertEqual(plot_error.call_count, 1)

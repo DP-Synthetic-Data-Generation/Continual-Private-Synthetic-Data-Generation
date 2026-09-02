@@ -561,6 +561,7 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
             "demo": (True, True),
             "sipp": (False, False),
             "london_smartmeter_binary": (False, False),
+            "london_smartmeter_categorical": (False, False),
             "matrix": (False, False),
         }
         for mode, capabilities in expected.items():
@@ -737,7 +738,7 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
             np.array([[1, 0]], dtype=np.uint8),
         )
 
-    def test_builtin_london_adapter_passes_only_source_settings(self) -> None:
+    def test_builtin_london_adapter_passes_horizon_and_source_settings(self) -> None:
         expected = np.array([[0, 1]], dtype=np.uint8)
         settings = SimpleNamespace(
             DATASET_MODE="london_smartmeter_binary",
@@ -771,9 +772,79 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
             calibration_end="2013-01-31",
             evaluation_start="2013-02-01",
             evaluation_end="2013-03-02",
+            horizon=2,
             tariff="Std",
             chunk_rows=123,
         )
+
+    def test_builtin_categorical_london_adapter_declares_ordered_domain(
+        self,
+    ) -> None:
+        expected = np.array([[0, 1, 2], [3, 2, 1]], dtype=np.int64)
+        settings = SimpleNamespace(
+            DATASET_MODE="london_smartmeter_categorical",
+            DATASET_LOADER=None,
+            LONDON_SMARTMETER_DATA_DIR=Path("raw-london"),
+            LONDON_SMARTMETER_FILE_PATTERN="part_*.csv",
+            LONDON_SMARTMETER_CALIBRATION_START="2013-01-01",
+            LONDON_SMARTMETER_CALIBRATION_END="2013-01-31",
+            LONDON_SMARTMETER_EVALUATION_START="2013-02-01",
+            LONDON_SMARTMETER_EVALUATION_END="2013-03-02",
+            LONDON_SMARTMETER_TARIFF="Std",
+            LONDON_SMARTMETER_CHUNK_ROWS=123,
+            LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE=4,
+        )
+
+        with patch(
+            "london_smartmeter.load_london_smartmeter_categorical",
+            return_value=expected,
+        ) as translate:
+            loader = configured_dataset_loader(settings)
+            result = load_with_dataset_loader(
+                loader,
+                seed=7,
+                horizon=2,
+                max_users=None,
+            )
+
+        self.assertEqual(loader.data_kind, CATEGORICAL_DATA_KIND)
+        self.assertEqual(loader.alphabet, (0, 1, 2, 3))
+        self.assertFalse(loader.supports_independent_draws)
+        self.assertFalse(loader.snapshot_loaded_data)
+        np.testing.assert_array_equal(result, expected[:, :2])
+        self.assertEqual(
+            resolve_categorical_alphabet(loader, [result]),
+            (0, 1, 2, 3),
+        )
+        translate.assert_called_once_with(
+            data_dir=Path("raw-london"),
+            alphabet_size=4,
+            file_pattern="part_*.csv",
+            calibration_start="2013-01-01",
+            calibration_end="2013-01-31",
+            evaluation_start="2013-02-01",
+            evaluation_end="2013-03-02",
+            horizon=2,
+            tariff="Std",
+            chunk_rows=123,
+        )
+
+    def test_builtin_categorical_london_adapter_rejects_invalid_domain(
+        self,
+    ) -> None:
+        for alphabet_size in (None, True, 1, 1.5):
+            with self.subTest(alphabet_size=alphabet_size):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE.*at least 2",
+                ):
+                    configured_dataset_loader(
+                        SimpleNamespace(
+                            DATASET_MODE="london_smartmeter_categorical",
+                            DATASET_LOADER=None,
+                            LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE=alphabet_size,
+                        )
+                    )
 
     def test_unknown_mode_requires_a_translation_layer(self) -> None:
         with self.assertRaisesRegex(ValueError, "DATASET_LOADER"):

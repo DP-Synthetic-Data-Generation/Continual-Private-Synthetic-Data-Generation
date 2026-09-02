@@ -1,10 +1,12 @@
-"""Count-space implementations of the three private mechanisms."""
+"""Private mechanism implementations and categorical reduction adapters."""
 
 from __future__ import annotations
 
 import math
 import time
+from collections.abc import Hashable, Mapping, Sequence
 from numbers import Integral
+from typing import Callable
 
 import numpy as np
 
@@ -612,3 +614,263 @@ def run_algorithm_2(
         "planned_padding": int(bin_count * n_pad),
         "realized_population_overhead": int(synthetic_size - n_users),
     }
+
+
+def _materialize_fixed_window_data(
+    counts: object,
+    *,
+    population_size: int,
+    k: int,
+    horizon: int,
+) -> np.ndarray:
+    """Deterministically realize rows from coherent fixed-window counts.
+
+    Bun et al.'s mechanism starts at time ``k`` and returns coherent length-k
+    histograms rather than row-level trajectories.  The first histogram fixes
+    the initial windows.  At every later time, stable row order is used to
+    assign the required zero extensions within each length-``k - 1`` suffix
+    group.  This post-processing consumes neither privacy budget nor
+    randomness.
+    """
+
+    if (
+        isinstance(population_size, (bool, np.bool_))
+        or not isinstance(population_size, Integral)
+        or population_size <= 0
+    ):
+        raise ValueError("population_size must be a positive integer")
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or k <= 0
+    ):
+        raise ValueError("k must be a positive integer")
+    if (
+        isinstance(horizon, (bool, np.bool_))
+        or not isinstance(horizon, Integral)
+        or not k <= horizon
+    ):
+        raise ValueError("horizon must be an integer at least k")
+    if not isinstance(counts, Mapping) or k not in counts:
+        raise ValueError("Bun result must contain length-k counts")
+
+    population_size = int(population_size)
+    k = int(k)
+    horizon = int(horizon)
+    fixed_window_counts = np.asarray(counts[k])
+    expected_shape = (horizon, 1 << k)
+    if fixed_window_counts.shape != expected_shape:
+        raise ValueError(
+            f"length-k counts must have shape {expected_shape}"
+        )
+    if not np.issubdtype(fixed_window_counts.dtype, np.integer):
+        raise ValueError("Bun counts must contain integers")
+    if np.any(fixed_window_counts < 0):
+        raise ValueError("Bun counts must be nonnegative")
+    if np.any(fixed_window_counts[: k - 1]):
+        raise ValueError(
+            "Bun length-k counts must be zero before their first release"
+        )
+    released_counts = fixed_window_counts[k - 1 :]
+    if not np.all(
+        released_counts.sum(axis=1, dtype=np.int64) == population_size
+    ):
+        raise ValueError(
+            "Bun length-k counts must sum to population_size at release times"
+        )
+
+    half = 1 << (k - 1)
+    for time_index in range(k, horizon):
+        previous_suffix_margin = fixed_window_counts[
+            time_index - 1
+        ].reshape(2, half).sum(axis=0, dtype=np.int64)
+        current_prefix_margin = fixed_window_counts[time_index].reshape(
+            half, 2
+        ).sum(axis=1, dtype=np.int64)
+        if not np.array_equal(
+            previous_suffix_margin, current_prefix_margin
+        ):
+            raise ValueError(
+                "Bun length-k counts have inconsistent cross-time margins"
+            )
+
+    initial_codes = np.repeat(
+        np.arange(1 << k, dtype=np.int64),
+        fixed_window_counts[k - 1].astype(np.int64, copy=False),
+    )
+    if initial_codes.size != population_size:
+        raise ValueError("Bun counts cannot initialize the synthetic rows")
+    shifts = np.arange(k - 1, -1, -1, dtype=np.int64)
+    synthetic = np.zeros((population_size, horizon), dtype=np.uint8)
+    synthetic[:, :k] = (
+        (initial_codes[:, np.newaxis] >> shifts) & 1
+    ).astype(np.uint8, copy=False)
+
+    for time_index in range(k, horizon):
+        prefix_codes = np.zeros(population_size, dtype=np.int64)
+        for column in range(time_index - k + 1, time_index):
+            prefix_codes = (prefix_codes << 1) | synthetic[:, column]
+
+        order = np.argsort(prefix_codes, kind="stable")
+        observed = np.bincount(prefix_codes, minlength=half)
+        current = fixed_window_counts[time_index]
+        expected = current.reshape(half, 2).sum(axis=1, dtype=np.int64)
+        if not np.array_equal(observed, expected):
+            raise ValueError("Bun counts cannot extend the synthetic rows")
+
+        offset = 0
+        for prefix, group_size_value in enumerate(observed):
+            group_size = int(group_size_value)
+            rows = order[offset : offset + group_size]
+            zero_count = int(current[2 * prefix])
+            synthetic[rows[zero_count:], time_index] = 1
+            offset += group_size
+
+    return synthetic
+
+
+def bun_blackbox_categorical(
+    data: np.ndarray,
+    alphabet: Sequence[Hashable],
+    k: int,
+    rho: float,
+    n_pad: int,
+    rng: np.random.Generator,
+    *,
+    binary_algorithm: Callable[..., Mapping[str, object]] | None = None,
+    binary_algorithm_kwargs: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Run Bun et al. once through the categorical-to-binary reduction.
+
+    For an ordered alphabet of size ``d``, this uses the existing categorical
+    codec to emit ``b = ceil(log2(d))`` least-significant-bit-first binary time
+    steps per categorical time step.  One Bun fixed-window mechanism is then
+    run on that stream with ``K = b * k``, ``H = b * T``, and the unchanged
+    total privacy budget ``rho``.  Its padded coherent histograms are
+    deterministically materialized into exactly ``n_star`` binary rows and
+    decoded with every invalid codeword mapped to the first category.
+
+    The returned full decoded panel is an adapter for categorical metrics.
+    Public continual releases are identified by the one-based categorical
+    ``release_times`` and begin at time ``k``; binary intermediate times and
+    binary synthetic data are not exposed.
+    """
+
+    # Imported lazily because categorical_algorithms imports Algorithm 1 from
+    # this module.  Reusing these functions guarantees that both categorical
+    # mechanisms share alphabet ordering, LSB-first encoding, and decoding.
+    from categorical_algorithms import (
+        _decode_binary_data,
+        _encode_codes,
+        _validate_alphabet,
+        _validate_categorical_matrix,
+    )
+
+    categories, category_to_code = _validate_alphabet(alphabet)
+    _, codes = _validate_categorical_matrix(data, category_to_code)
+    _, categorical_horizon = codes.shape
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or not 1 <= k <= categorical_horizon
+    ):
+        raise ValueError("k must be an integer in [1, horizon]")
+    if (
+        isinstance(rho, (bool, np.bool_))
+        or not math.isfinite(rho)
+        or rho <= 0
+    ):
+        raise ValueError("rho must be positive and finite")
+    if (
+        isinstance(n_pad, (bool, np.bool_))
+        or not isinstance(n_pad, Integral)
+        or n_pad < 0
+    ):
+        raise ValueError("n_pad must be a nonnegative integer")
+
+    fallback_category = categories[0]
+    fallback_code = category_to_code[fallback_category]
+
+    if binary_algorithm is None:
+        binary_algorithm = run_algorithm_2
+    elif not callable(binary_algorithm):
+        raise ValueError("binary_algorithm must be callable")
+
+    if binary_algorithm_kwargs is None:
+        binary_kwargs: dict[str, object] = {}
+    elif isinstance(binary_algorithm_kwargs, Mapping):
+        binary_kwargs = dict(binary_algorithm_kwargs)
+    else:
+        raise ValueError("binary_algorithm_kwargs must be a mapping")
+    reserved_arguments = {"data", "k", "rho", "n_pad", "rng"}
+    reserved = reserved_arguments.intersection(binary_kwargs)
+    if reserved:
+        names = ", ".join(sorted(reserved))
+        raise ValueError(
+            "binary_algorithm_kwargs cannot override reserved arguments: "
+            f"{names}"
+        )
+
+    bits_per_category = (len(categories) - 1).bit_length()
+    binary_window_length = bits_per_category * int(k)
+    binary_horizon = bits_per_category * categorical_horizon
+    encoded = _encode_codes(codes, bits_per_category)
+
+    binary_result = binary_algorithm(
+        data=encoded,
+        k=binary_window_length,
+        rho=float(rho),
+        n_pad=int(n_pad),
+        rng=rng,
+        **binary_kwargs,
+    )
+    if not isinstance(binary_result, Mapping):
+        raise ValueError("Bun binary algorithm must return a result mapping")
+    population_size = binary_result.get("population_size")
+    if (
+        isinstance(population_size, (bool, np.bool_))
+        or not isinstance(population_size, Integral)
+        or population_size <= 0
+    ):
+        raise ValueError(
+            "Bun result must contain a positive integer population_size"
+        )
+    population_size = int(population_size)
+
+    binary_synthetic = _materialize_fixed_window_data(
+        binary_result.get("counts"),
+        population_size=population_size,
+        k=binary_window_length,
+        horizon=binary_horizon,
+    )
+    categorical_synthetic = _decode_binary_data(
+        binary_synthetic,
+        categories=categories,
+        fallback_code=fallback_code,
+        bits_per_category=bits_per_category,
+    )
+
+    result: dict[str, object] = {
+        "name": "Bun et al. through binary reduction",
+        "mechanism": "bun_blackbox_categorical",
+        "synthetic_data": categorical_synthetic,
+        "population_size": population_size,
+        "alphabet": categories,
+        "fallback_category": fallback_category,
+        "bits_per_category": bits_per_category,
+        "binary_window_length": binary_window_length,
+        "binary_horizon": binary_horizon,
+        "release_times": tuple(range(int(k), categorical_horizon + 1)),
+    }
+    for key in (
+        "runtime_seconds",
+        "sigma_squared",
+        "noise_draws",
+        "rounding_events",
+        "padding_per_bin",
+        "planned_padding",
+        "realized_population_overhead",
+    ):
+        if key in binary_result:
+            result[key] = binary_result[key]
+    return result

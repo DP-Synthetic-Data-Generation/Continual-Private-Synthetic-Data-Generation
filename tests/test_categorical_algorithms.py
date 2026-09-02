@@ -153,6 +153,7 @@ class CategoricalAlgorithmTests(unittest.TestCase):
         self.assertEqual(result["bits_per_category"], 2)
         self.assertEqual(result["binary_window_length"], 2)
         self.assertEqual(result["binary_horizon"], 4)
+        self.assertEqual(result["mechanism"], "categorical")
         self.assertNotIn("binary_synthetic_data", result)
 
     def test_identity_black_box_round_trips_explicit_unobserved_alphabet(

@@ -930,6 +930,7 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
     if mode not in {
         "sipp",
         "london_smartmeter_binary",
+        "london_smartmeter_categorical",
         "matrix",
         "demo",
         "categorical_demo",
@@ -955,7 +956,7 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
         from london_smartmeter import load_london_smartmeter_binary
 
         def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
-            del seed, horizon
+            del seed
             return load_london_smartmeter_binary(
                 data_dir=getattr(settings, "LONDON_SMARTMETER_DATA_DIR"),
                 file_pattern=getattr(
@@ -978,6 +979,63 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
                     settings,
                     "LONDON_SMARTMETER_EVALUATION_END",
                 ),
+                horizon=horizon,
+                tariff=getattr(settings, "LONDON_SMARTMETER_TARIFF"),
+                chunk_rows=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_CHUNK_ROWS",
+                ),
+            )
+    elif mode == "london_smartmeter_categorical":
+        from london_smartmeter import (
+            DEFAULT_CATEGORICAL_ALPHABET_SIZE,
+            load_london_smartmeter_categorical,
+        )
+
+        data_kind = CATEGORICAL_DATA_KIND
+        alphabet_size = getattr(
+            settings,
+            "LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE",
+            DEFAULT_CATEGORICAL_ALPHABET_SIZE,
+        )
+        if (
+            isinstance(alphabet_size, (bool, np.bool_))
+            or not isinstance(alphabet_size, Integral)
+            or alphabet_size < 2
+        ):
+            raise ValueError(
+                "LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE must be an "
+                "integer of at least 2."
+            )
+        alphabet_size = int(alphabet_size)
+        alphabet = tuple(range(alphabet_size))
+
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed
+            return load_london_smartmeter_categorical(
+                data_dir=getattr(settings, "LONDON_SMARTMETER_DATA_DIR"),
+                alphabet_size=alphabet_size,
+                file_pattern=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_FILE_PATTERN",
+                ),
+                calibration_start=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_CALIBRATION_START",
+                ),
+                calibration_end=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_CALIBRATION_END",
+                ),
+                evaluation_start=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_EVALUATION_START",
+                ),
+                evaluation_end=getattr(
+                    settings,
+                    "LONDON_SMARTMETER_EVALUATION_END",
+                ),
+                horizon=horizon,
                 tariff=getattr(settings, "LONDON_SMARTMETER_TARIFF"),
                 chunk_rows=getattr(
                     settings,

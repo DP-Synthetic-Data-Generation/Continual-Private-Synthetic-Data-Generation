@@ -10,11 +10,11 @@ ROOT = Path(__file__).resolve().parent
 # Dataset
 # ---------------------------------------------------------------------------
 # Stable dataset identifier and output-directory name. Built-in identifiers are
-# "sipp", "london_smartmeter_binary", "matrix", "demo",
-# "categorical_matrix", and "categorical_demo". For a new source, use a new
-# identifier and set DATASET_LOADER to a translation-layer DatasetLoaderSpec
-# (see README.md).
-DATASET_MODE = "london_smartmeter_binary"
+# "sipp", "london_smartmeter_binary", "london_smartmeter_categorical",
+# "matrix", "demo", "categorical_matrix", and "categorical_demo". For a new
+# source, use a new identifier and set DATASET_LOADER to a translation-layer
+# DatasetLoaderSpec (see README.md).
+DATASET_MODE = "london_smartmeter_categorical"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -22,7 +22,7 @@ DATASET_MODE = "london_smartmeter_binary"
 DATASET_LOADER = None
 
 # Input file for sipp, matrix, or categorical_matrix mode; ignored by the two
-# generated demo modes and london_smartmeter_binary.
+# generated demo modes and both London smart-meter modes.
 DATASET_PATH = ROOT / "pu2021.csv"
 
 # Download the public SIPP archive when its input file is missing.
@@ -43,6 +43,11 @@ LONDON_SMARTMETER_EVALUATION_END = "2013-03-02"
 LONDON_SMARTMETER_TARIFF = "Std"
 # Source rows processed per chunk; smaller values reduce peak memory.
 LONDON_SMARTMETER_CHUNK_ROWS = 250_000
+# london_smartmeter_categorical uses the ordered alphabet 0, ..., d-1. For
+# each household, quantiles j/d over all calibration half-hour readings split
+# each evaluation half-hour reading into d bins; equality with a threshold
+# stays in the lower bin. Setting d=2 exactly recovers the binary translation.
+LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 
 # Optional reproducible user subsample; None keeps all users.
 MAX_USERS = None
@@ -74,16 +79,17 @@ CATEGORICAL_ALPHABET = None
 EXPERIMENT_MODE = "fixed_k"
 
 # Demo modes generate this many steps; matrix and London modes use this many
-# leading columns. SIPP requires 1 <= HORIZON <= 12; None uses the full
-# translated horizon.
-HORIZON = 30
+# leading columns. Each London column is one half-hour, so HORIZON = 100 means
+# the first 100 evaluation half-hours. SIPP requires 1 <= HORIZON <= 12; None
+# uses the full translated horizon.
+HORIZON = 100
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 16
+K = 4
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -98,7 +104,7 @@ K_SWEEP_VALUES = None
 ELL_VALUES = None
 
 RHO = 0.05       # Total zCDP privacy budget.
-BETA = 0.05      # Failure probability in the binary padding guarantee.
+BETA = 0.05      # Failure probability in Bun's binary-stream padding guarantee.
 DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
 N_TRIALS = 50   # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
@@ -110,14 +116,17 @@ RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 MULTI_DATASET_MODE = False
 N_DATASETS = 5  # Used only when MULTI_DATASET_MODE is True.
 
-# Binary Bun fixed-window padding per length-K bin (unused categorically):
+# Bun fixed-window padding per binary length-K bin. The categorical black-box
+# baseline applies this after expanding its window and horizon to b*k and b*T:
 # "corrected": our paper's sufficient bound for nonnegative reconciliation.
 # "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency.
 # "fixed": the manually specified FIXED_PADDING_PER_BIN value.
 PADDING_RULE = "corrected"
 FIXED_PADDING_PER_BIN = None
 
-# Window sizes included in the padding plot; values above HORIZON are skipped.
+# Original binary window sizes included in the padding plot; values above
+# HORIZON are skipped. No separate transformed categorical padding plot is
+# produced.
 PADDING_K_VALUES = list(range(1, 17))
 
 # Padding-inclusive Bun counts can be included in the error plots.
@@ -159,15 +168,16 @@ EVALUATE_TRIAL_VARIABILITY = True
 # uses log, or symmetric-log if an error is zero.
 PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE = False
 PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = True
-# Vertical scale for the categorical mechanism's error figures.
+# Vertical scale for the categorical mechanisms' error figures.
 CATEGORICAL_PLOTS_USE_LOG_SCALE = True
 
 # ---------------------------------------------------------------------------
 # Algorithms shown in each plot family
 # ---------------------------------------------------------------------------
 # Binary algorithms included in each family of error figures. Categorical runs
-# ignore both lists and plot their one categorical mechanism. Remove entries to
-# hide a binary mechanism from that family; order is also the legend order.
+# ignore both lists and plot the categorical continual mechanism together with
+# its Bun-through-binary-reduction baseline. Remove entries to hide a binary
+# mechanism from that family; order is also the legend order.
 # In fixed_k these lists affect plots only and every mechanism is still run.
 # In k_sweep their deduplicated union determines which mechanisms run, while
 # each list independently determines the lines in its own figure family.
@@ -194,12 +204,12 @@ synthetic_dataset_plot_options = [
 # processed lengths when Sparse private synopsis (ours) is plotted; for K=16
 # this gives [1, 4, 16].
 EVALUATE_TIME_VARIABILITY = True
-TIME_VARIABILITY_ELL_VALUES = [8, 16]
+TIME_VARIABILITY_ELL_VALUES = None
 
 # Two string lengths compared using across-trial mean curves on one time axis.
 # None chooses approximately K/2 and K (using processed lengths when Sparse
 # private synopsis is selected). Set an explicit two-value list to override.
-COMBINED_TIME_VARIABILITY_ELL_VALUES = [8, 16]
+COMBINED_TIME_VARIABILITY_ELL_VALUES = None
 
 # Scale used only by the combined across-trial mean figure. Symlog keeps small
 # errors in a readable linear region while compressing very large padded errors.

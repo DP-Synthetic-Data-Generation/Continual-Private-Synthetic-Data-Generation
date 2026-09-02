@@ -8,8 +8,9 @@ The original comparison uses a longitudinal binary dataset with one row per
 user and one column per time step. The binary synthetic-data mechanisms publish
 consistent counts for suffix queries. Sparse private synopsis (ours) instead
 publishes thresholded counts at selected lengths; its released bins need not
-form a consistent population histogram. The categorical modes extend Algorithm
-1 to an ordered finite alphabet and evaluate native categorical suffix
+form a consistent population histogram. The categorical modes apply the same
+categorical-to-binary reduction to Algorithm 1 and to the Bun fixed-window
+mechanism, then evaluate both decoded outputs using native categorical suffix
 histograms. Every mechanism protects each user's complete trajectory.
 
 
@@ -129,19 +130,29 @@ the same metric.
 
 ### Categorical reduction
 
-The categorical mechanism extends the continual Algorithm 1 flow to an ordered
-alphabet of size $d$. It assigns codes $0,\ldots,d-1$ in alphabet order and
-encodes each category using
+The categorical mechanisms operate on an ordered alphabet of size $d$. They
+assign codes $0,\ldots,d-1$ in alphabet order and encode each category using
 
 $$
 b=\lceil\log_2 d\rceil
 $$
 
-bits, least-significant bit first. The binary mechanism is then invoked once on
-the expanded panel with internal window length $bk$, internal horizon $bT$, and
-the unchanged total privacy budget `RHO`. Its coherent binary rows are decoded
-back into categorical rows. When $d$ is not a power of two, an unused bit code
-is deterministically mapped to the first alphabet category.
+bits, least-significant bit first. Each categorical mechanism invokes its binary
+black box exactly once on the expanded panel with internal window length $bk$,
+internal horizon $bT$, and the unchanged total privacy budget `RHO`. The budget
+is not divided by $b$, and the code does not run $b$ independent mechanisms.
+Coherent binary rows are decoded back into categorical rows. When $d$ is not a
+power of two, every unused bit code is deterministically mapped to the first
+alphabet category.
+
+`Categorical continual mechanism` uses Algorithm 1 as its binary black box and
+preserves $n$ rows. `Bun et al. through binary reduction` runs the existing Bun
+fixed-window mechanism on the same single encoded stream. Bun returns coherent
+length-$bk$ count histograms, so deterministic post-processing materializes its
+padded $n^*$ binary rows before decoding. The wrapper preserves that row count,
+padding, discrete Gaussian noise, randomized reconciliation, privacy accounting,
+and random-number stream. Only categorical boundary releases $t=k,\ldots,T$ are
+evaluated; internal binary-time releases are not reported.
 
 Categorical accuracy is evaluated natively rather than on the intermediate
 bits. A length-$\ell$ categorical suffix histogram has $d^\ell$ bins, and the
@@ -151,13 +162,13 @@ aggregations over patterns, times, datasets, and trials as the binary flow.
 bits. The privacy summary additionally records the expanded $bk$ and $bT$
 parameters used by the internal binary invocation.
 
-Categorical dataset modes run only this categorical mechanism. They do not run
-the binary Bun et al. baseline or Sparse private synopsis, and they do not
-produce a Bun padding experiment. Native evaluation histograms have $d^\ell$
-bins for each requested $\ell$. Independently of `ELL_VALUES`, a fixed-mode run
-invokes Algorithm 1 at encoded window length $bK$, whose largest internal
-binary domain has $2^{bK}$ patterns. Start with a small `K` and increase it
-gradually.
+Categorical dataset modes run these two reductions and do not run Sparse private
+synopsis or a natural Bun extension over all $d^k$ categorical patterns. They
+do not produce a separate padding figure, although the black-box Bun reduction
+uses the configured padding rule with $K=bk$ and $H=bT$. Native evaluation
+histograms have $d^\ell$ bins for each requested $\ell$. Independently of
+`ELL_VALUES`, both binary black boxes have a largest internal domain of
+$2^{bK}$ patterns. Start with a small `K` and increase it gradually.
 
 
 
@@ -207,11 +218,12 @@ Edit `config.py` to change the dataset, privacy budget, window size, selected
 horizon, number of trials, number of generated datasets, padding rule, or
 output location.
 
-Results are separated automatically by `DATASET_MODE`. The six built-in modes
+Results are separated automatically by `DATASET_MODE`. The seven built-in modes
 write to `outputs/sipp`, `outputs/london_smartmeter_binary`, `outputs/matrix`,
-`outputs/demo`, `outputs/categorical_matrix`, and
-`outputs/categorical_demo`. A custom adapter uses its configured mode as the
-output namespace. Multi-dataset runs add a `multi_dataset/` subtree so they do
+`outputs/demo`, `outputs/london_smartmeter_categorical`,
+`outputs/categorical_matrix`, and `outputs/categorical_demo`. A custom adapter
+uses its configured mode as the output namespace. Multi-dataset runs add a
+`multi_dataset/` subtree so they do
 not overwrite single-dataset results.
 
 For a quick smoke test, keep:
@@ -253,7 +265,7 @@ includes $k=11$ and $k=12$ in the requested $k>\log_2 n$ regime. To choose the
 points directly, assign an explicit list such as
 `K_SWEEP_VALUES = [8, 10, 11, 12]`.
 
-Categorical sweeps likewise rerun the categorical mechanism from scratch with
+Categorical sweeps likewise rerun both categorical mechanisms from scratch with
 $\ell=k$ at every point, but the native metric has $d^k$ bins and the binary
 reduction works over $2^{bk}$ patterns. When `K_SWEEP_VALUES` is `None`, the
 automatic upper endpoint scales the binary $\lceil\log_2 n\rceil+1$ boundary
@@ -284,7 +296,7 @@ For binary data, the two option lists independently control their figure
 families in this mode. The runner executes the deduplicated union of mechanisms
 named in `private_synopsis_plot_options` and `synthetic_dataset_plot_options`,
 while each figure shows only the mechanisms in its own list. Categorical modes
-instead run their one categorical mechanism. `K` and `ELL_VALUES` remain the
+instead run both categorical reductions. `K` and `ELL_VALUES` remain the
 fixed-mode settings and do not choose the sweep points.
 
 The implementation stores dense suffix histograms, so peak memory and work
@@ -303,7 +315,7 @@ exponential mechanism enumerates feasible integer counts.
 
 ## Datasets
 
-Six input modes are built in: four binary modes and two categorical modes.
+Seven input modes are built in: four binary modes and three categorical modes.
 Additional sources can be supplied by a small translation adapter without
 changing `main.py`, the mechanisms, or metrics.
 
@@ -425,31 +437,59 @@ values for the same household and timestamp exclude that household.
 
 The loader inspects the source headers to identify the household, tariff,
 timestamp, and half-hourly energy fields instead of requiring one exact header
-format. It constructs the binary panel as follows:
+format. It constructs the binary panel as follows, without aggregating readings
+by day:
 
 1. Keep the configured tariff group, `Std` by default.
-2. Interpret each timestamp as the end of the preceding half-hour by
-   subtracting 30 minutes before assigning it to a calendar day. Thus a day's
-   readings run from 00:30 through 00:00 at the end of that day.
-3. Convert energy readings to numeric values and sum the 48 distinct
-   half-hourly slots for each household and day. A household is retained only
-   if every calibration and evaluation day has all 48 numeric readings.
-   Missing or nonnumeric readings are not imputed.
-4. For household $i$, compute $b_i$, the median daily consumption over the
-   fixed calibration period. For every evaluation day $t$, set
+2. Interpret each timestamp as the end of the preceding half-hour. The 48
+   slots associated with a calendar day therefore run from 00:30 on that day
+   through 00:00 on the following day, in that order.
+3. Convert each energy reading to a numeric value. A household is retained only
+   if every expected half-hour slot in the calibration period and the selected
+   evaluation prefix has one finite reading. Missing or nonnumeric readings
+   are not imputed.
+4. For household $i$, compute $b_i$, the median of all its half-hour readings
+   in the fixed calibration period. For every evaluation half-hour $t$, set
 
    $$
-   x_i^t=\mathbf 1\{\text{daily consumption}_{i,t}>b_i\}.
+   x_i^t=\mathbf 1\{\text{half-hour consumption}_{i,t}>b_i\}.
    $$
 
    The comparison is strictly greater than: consumption equal to the median is
    encoded as 0.
 
 The default inclusive periods are January 1--31, 2013 for calibration and
-February 1--March 2, 2013 for evaluation. They produce a users-by-days binary
-matrix with 30 evaluation columns. The initial experiment uses `HORIZON = 30`,
-`K = 16`, `ELL_VALUES = None` (all lengths 1 through 16), and time plots at
-lengths 8 and 16.
+February 1--March 2, 2013 for evaluation. They contain 1,488 calibration
+half-hours and produce a users-by-half-hours matrix with 1,440 evaluation
+columns. `HORIZON = 100`, for example, uses the first 100 evaluation readings,
+which is 50 hours. `HORIZON = None` uses all 1,440 columns.
+
+The categorical London mode uses exactly the same files, tariff filtering,
+complete-case households, half-hour ordering, and calibration/evaluation
+periods:
+
+```python
+DATASET_MODE = "london_smartmeter_categorical"
+LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
+K = 3  # Keep the encoded Bun domain tractable while validating a setup.
+TIME_VARIABILITY_ELL_VALUES = None
+COMBINED_TIME_VARIABILITY_ELL_VALUES = None
+```
+
+For alphabet size $d$, all of a household's calibration half-hour readings
+define quantile thresholds at $1/d,\ldots,(d-1)/d$. Each evaluation half-hour
+reading is categorized independently by the number of thresholds it strictly
+exceeds, giving the authoritative ordered alphabet `(0, ..., d - 1)`. Equality
+stays in the lower bin. Consequently, setting $d=2$ reproduces the binary
+strict-above-median matrix exactly; the default $d=4$ gives household-relative
+low-to-high consumption quartiles. Repeated calibration values can make some
+quantile thresholds equal and leave a declared category empty; that is valid.
+
+For London data, `HORIZON`, `K`, and every queried `ell` are measured in
+half-hour steps. Categorical truth histograms contain $d^\ell$ bins, and the
+binary reduction expands both `HORIZON` and `K` by $\lceil\log_2 d\rceil$.
+Keep categorical `K` small; with $d=4$, `K=3` has 64 categorical patterns,
+whereas `K=16` would require more than four billion bins per time step.
 
 Run the preprocessing and validation pass independently with:
 
@@ -468,7 +508,7 @@ python london_smartmeter.py --data-dir path/to/partitions \
   --file-pattern "LCL-June2015v2_*.csv" \
   --calibration-start 2013-01-01 --calibration-end 2013-01-31 \
   --evaluation-start 2013-02-01 --evaluation-end 2013-03-02 \
-  --tariff Std --chunk-rows 250000
+  --horizon 100 --tariff Std --chunk-rows 250000
 ```
 
 After validation, run Algorithm 1 and the Bun et al. baseline through the same
@@ -480,9 +520,15 @@ python main.py
 
 Change `LONDON_SMARTMETER_DATA_DIR`, `LONDON_SMARTMETER_FILE_PATTERN`, the
 period, tariff, and chunk-size settings listed below, `HORIZON`, and the
-ordinary experiment settings in `config.py` as needed. If the evaluation
-period contains more days than `HORIZON`, common dataset postprocessing uses
-its leading `HORIZON` days.
+ordinary experiment settings in `config.py` as needed. Common dataset
+postprocessing uses the leading `HORIZON` half-hours from the configured
+evaluation period. The London translator checks completeness over the full
+calibration period and only that selected evaluation prefix, so a missing
+unused later reading does not exclude a household. Consequently, changing
+`HORIZON` can also change the retained complete-case cohort. To use more than
+the default 1,440 half-hours, extend
+`LONDON_SMARTMETER_EVALUATION_END` within the timestamps covered by the raw
+partitions.
 
 ### Preprocessed binary matrix
 
@@ -616,7 +662,7 @@ or to enable either capability.
 
 | Setting | Meaning |
 |---|---|
-| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
+| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `london_smartmeter_categorical`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
 | `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` with domain metadata |
 | `LONDON_SMARTMETER_DATA_DIR` | Directory containing the London partition CSVs; matching is nonrecursive |
 | `LONDON_SMARTMETER_FILE_PATTERN` | Filename or glob for the partition CSVs to combine, such as `LCL-June2015v2_*.csv` |
@@ -626,13 +672,14 @@ or to enable either capability.
 | `LONDON_SMARTMETER_EVALUATION_END` | Last evaluation day, inclusive |
 | `LONDON_SMARTMETER_TARIFF` | Tariff group retained by the London loader; the initial experiment uses `Std` |
 | `LONDON_SMARTMETER_CHUNK_ROWS` | Number of raw London CSV rows read per chunk |
+| `LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE` | Ordered category count for household-relative quantiles over calibration half-hours; default 4, and 2 exactly matches the binary preprocessing |
 | `CATEGORICAL_DEMO_N_USERS` | Population generated by `categorical_demo` |
 | `CATEGORICAL_ALPHABET_SIZE` | Number of integer categories generated by `categorical_demo`; require at least 2 |
 | `CATEGORICAL_DEMO_STAY_PROBABILITY` | Probability that a categorical-demo user retains its preceding category; a change is uniform over the other categories |
 | `CATEGORICAL_ALPHABET` | Optional ordered alphabet for `categorical_matrix`; `None` infers stable first-seen order from the postprocessed panel |
 | `EXPERIMENT_MODE` | `fixed_k` for the existing query-length experiment or `k_sweep` for a from-scratch run at every configured $k$ |
-| `HORIZON` | Original data time steps to generate/use; SIPP is limited to 12, while London, matrix, and demo modes can be longer |
-| `K` | Maximum suffix length in original data steps; also the Bun et al. window size for binary `fixed_k` runs |
+| `HORIZON` | Original data time steps to generate/use; one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
+| `K` | Maximum suffix length in original data steps (30-minute steps for London); also the Bun et al. window size for binary `fixed_k` runs |
 | `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` selects up to ten values near the $\log_2 n$ boundary (scaled by categorical bit width), or provide values in $1,\ldots,T$ |
 | `ELL_VALUES` | Fixed-mode query lengths to evaluate; `None` means all $1,\ldots,k$ |
 | `RHO` | Total zCDP privacy budget |
@@ -641,7 +688,7 @@ or to enable either capability.
 | `N_TRIALS` | Independent repetitions |
 | `MULTI_DATASET_MODE` | `False` uses one fixed dataset; `True` averages each trial over independent panels from a capable loader |
 | `N_DATASETS` | Number of panels averaged inside each trial when multi-dataset mode is enabled |
-| `PADDING_RULE` | `corrected`, `bun-original`, or `fixed`; used only by the binary Bun baseline |
+| `PADDING_RULE` | `corrected`, `bun-original`, or `fixed`; used by the direct binary Bun baseline and by the categorical Bun reduction at transformed $K=bk$, $H=bT$ |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `private_synopsis_plot_options` | Ordered algorithms for binary private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
 | `synthetic_dataset_plot_options` | Ordered algorithms for binary synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
@@ -661,7 +708,8 @@ or to enable either capability.
 For binary runs, list order determines legend order. An empty list disables
 that figure family, but at least one of the two algorithm lists must be
 nonempty. Categorical runs ignore both binary algorithm lists and always plot
-the categorical mechanism using `CATEGORICAL_PLOTS_USE_LOG_SCALE`. Unknown
+the categorical Algorithm 1 and Bun reductions using
+`CATEGORICAL_PLOTS_USE_LOG_SCALE`. Unknown
 entries and duplicates are rejected before data is loaded. When
 `our_private_synopsis` is selected, mechanisms that support every configured
 length retain all of those lengths. The green Sparse private synopsis (ours)
@@ -695,8 +743,8 @@ uses `outputs/demo/k_sweep/`, and a multi-dataset demo run uses
 
 Categorical figures reuse the `private_synthetic_data/` directory and have the
 `categorical_private_synthetic_data` filename suffix. They contain the
-categorical mechanism's single series rather than one of the configurable
-binary comparison families.
+categorical Algorithm 1 series and the `Bun et al. through binary reduction`
+series rather than one of the configurable binary comparison families.
 
 For binary runs, the fixed-mode padding figure remains directly under the
 evaluation folder. Categorical runs omit that figure and its padding CSV. All
@@ -716,7 +764,7 @@ filenames below, `<figure-folder>` is `private_synopsis` or
 `ours_vs_private_synopsis` or `ours_vs_private_synthetic_data`. Each binary
 figure contains the algorithms selected in its corresponding configuration
 list, so a figure may contain three modes. Categorical runs substitute the
-categorical filename suffix and one mechanism.
+categorical filename suffix and their two decoded mechanisms.
 For fixed-mode plots, the title gives the within-trial aggregation formula and
 the y-axis gives a short verbal description; the outer average over trials is
 intentionally omitted from that formula label. The sweep title instead shows
@@ -772,7 +820,7 @@ $$
 \widehat C_{r,d,t,s}/n,
   & \text{Algorithm 1},\\
 \widehat C^{\mathrm{cat}}_{r,d,t,s}/n,
-  & \text{categorical mechanism},\\
+  & \text{either decoded categorical mechanism},\\
 \widetilde C_{r,d,t,s}/n,
   & \text{Sparse private synopsis (ours)},\\
 p_{r,d,t,s}/n,
@@ -881,8 +929,8 @@ logical trial values, while strip and violin plots retain those $R$ values:
    padding-inclusive errors remain visible. Its y-axis includes regular ticks
    throughout the linear region instead of placing values next to individual
    curves. These settings affect only this figure; the comparison-family scale
-   settings continue to control every other error plot. Categorical runs have
-   one mechanism and therefore one curve per selected length. `None` chooses
+settings continue to control every other error plot. Categorical runs have
+   two mechanisms and therefore two curves per selected length. `None` chooses
    $k$ and the available length closest to $k/2$; an explicit setting such as
    `[4, 16]` overrides it. When Sparse private synopsis is enabled, both
    explicit lengths must be processed by that mechanism. The existing
@@ -931,9 +979,9 @@ switch is `True`.
 - The privacy table describes one mechanism invocation. Dataset generation and
   repeated experimental invocations evaluate accuracy; they are not a combined
   release on one shared population and are not composed in that table.
-- A categorical invocation uses the unchanged configured `RHO` once. Its
-  privacy accounting is based on the expanded binary window $bk$ and horizon
-  $bT$, not on a composition of $b$ separately released mechanisms.
+- Each categorical mechanism invocation uses the unchanged configured `RHO`
+  once. Its privacy accounting is based on the expanded binary window $bk$ and
+  horizon $bT$, not on a composition of $b$ separately released mechanisms.
 - `bun-original` reproduces the padding expression attributed to Bun et al.;
   it may produce negative reconciled counts. Such trials are marked as failures
   rather than silently clipped.

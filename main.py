@@ -15,6 +15,7 @@ from matplotlib.lines import Line2D
 
 import config
 from algorithms import (
+    bun_blackbox_categorical,
     private_synopsis_processed_lengths,
     run_algorithm_1,
     run_algorithm_2,
@@ -56,6 +57,10 @@ COMBINED_LENGTH_COLORS = ("tab:purple", "tab:green")
 COMBINED_MECHANISM_LINESTYLES = ("-", "--", ":", "-.")
 COMBINED_MECHANISM_MARKERS = ("o", "s", "^", "D")
 ERROR_PLOT_TITLE_PAD = 16
+# Forty horizontal integer labels are still crowded on the 9-inch time plots,
+# especially once t has three or more digits.  Twenty keeps them readable.
+MAX_TIME_X_TICKS = 20
+MAX_COMBINED_TIME_X_TICKS = 10
 RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
     "paper-proportion": "bun-raw-proportion",
@@ -71,6 +76,11 @@ SYNTHETIC_DATASET_OPTION_MODES = {
     "algorithm_1_ours": "ours",
 }
 CATEGORICAL_EVALUATION_MODE = "categorical"
+BUN_BLACKBOX_CATEGORICAL_MODE = "bun_blackbox_categorical"
+CATEGORICAL_EVALUATION_MODES = (
+    CATEGORICAL_EVALUATION_MODE,
+    BUN_BLACKBOX_CATEGORICAL_MODE,
+)
 CATEGORICAL_COMPARISON_KEY = "categorical_private_synthetic_data"
 
 # The normalized-count padding-inclusive baseline shares the left axis with
@@ -206,7 +216,7 @@ def configured_data_kind() -> str:
 
 
 def is_categorical_experiment() -> bool:
-    """Return whether orchestration should use the categorical mechanism."""
+    """Return whether orchestration should use categorical mechanisms."""
 
     return configured_data_kind() == CATEGORICAL_DATA_KIND
 
@@ -454,8 +464,8 @@ def pairwise_comparisons() -> tuple[PairwiseComparison, ...]:
         return (
             PairwiseComparison(
                 key=CATEGORICAL_COMPARISON_KEY,
-                modes=(CATEGORICAL_EVALUATION_MODE,),
-                caption="Categorical private synthetic dataset",
+                modes=CATEGORICAL_EVALUATION_MODES,
+                caption="Categorical private synthetic dataset comparison",
                 use_log_scale=config.CATEGORICAL_PLOTS_USE_LOG_SCALE,
             ),
         )
@@ -1344,6 +1354,31 @@ def trial_plot_mechanism_offsets(
     return np.linspace(-0.24, 0.24, mechanism_count)
 
 
+def limited_x_tick_values(
+    values: list[int], max_ticks: int
+) -> list[int]:
+    """Select at most ``max_ticks`` values, retaining endpoints when possible."""
+
+    if (
+        isinstance(max_ticks, (bool, np.bool_))
+        or not isinstance(max_ticks, Integral)
+        or max_ticks <= 0
+    ):
+        raise ValueError("max_ticks must be a positive integer")
+    if len(values) <= max_ticks:
+        return list(values)
+    if max_ticks == 1:
+        return [values[0]]
+
+    indices = np.linspace(
+        0,
+        len(values) - 1,
+        num=int(max_ticks),
+        dtype=int,
+    )
+    return [values[index] for index in indices]
+
+
 def draw_trial_violin_axis(
     ax: plt.Axes,
     trials: pd.DataFrame,
@@ -1480,10 +1515,11 @@ def draw_trial_violin_axis(
             ax.set_ylim(0.0, 1.05 * upper if upper > 0 else 1.0)
         scale_note = ""
 
-    tick_values = all_x_values
-    if max_x_ticks is not None and len(tick_values) > max_x_ticks:
-        tick_step = int(np.ceil(len(tick_values) / max_x_ticks))
-        tick_values = tick_values[::tick_step]
+    tick_values = (
+        all_x_values
+        if max_x_ticks is None
+        else limited_x_tick_values(all_x_values, max_x_ticks)
+    )
     ax.set_xticks(tick_values)
     ax.set_xlim(min(all_x_values) - 0.6, max(all_x_values) + 0.6)
     ax.set_xlabel(x_label)
@@ -1505,6 +1541,7 @@ def plot_trial_violin(
     title: str,
     filename: str,
     comparison: PairwiseComparison,
+    max_x_ticks: int | None = None,
 ) -> None:
     """Plot trial densities over a chosen x variable."""
 
@@ -1517,6 +1554,7 @@ def plot_trial_violin(
         x_label=x_label,
         y_label=y_label,
         comparison=comparison,
+        max_x_ticks=max_x_ticks,
     )
     set_error_plot_title(ax, title)
     ax.legend(handles=algorithm_handles, loc="best", frameon=False)
@@ -1561,6 +1599,7 @@ def plot_time_max_string_violin(
         title=time_max_string_formula(ell),
         filename=comparison_filename(filename, comparison),
         comparison=comparison,
+        max_x_ticks=MAX_TIME_X_TICKS,
     )
 
 
@@ -1659,8 +1698,10 @@ def plot_combined_time_max_string_means(
     mean_values = np.concatenate(plotted_means)
     scale = apply_combined_time_axis_scale(ax, mean_values)
     all_times = sorted(selected["time"].astype(int).unique())
-    tick_step = max(1, int(np.ceil(len(all_times) / 10)))
-    ax.set_xticks(all_times[::tick_step])
+    tick_times = limited_x_tick_values(
+        all_times, MAX_COMBINED_TIME_X_TICKS
+    )
+    ax.set_xticks(tick_times)
     ax.set_xlim(min(all_times) - 0.4, max(all_times) + 0.4)
     ax.set_xlabel(r"Time $t$")
     scale_suffix = "" if scale == "linear" else f" ({scale})"
@@ -1809,13 +1850,7 @@ def validate_config() -> None:
         raise ValueError("N_TRIALS must be a positive integer")
     if not np.isfinite(config.RHO) or config.RHO <= 0:
         raise ValueError("RHO must be positive and finite")
-    if (
-        not categorical
-        and (
-            not np.isfinite(config.BETA)
-            or not 0 < config.BETA < 1
-        )
-    ):
+    if not np.isfinite(config.BETA) or not 0 < config.BETA < 1:
         raise ValueError("BETA must lie in (0, 1)")
     if (
         not np.isfinite(config.DELTA)
@@ -2045,16 +2080,39 @@ def _run_categorical_error_experiment_for_k(
     if not 1 <= k <= horizon:
         raise ValueError(f"k={k} must lie in [1, {horizon}]")
     selected_modes = tuple(dict.fromkeys(evaluation_modes))
-    if selected_modes != (CATEGORICAL_EVALUATION_MODE,):
+    invalid_modes = set(selected_modes).difference(CATEGORICAL_EVALUATION_MODES)
+    if not selected_modes or invalid_modes:
         raise ValueError(
-            "Categorical evaluation_modes must contain only 'categorical'"
+            "Categorical evaluation_modes must contain supported categorical "
+            "mechanisms"
         )
+    run_categorical_ours = CATEGORICAL_EVALUATION_MODE in selected_modes
+    run_categorical_bun = BUN_BLACKBOX_CATEGORICAL_MODE in selected_modes
 
     alphabet = resolve_experiment_alphabet(dataset_collection)
+    bits_per_category = (len(alphabet) - 1).bit_length()
+    binary_window_length = bits_per_category * k
+    binary_horizon = bits_per_category * horizon
+    n_pad = 0
+    if run_categorical_bun:
+        n_pad = padding_per_bin(
+            binary_window_length,
+            binary_horizon,
+            config.RHO,
+            config.BETA,
+            config.PADDING_RULE,
+            config.FIXED_PADDING_PER_BIN,
+        )
+        print(
+            f"k={k}: categorical Bun reduction uses binary K="
+            f"{binary_window_length}, H={binary_horizon}, padding="
+            f"{n_pad:,} per binary window bin"
+        )
     metric_options = modes.metric_options
     dataset_length_rows: list[dict[str, object]] = []
     dataset_time_rows: list[dict[str, object]] = []
     tracking_rows: list[dict[str, object]] = []
+    failed_mode_trials: set[tuple[str, int]] = set()
     dataset_count = len(dataset_collection)
 
     for dataset, data in enumerate(dataset_collection):
@@ -2064,38 +2122,113 @@ def _run_categorical_error_experiment_for_k(
             max_length=k,
         )
         for trial in range(config.N_TRIALS):
-            categorical_seed = seed_grid[dataset][trial][0]
-            started = perf_counter()
-            categorical_result = run_categorical_algorithm(
-                data,
-                alphabet,
-                k,
-                config.RHO,
-                np.random.default_rng(categorical_seed),
-            )
-            categorical_result["runtime_seconds"] = perf_counter() - started
-            errors = evaluate_categorical_error_metrics(
-                categorical_result,
-                true_counts,
-                n_users,
-                k,
-                modes.ell_values,
-                trial,
-                time_ell_values=modes.evaluated_time_ell_values,
-                **metric_options,
-            )
-            dataset_length_rows.extend(
-                {**row, "dataset": dataset} for row in errors.by_length
-            )
-            dataset_time_rows.extend(
-                {**row, "dataset": dataset} for row in errors.by_time
-            )
-            tracking_rows.append(
-                {
-                    **tracking_record(categorical_result, trial),
-                    "dataset": dataset,
-                }
-            )
+            categorical_seed, bun_seed, _ = seed_grid[dataset][trial]
+
+            if run_categorical_ours:
+                started = perf_counter()
+                categorical_result = run_categorical_algorithm(
+                    data,
+                    alphabet,
+                    k,
+                    config.RHO,
+                    np.random.default_rng(categorical_seed),
+                )
+                categorical_result["runtime_seconds"] = (
+                    perf_counter() - started
+                )
+                errors = evaluate_categorical_error_metrics(
+                    categorical_result,
+                    true_counts,
+                    n_users,
+                    k,
+                    modes.ell_values,
+                    trial,
+                    mode=CATEGORICAL_EVALUATION_MODE,
+                    time_ell_values=modes.evaluated_time_ell_values,
+                    **metric_options,
+                )
+                dataset_length_rows.extend(
+                    {**row, "dataset": dataset} for row in errors.by_length
+                )
+                dataset_time_rows.extend(
+                    {**row, "dataset": dataset} for row in errors.by_time
+                )
+                tracking_rows.append(
+                    {
+                        **tracking_record(categorical_result, trial),
+                        "dataset": dataset,
+                    }
+                )
+                del categorical_result
+
+            if run_categorical_bun:
+                try:
+                    started = perf_counter()
+                    bun_result = bun_blackbox_categorical(
+                        data,
+                        alphabet,
+                        k,
+                        config.RHO,
+                        n_pad,
+                        np.random.default_rng(bun_seed),
+                    )
+                    bun_result["runtime_seconds"] = perf_counter() - started
+                    errors = evaluate_categorical_error_metrics(
+                        bun_result,
+                        true_counts,
+                        n_users,
+                        k,
+                        modes.ell_values,
+                        trial,
+                        mode=BUN_BLACKBOX_CATEGORICAL_MODE,
+                        time_ell_values=modes.evaluated_time_ell_values,
+                        **metric_options,
+                    )
+                    dataset_length_rows.extend(
+                        {**row, "dataset": dataset}
+                        for row in errors.by_length
+                    )
+                    dataset_time_rows.extend(
+                        {**row, "dataset": dataset} for row in errors.by_time
+                    )
+                    tracking_rows.append(
+                        {
+                            **tracking_record(bun_result, trial),
+                            "dataset": dataset,
+                        }
+                    )
+                    del bun_result
+                except RuntimeError as error:
+                    failed_mode_trials.add(
+                        (BUN_BLACKBOX_CATEGORICAL_MODE, trial)
+                    )
+                    prefix = (
+                        f"Dataset {dataset + 1}/{dataset_count}, "
+                        if dataset_count > 1
+                        else ""
+                    )
+                    print(
+                        f"{prefix}k={k}, trial {trial + 1}: categorical Bun "
+                        f"reduction failed: {error}"
+                    )
+                    tracking_rows.append(
+                        {
+                            **tracking_record(
+                                {
+                                    "name": (
+                                        "Bun et al. through binary reduction"
+                                    ),
+                                    "mechanism": (
+                                        BUN_BLACKBOX_CATEGORICAL_MODE
+                                    ),
+                                },
+                                trial,
+                                succeeded=False,
+                                error=str(error),
+                            ),
+                            "dataset": dataset,
+                        }
+                    )
 
             if dataset_count == 1:
                 print(f"Completed trial {trial + 1}/{config.N_TRIALS}")
@@ -2120,6 +2253,7 @@ def _run_categorical_error_experiment_for_k(
         n_users=n_users,
         modes=modes,
         privacy=privacy,
+        failed_mode_trials=failed_mode_trials,
     )
     if present_fixed_outputs:
         _present_fixed_error_experiment_result(
@@ -2393,7 +2527,7 @@ def run_error_experiment(
     """Run and present the configured fixed-k mechanism family."""
 
     if is_categorical_experiment():
-        evaluation_modes = (CATEGORICAL_EVALUATION_MODE,)
+        evaluation_modes = CATEGORICAL_EVALUATION_MODES
     else:
         raw_mode = RAW_BASELINE_MODES[config.RAW_BASELINE_ESTIMAND]
         evaluation_modes = (

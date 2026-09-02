@@ -109,6 +109,7 @@ ESTIMATOR_DEFINITIONS = {
     "bun-raw-proportion": "released_padded_count / n_star",
     "bun-debiased": "(released_padded_count - padding_count) / n",
     "categorical": "synthetic_count / n",
+    "bun_blackbox_categorical": "synthetic_count / n",
 }
 
 
@@ -319,6 +320,7 @@ def evaluate_categorical_error_metrics(
     ell_values: Iterable[int],
     trial: int,
     *,
+    mode: str | None = None,
     time_ell_values: Iterable[int] = (),
     compute_max_time_max_string: bool,
     compute_average_time_max_string: bool,
@@ -329,10 +331,12 @@ def evaluate_categorical_error_metrics(
     :func:`categorical_algorithms.run_categorical_algorithm`.  Its synthetic
     rows are converted to categorical suffix histograms using the result's
     ordered alphabet.  For every requested length and release time, the error
-    is ``abs(synthetic_count - true_count) / n_users``.  The returned rows use
-    the same schema and aggregation definitions as :func:`evaluate_error_metrics`,
-    so the existing across-dataset summaries and plotting code can consume
-    them unchanged.
+    is ``abs(synthetic_count - true_count) / n_users``.  The black-box Bun
+    reduction may release a padded population ``n_star``; its histograms must
+    sum to that released population, while errors retain the original
+    ``n_users`` denominator.  The returned rows use the same schema and
+    aggregation definitions as :func:`evaluate_error_metrics`, so the existing
+    across-dataset summaries and plotting code can consume them unchanged.
     """
 
     if not isinstance(result, Mapping):
@@ -366,13 +370,23 @@ def evaluate_categorical_error_metrics(
     ):
         raise ValueError("k must be a positive integer")
 
+    if mode is None:
+        mode_value = result.get("mechanism", result.get("mode", "categorical"))
+        if not isinstance(mode_value, str):
+            raise ValueError("Categorical mechanism metadata must be a string")
+        mode = mode_value
+    if mode == "categorical":
+        label = "Categorical continual mechanism"
+    elif mode == "bun_blackbox_categorical":
+        label = "Bun et al. through binary reduction"
+    else:
+        raise ValueError(f"Unknown categorical evaluation mode: {mode}")
+
     synthetic_data = np.asarray(result.get("synthetic_data"))
     if synthetic_data.ndim != 2 or synthetic_data.shape[0] == 0 or synthetic_data.shape[1] == 0:
         raise ValueError(
             "result['synthetic_data'] must be a nonempty users-by-time matrix"
         )
-    if synthetic_data.shape[0] != int(n_users):
-        raise ValueError("Categorical synthetic data must preserve n_users")
     horizon = synthetic_data.shape[1]
     if k > horizon:
         raise ValueError("k must lie in [1, synthetic horizon]")
@@ -381,11 +395,15 @@ def evaluate_categorical_error_metrics(
     if (
         isinstance(population_value, (bool, np.bool_))
         or not isinstance(population_value, (int, np.integer))
-        or int(population_value) != int(n_users)
+        or int(population_value) <= 0
+        or int(population_value) != synthetic_data.shape[0]
     ):
         raise ValueError(
-            "result population_size must equal the original n_users"
+            "result population_size must equal the number of synthetic rows"
         )
+    released_population = int(population_value)
+    if mode == "categorical" and released_population != int(n_users):
+        raise ValueError("Categorical synthetic data must preserve n_users")
 
     length_ell_values = {int(ell) for ell in ell_values}
     time_ell_values = {int(ell) for ell in time_ell_values}
@@ -396,7 +414,7 @@ def evaluate_categorical_error_metrics(
         return EvaluatedErrors(by_length=[], by_time=[])
 
     # Import locally to keep the general metrics module independent at import
-    # time while still accepting the categorical mechanism's public result.
+    # time while still accepting the categorical mechanisms' public results.
     from categorical_algorithms import categorical_suffix_histograms
 
     estimated_counts = categorical_suffix_histograms(
@@ -405,8 +423,6 @@ def evaluate_categorical_error_metrics(
         max(requested_ell_values),
     )
     alphabet_size = estimated_counts[1].shape[1]
-    label = "Categorical continual mechanism"
-    mode = "categorical"
     estimator = ESTIMATOR_DEFINITIONS[mode]
     length_rows: list[dict[str, object]] = []
     time_rows: list[dict[str, object]] = []
@@ -433,9 +449,12 @@ def evaluate_categorical_error_metrics(
             raise ValueError("No common evaluation times t = k,...,T")
         if not np.all(truth.sum(axis=1, dtype=np.int64) == n_users):
             raise ValueError("True histograms must sum to n_users")
-        if not np.all(estimated.sum(axis=1, dtype=np.int64) == n_users):
+        if not np.all(
+            estimated.sum(axis=1, dtype=np.int64) == released_population
+        ):
             raise ValueError(
-                "Categorical synthetic histograms must sum to n_users"
+                "Categorical synthetic histograms must sum to the released "
+                "population"
             )
 
         error = estimated.astype(float)
@@ -454,6 +473,7 @@ def evaluate_categorical_error_metrics(
                 "trial": trial,
                 "algorithm": label,
                 "mode": mode,
+                "mechanism": mode,
                 "estimator": estimator,
                 "ell": ell,
             }
@@ -472,6 +492,7 @@ def evaluate_categorical_error_metrics(
                     "trial": trial,
                     "algorithm": label,
                     "mode": mode,
+                    "mechanism": mode,
                     "estimator": estimator,
                     "ell": ell,
                     "time": time,
@@ -512,6 +533,8 @@ def average_error_rows_across_datasets(
         "estimator",
         "ell",
     ]
+    if "mechanism" in frame.columns:
+        identity_columns.insert(3, "mechanism")
     if "time" in frame.columns:
         identity_columns.append("time")
     required = {"dataset", *identity_columns}
@@ -590,9 +613,14 @@ def summarize_error_by_length(
     """Aggregate enabled error definitions over trials."""
 
     rows: list[dict[str, object]] = []
-    for (algorithm, mode, ell), group in frame.groupby(
-        ["algorithm", "mode", "ell"], sort=False
-    ):
+    group_columns = ["algorithm", "mode"]
+    if "mechanism" in frame.columns:
+        group_columns.append("mechanism")
+    group_columns.append("ell")
+    for group_key, group in frame.groupby(group_columns, sort=False):
+        if not isinstance(group_key, tuple):
+            group_key = (group_key,)
+        identity = dict(zip(group_columns, group_key))
         estimators = group["estimator"].drop_duplicates()
         if len(estimators) != 1:
             raise ValueError("Each mode must use exactly one estimator")
@@ -611,10 +639,15 @@ def summarize_error_by_length(
             rows.append(
                 {
                     "definition": definition,
-                    "algorithm": algorithm,
-                    "mode": mode,
+                    "algorithm": identity["algorithm"],
+                    "mode": identity["mode"],
+                    **(
+                        {"mechanism": identity["mechanism"]}
+                        if "mechanism" in identity
+                        else {}
+                    ),
                     "estimator": estimator,
-                    "ell": int(ell),
+                    "ell": int(identity["ell"]),
                     "successful_trials": int(group["trial"].nunique()),
                     "normalized_error": normalized_error,
                     "n_scaled_error": normalized_error * n_users,
@@ -625,12 +658,16 @@ def summarize_error_by_length(
         "definition",
         "algorithm",
         "mode",
+    ]
+    if "mechanism" in frame.columns:
+        columns.append("mechanism")
+    columns.extend([
         "estimator",
         "ell",
         "successful_trials",
         "normalized_error",
         "n_scaled_error",
-    ]
+    ])
     if not rows:
         return pd.DataFrame(columns=columns)
     return (
@@ -650,6 +687,10 @@ def summarize_trial_variability(
         "statistic",
         "algorithm",
         "mode",
+    ]
+    if "mechanism" in frame.columns:
+        columns.append("mechanism")
+    columns.extend([
         "estimator",
         "ell",
         "successful_trials",
@@ -662,7 +703,7 @@ def summarize_trial_variability(
         "median_normalized_error",
         "q75_normalized_error",
         "q95_normalized_error",
-    ]
+    ])
     if frame.empty:
         return pd.DataFrame(columns=columns)
     statistics = {
@@ -677,9 +718,14 @@ def summarize_trial_variability(
         )
 
     rows: list[dict[str, object]] = []
-    for (algorithm, mode, ell), group in frame.groupby(
-        ["algorithm", "mode", "ell"], sort=False
-    ):
+    group_columns = ["algorithm", "mode"]
+    if "mechanism" in frame.columns:
+        group_columns.append("mechanism")
+    group_columns.append("ell")
+    for group_key, group in frame.groupby(group_columns, sort=False):
+        if not isinstance(group_key, tuple):
+            group_key = (group_key,)
+        identity = dict(zip(group_columns, group_key))
         estimators = group["estimator"].drop_duplicates()
         if len(estimators) != 1:
             raise ValueError("Each mode must use exactly one estimator")
@@ -696,10 +742,15 @@ def summarize_trial_variability(
                 {
                     "definition": TRIAL_VARIABILITY,
                     "statistic": statistic,
-                    "algorithm": algorithm,
-                    "mode": mode,
+                    "algorithm": identity["algorithm"],
+                    "mode": identity["mode"],
+                    **(
+                        {"mechanism": identity["mechanism"]}
+                        if "mechanism" in identity
+                        else {}
+                    ),
                     "estimator": str(estimators.iloc[0]),
-                    "ell": int(ell),
+                    "ell": int(identity["ell"]),
                     "successful_trials": int(group["trial"].nunique()),
                     "mean_normalized_error": mean,
                     "trial_variance": variance,
@@ -730,6 +781,7 @@ def tracking_record(
         "algorithm": result.get(
             "name", "Bun et al. fixed-window mechanism"
         ),
+        "mechanism": result.get("mechanism", np.nan),
         "succeeded": succeeded,
         "error": error,
         "runtime_seconds": result.get("runtime_seconds", np.nan),
@@ -805,12 +857,12 @@ def categorical_privacy_table(
     delta: float,
     alphabet_size: int,
 ) -> pd.DataFrame:
-    """Account for the binary Algorithm 1 call in the categorical reduction.
+    """Account for both binary calls used by the categorical mechanisms.
 
     An alphabet of size ``d`` uses ``b = ceil(log2(d))`` bits per category.
-    The categorical reduction invokes Algorithm 1 once with window length
-    ``b * k`` and horizon ``b * horizon`` while passing the global ``rho``
-    budget through unchanged.  The returned one-row table retains the columns
+    Each categorical reduction invokes its binary mechanism once with window
+    length ``b * k`` and horizon ``b * horizon`` while passing the global
+    ``rho`` budget through unchanged.  The returned table retains the columns
     of :func:`privacy_table` and records both the public categorical parameters
     and the internal binary parameters used for the accounting.
     """
@@ -842,22 +894,31 @@ def categorical_privacy_table(
         rho,
         delta,
     )
-    algorithm_1 = binary_accounting.loc[
-        binary_accounting["algorithm"] == "Algorithm 1 (ours)"
+    selected = binary_accounting.loc[
+        binary_accounting["algorithm"].isin(
+            [
+                "Algorithm 1 (ours)",
+                "Bun et al. fixed-window mechanism",
+            ]
+        )
     ].copy()
-    if len(algorithm_1) != 1:
-        raise RuntimeError("Algorithm 1 privacy accounting row is missing")
+    if len(selected) != 2:
+        raise RuntimeError("Categorical binary privacy accounting rows are missing")
 
-    algorithm_1.loc[:, "algorithm"] = "Categorical continual mechanism"
-    algorithm_1.insert(1, "categorical_window_length", k)
-    algorithm_1.insert(2, "categorical_horizon", horizon)
-    algorithm_1.insert(3, "alphabet_size", alphabet_size)
-    algorithm_1.insert(4, "bits_per_category", bits_per_category)
-    algorithm_1.insert(
-        5,
-        "binary_window_length",
-        binary_window_length,
+    selected.insert(1, "binary_algorithm", selected["algorithm"].copy())
+    selected.insert(
+        1,
+        "mechanism",
+        ["categorical", "bun_blackbox_categorical"],
     )
-    algorithm_1.insert(6, "binary_horizon", binary_horizon)
-    algorithm_1.insert(7, "binary_algorithm", "Algorithm 1 (ours)")
-    return algorithm_1.reset_index(drop=True)
+    selected.loc[:, "algorithm"] = [
+        "Categorical continual mechanism",
+        "Bun et al. through binary reduction",
+    ]
+    selected.insert(2, "categorical_window_length", k)
+    selected.insert(3, "categorical_horizon", horizon)
+    selected.insert(4, "alphabet_size", alphabet_size)
+    selected.insert(5, "bits_per_category", bits_per_category)
+    selected.insert(6, "binary_window_length", binary_window_length)
+    selected.insert(7, "binary_horizon", binary_horizon)
+    return selected.reset_index(drop=True)

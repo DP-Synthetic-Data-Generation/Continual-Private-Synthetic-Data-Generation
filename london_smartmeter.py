@@ -2,15 +2,16 @@
 
 The raw Low Carbon London files contain one interval-ending electricity
 reading per household and half hour.  This module translates one or more CSV
-partitions into the users-by-evaluation-day binary panel consumed by the
-project's shared experiment pipeline.  It deliberately owns only the
-dataset-specific translation; privacy mechanisms, metrics, and plotting stay
-outside this module.
+partitions into users-by-evaluation-half-hour binary or categorical panels
+consumed by the project's shared experiment pipeline.  It deliberately owns
+only the dataset-specific translation; privacy mechanisms, metrics, and
+plotting stay outside this module.
 
 Raw timestamps are interpreted as the end of the preceding half hour.  Thus,
 the 48 readings assigned to a calendar day run from 00:30 on that day through
 00:00 on the following day.  A household is retained only when every expected
-half-hour slot in both configured periods has one finite numeric reading.
+calibration slot and selected leading evaluation slot has one finite numeric
+reading.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ DEFAULT_EVALUATION_START = "2013-02-01"
 DEFAULT_EVALUATION_END = "2013-03-02"
 DEFAULT_TARIFF = "Std"
 DEFAULT_CHUNK_ROWS = 250_000
+DEFAULT_CATEGORICAL_ALPHABET_SIZE = 4
 HALF_HOUR = pd.Timedelta(minutes=30)
 
 
@@ -279,7 +281,7 @@ def _normalized_tariff(values: pd.Series) -> pd.Series:
     return normalized.replace({"standard": "std"})
 
 
-def preprocess_london_smartmeter(
+def _preprocess_london_smartmeter(
     data_dir: str | Path,
     *,
     file_pattern: str = DEFAULT_FILE_PATTERN,
@@ -287,17 +289,28 @@ def preprocess_london_smartmeter(
     calibration_end: object = DEFAULT_CALIBRATION_END,
     evaluation_start: object = DEFAULT_EVALUATION_START,
     evaluation_end: object = DEFAULT_EVALUATION_END,
+    horizon: int | None = None,
     tariff: str = DEFAULT_TARIFF,
     chunk_rows: int = DEFAULT_CHUNK_ROWS,
+    alphabet_size: int,
 ) -> LondonSmartMeterResult:
-    """Build a complete-case binary daily panel from CSV partitions.
+    """Build a complete-case household-relative half-hourly panel.
 
     All matching partitions are combined before duplicate and completeness
-    checks, so a household may have readings split across files.  Exact
-    duplicate household/timestamp numeric values are collapsed.  A household
+    checks, so a household may have readings split across files.  ``horizon``
+    selects leading evaluation half-hours; ``None`` selects the complete
+    configured evaluation period. Exact duplicate household/timestamp numeric
+    values are collapsed.  A household
     is excluded if an expected slot contains a nonnumeric/nonfinite value or
     conflicting numeric duplicates, or if any expected slot remains absent.
     No value is imputed.
+
+    All of a household's calibration-period half-hour readings define quantile
+    thresholds at j / alphabet_size for j = 1, ..., alphabet_size - 1. Each
+    evaluation half-hour reading is categorized independently against those
+    thresholds, so every output column represents one half-hour slot. An
+    evaluation value equal to a threshold remains in the lower category. For
+    two categories this is a strict-above-calibration-median translation.
     """
 
     cal_start = _date(calibration_start, "calibration_start")
@@ -319,18 +332,44 @@ def preprocess_london_smartmeter(
     ):
         raise ValueError("chunk_rows must be a positive integer")
     chunk_rows = int(chunk_rows)
+    if (
+        isinstance(alphabet_size, (bool, np.bool_))
+        or not isinstance(alphabet_size, Integral)
+        or alphabet_size < 2
+    ):
+        raise ValueError("alphabet_size must be an integer of at least 2")
+    alphabet_size = int(alphabet_size)
+
+    calibration_slots = _period_slots(cal_start, cal_end)
+    configured_evaluation_slots = _period_slots(eval_start, eval_end)
+    if horizon is not None:
+        if (
+            isinstance(horizon, (bool, np.bool_))
+            or not isinstance(horizon, Integral)
+            or horizon <= 0
+        ):
+            raise ValueError("horizon must be None or a positive integer")
+        horizon = int(horizon)
+        if horizon > len(configured_evaluation_slots):
+            raise ValueError(
+                f"Requested horizon {horizon} exceeds the configured London "
+                f"evaluation period's {len(configured_evaluation_slots)} "
+                "half-hour time steps; extend evaluation_end."
+            )
+        evaluation_slots = configured_evaluation_slots[:horizon]
+    else:
+        evaluation_slots = configured_evaluation_slots
 
     partitions = discover_london_partitions(data_dir, file_pattern)
-    calibration_slots = _period_slots(cal_start, cal_end)
-    evaluation_slots = _period_slots(eval_start, eval_end)
     expected_slots = calibration_slots.append(evaluation_slots)
     expected_count = len(expected_slots)
     target_tariff = tariff.strip().casefold()
     if target_tariff == "standard":
         target_tariff = "std"
 
-    # Only the configured periods are materialized.  This keeps memory tied to
-    # the target panel size rather than to the total number of raw rows/files.
+    # Only the calibration slots and selected evaluation prefix are
+    # materialized. This keeps memory tied to the target panel size rather than
+    # to the total number of raw rows/files.
     observations: dict[str, np.ndarray] = {}
     invalid_households: set[str] = set()
     distinct_households: set[str] = set()
@@ -428,25 +467,31 @@ def preprocess_london_smartmeter(
     )
     if not retained_ids:
         raise ValueError(
-            "No standard-tariff households have complete finite readings for "
-            "both configured periods."
+            "No households in the requested tariff group have complete finite "
+            "readings for the calibration period and selected evaluation "
+            "half-hours."
         )
 
     complete = np.stack([observations[household] for household in retained_ids])
-    calibration_day_count = (cal_end - cal_start).days + 1
-    evaluation_day_count = (eval_end - eval_start).days + 1
     calibration_half_hours = len(calibration_slots)
-    calibration_daily = complete[:, :calibration_half_hours].reshape(
-        len(retained_ids), calibration_day_count, 48
-    ).sum(axis=2)
-    evaluation_daily = complete[:, calibration_half_hours:].reshape(
-        len(retained_ids), evaluation_day_count, 48
-    ).sum(axis=2)
-    baselines = np.median(calibration_daily, axis=1)
-    matrix = (evaluation_daily > baselines[:, np.newaxis]).astype(
-        np.uint8,
-        copy=False,
+    calibration_readings = complete[:, :calibration_half_hours]
+    evaluation_readings = complete[:, calibration_half_hours:]
+    quantile_probabilities = np.arange(1, alphabet_size) / alphabet_size
+    thresholds = np.quantile(
+        calibration_readings,
+        quantile_probabilities,
+        axis=1,
+    ).T
+    # Counting thresholds that are strictly below the observation assigns an
+    # exact-threshold value to the lower bin. With d=2 this is the elementwise
+    # evaluation_reading > household_calibration_median rule.
+    matrix = np.sum(
+        evaluation_readings[:, :, np.newaxis] > thresholds[:, np.newaxis, :],
+        axis=2,
+        dtype=np.int64,
     )
+    if alphabet_size == 2:
+        matrix = matrix.astype(np.uint8, copy=False)
 
     metadata: dict[str, object] = {
         "partition_files": tuple(str(path) for path in partitions),
@@ -456,17 +501,99 @@ def preprocess_london_smartmeter(
         "retained_households": len(retained_ids),
         "min_timestamp": minimum_timestamp,
         "max_timestamp": maximum_timestamp,
-        "fraction_ones": float(matrix.mean()),
         "calibration_start": cal_start.date().isoformat(),
         "calibration_end": cal_end.date().isoformat(),
         "evaluation_start": eval_start.date().isoformat(),
         "evaluation_end": eval_end.date().isoformat(),
         "tariff": tariff.strip(),
+        "time_step": "half_hour",
+        "time_step_minutes": 30,
+        "calibration_time_steps": len(calibration_slots),
+        "evaluation_time_steps": len(evaluation_slots),
+        "configured_evaluation_time_steps": len(configured_evaluation_slots),
+        "selected_evaluation_first_timestamp": evaluation_slots[0],
+        "selected_evaluation_last_timestamp": evaluation_slots[-1],
     }
+    if alphabet_size == 2:
+        # Binary panels use the compact historical summary rather than
+        # categorical alphabet metadata.
+        metadata["fraction_ones"] = float(matrix.mean())
+    else:
+        metadata["alphabet_size"] = alphabet_size
+        metadata["alphabet"] = tuple(range(alphabet_size))
+        metadata["calibration_quantile_probabilities"] = tuple(
+            float(value) for value in quantile_probabilities
+        )
+        metadata["category_fractions"] = tuple(
+            float(np.mean(matrix == category))
+            for category in range(alphabet_size)
+        )
     return LondonSmartMeterResult(
         matrix=matrix,
         household_ids=retained_ids,
         metadata=metadata,
+    )
+
+
+def preprocess_london_smartmeter(
+    data_dir: str | Path,
+    *,
+    file_pattern: str = DEFAULT_FILE_PATTERN,
+    calibration_start: object = DEFAULT_CALIBRATION_START,
+    calibration_end: object = DEFAULT_CALIBRATION_END,
+    evaluation_start: object = DEFAULT_EVALUATION_START,
+    evaluation_end: object = DEFAULT_EVALUATION_END,
+    horizon: int | None = None,
+    tariff: str = DEFAULT_TARIFF,
+    chunk_rows: int = DEFAULT_CHUNK_ROWS,
+) -> LondonSmartMeterResult:
+    """Build the strict-above-calibration-median half-hourly London panel."""
+
+    return _preprocess_london_smartmeter(
+        data_dir,
+        file_pattern=file_pattern,
+        calibration_start=calibration_start,
+        calibration_end=calibration_end,
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
+        horizon=horizon,
+        tariff=tariff,
+        chunk_rows=chunk_rows,
+        alphabet_size=2,
+    )
+
+
+def preprocess_london_smartmeter_categorical(
+    data_dir: str | Path,
+    *,
+    alphabet_size: int = DEFAULT_CATEGORICAL_ALPHABET_SIZE,
+    file_pattern: str = DEFAULT_FILE_PATTERN,
+    calibration_start: object = DEFAULT_CALIBRATION_START,
+    calibration_end: object = DEFAULT_CALIBRATION_END,
+    evaluation_start: object = DEFAULT_EVALUATION_START,
+    evaluation_end: object = DEFAULT_EVALUATION_END,
+    horizon: int | None = None,
+    tariff: str = DEFAULT_TARIFF,
+    chunk_rows: int = DEFAULT_CHUNK_ROWS,
+) -> LondonSmartMeterResult:
+    """Build a household-relative quantile-binned categorical London panel.
+
+    The ordered alphabet is (0, ..., alphabet_size - 1). Thresholds are
+    estimated independently per household from all calibration-period
+    half-hour readings. Every evaluation half-hour is categorized separately.
+    """
+
+    return _preprocess_london_smartmeter(
+        data_dir,
+        file_pattern=file_pattern,
+        calibration_start=calibration_start,
+        calibration_end=calibration_end,
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
+        horizon=horizon,
+        tariff=tariff,
+        chunk_rows=chunk_rows,
+        alphabet_size=alphabet_size,
     )
 
 
@@ -478,10 +605,11 @@ def load_london_smartmeter_binary(
     calibration_end: object = DEFAULT_CALIBRATION_END,
     evaluation_start: object = DEFAULT_EVALUATION_START,
     evaluation_end: object = DEFAULT_EVALUATION_END,
+    horizon: int | None = None,
     tariff: str = DEFAULT_TARIFF,
     chunk_rows: int = DEFAULT_CHUNK_ROWS,
 ) -> np.ndarray:
-    """Return only the canonical users-by-evaluation-day binary matrix."""
+    """Return the users-by-evaluation-half-hour binary matrix."""
 
     return preprocess_london_smartmeter(
         data_dir,
@@ -490,6 +618,36 @@ def load_london_smartmeter_binary(
         calibration_end=calibration_end,
         evaluation_start=evaluation_start,
         evaluation_end=evaluation_end,
+        horizon=horizon,
+        tariff=tariff,
+        chunk_rows=chunk_rows,
+    ).matrix
+
+
+def load_london_smartmeter_categorical(
+    data_dir: str | Path,
+    *,
+    alphabet_size: int = DEFAULT_CATEGORICAL_ALPHABET_SIZE,
+    file_pattern: str = DEFAULT_FILE_PATTERN,
+    calibration_start: object = DEFAULT_CALIBRATION_START,
+    calibration_end: object = DEFAULT_CALIBRATION_END,
+    evaluation_start: object = DEFAULT_EVALUATION_START,
+    evaluation_end: object = DEFAULT_EVALUATION_END,
+    horizon: int | None = None,
+    tariff: str = DEFAULT_TARIFF,
+    chunk_rows: int = DEFAULT_CHUNK_ROWS,
+) -> np.ndarray:
+    """Return the categorical users-by-evaluation-half-hour London matrix."""
+
+    return preprocess_london_smartmeter_categorical(
+        data_dir,
+        alphabet_size=alphabet_size,
+        file_pattern=file_pattern,
+        calibration_start=calibration_start,
+        calibration_end=calibration_end,
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
+        horizon=horizon,
         tariff=tariff,
         chunk_rows=chunk_rows,
     ).matrix
@@ -508,6 +666,12 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--calibration-end", default=DEFAULT_CALIBRATION_END)
     parser.add_argument("--evaluation-start", default=DEFAULT_EVALUATION_START)
     parser.add_argument("--evaluation-end", default=DEFAULT_EVALUATION_END)
+    parser.add_argument(
+        "--horizon",
+        type=int,
+        default=None,
+        help="Leading evaluation half-hours to use; default: entire period",
+    )
     parser.add_argument("--tariff", default=DEFAULT_TARIFF)
     parser.add_argument("--chunk-rows", type=int, default=DEFAULT_CHUNK_ROWS)
     return parser
@@ -524,6 +688,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         calibration_end=arguments.calibration_end,
         evaluation_start=arguments.evaluation_start,
         evaluation_end=arguments.evaluation_end,
+        horizon=arguments.horizon,
         tariff=arguments.tariff,
         chunk_rows=arguments.chunk_rows,
     )
