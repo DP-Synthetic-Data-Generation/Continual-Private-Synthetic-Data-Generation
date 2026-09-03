@@ -14,6 +14,7 @@ from metrics import (
     evaluate_error_metrics,
     privacy_table,
     summarize_error_by_length,
+    summarize_pattern_error_distribution,
     summarize_trial_variability,
 )
 
@@ -509,6 +510,230 @@ class ErrorDefinitionTests(unittest.TestCase):
                 compute_max_time_max_string=True,
                 compute_average_time_max_string=False,
             )
+
+    def test_pattern_error_distribution_keeps_bun_padding_peak(self) -> None:
+        truth = {
+            1: np.array([[5, 5], [5, 5], [5, 5]]),
+            2: np.array(
+                [[3, 2, 2, 3], [3, 2, 2, 3], [3, 2, 2, 3]]
+            ),
+        }
+        padded = {
+            1: truth[1] + 6,
+            2: truth[2] + 3,
+        }
+        result = {
+            "counts": padded,
+            "population_size": 22,
+            "padding_per_bin": 3,
+        }
+
+        raw = evaluate_error_metrics(
+            result,
+            truth,
+            n_users=10,
+            k=2,
+            ell_values=[],
+            trial=0,
+            mode="bun-raw",
+            pattern_error_ell_values=[1, 2],
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+        )
+        self.assertEqual(raw.by_length, [])
+        self.assertEqual(raw.by_time, [])
+        self.assertEqual(
+            [
+                (
+                    row["ell"],
+                    row["error"],
+                    row["pattern_time_count"],
+                    row["true_count_time_observations"],
+                )
+                for row in raw.by_pattern_error
+            ],
+            [(1, 0.6, 4, 20), (2, 0.3, 8, 20)],
+        )
+
+        debiased = evaluate_error_metrics(
+            result,
+            truth,
+            n_users=10,
+            k=2,
+            ell_values=[],
+            trial=0,
+            mode="bun-debiased",
+            pattern_error_ell_values=[1, 2],
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+        )
+        self.assertEqual(
+            [
+                (
+                    row["ell"],
+                    row["error"],
+                    row["pattern_time_count"],
+                    row["true_count_time_observations"],
+                )
+                for row in debiased.by_pattern_error
+            ],
+            [(1, 0.0, 4, 20), (2, 0.0, 8, 20)],
+        )
+
+    def test_categorical_pattern_distribution_counts_unseen_bins(self) -> None:
+        alphabet = (0, 1, 2)
+        source = np.array([[0, 0], [1, 1]], dtype=np.int64)
+        truth = categorical_suffix_histograms(source, alphabet, 2)
+
+        evaluated = evaluate_categorical_error_metrics(
+            {
+                "synthetic_data": source.copy(),
+                "population_size": 2,
+                "alphabet": alphabet,
+            },
+            truth,
+            n_users=2,
+            k=2,
+            ell_values=[],
+            trial=0,
+            pattern_error_ell_values=[2],
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+        )
+
+        [zero_row] = evaluated.by_pattern_error
+        self.assertEqual(zero_row["ell"], 2)
+        self.assertEqual(zero_row["error"], 0.0)
+        self.assertEqual(zero_row["release_count"], 1)
+        self.assertEqual(zero_row["patterns_per_release"], 9)
+        self.assertEqual(zero_row["pattern_time_count"], 9)
+        self.assertEqual(zero_row["true_count_time_observations"], 2)
+        self.assertEqual(zero_row["population_per_release"], 2)
+
+    def test_pattern_distribution_weights_bins_by_true_counts(self) -> None:
+        alphabet = (0, 1, 2)
+        source = np.zeros((2, 2), dtype=np.int64)
+        synthetic = np.ones((2, 2), dtype=np.int64)
+        truth = categorical_suffix_histograms(source, alphabet, 2)
+
+        evaluated = evaluate_categorical_error_metrics(
+            {
+                "synthetic_data": synthetic,
+                "population_size": 2,
+                "alphabet": alphabet,
+            },
+            truth,
+            n_users=2,
+            k=2,
+            ell_values=[],
+            trial=0,
+            pattern_error_ell_values=[2],
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+        )
+
+        rows = {row["error"]: row for row in evaluated.by_pattern_error}
+        self.assertEqual(rows[0.0]["pattern_time_count"], 7)
+        self.assertEqual(rows[0.0]["true_count_time_observations"], 0)
+        self.assertEqual(rows[1.0]["pattern_time_count"], 2)
+        self.assertEqual(rows[1.0]["true_count_time_observations"], 2)
+
+    def test_categorical_bun_distribution_uses_original_n_scale(self) -> None:
+        alphabet = ("a", "b")
+        source = np.array([["a", "a"], ["b", "b"]], dtype=object)
+        synthetic = np.array(
+            [
+                ["a", "a"],
+                ["a", "a"],
+                ["a", "b"],
+                ["b", "a"],
+                ["b", "b"],
+                ["b", "b"],
+            ],
+            dtype=object,
+        )
+        truth = categorical_suffix_histograms(source, alphabet, 2)
+
+        evaluated = evaluate_categorical_error_metrics(
+            {
+                "synthetic_data": synthetic,
+                "population_size": 6,
+                "alphabet": alphabet,
+                "mechanism": "bun_blackbox_categorical",
+            },
+            truth,
+            n_users=2,
+            k=2,
+            ell_values=[],
+            trial=0,
+            mode="bun_blackbox_categorical",
+            pattern_error_ell_values=[2],
+            compute_max_time_max_string=False,
+            compute_average_time_max_string=False,
+        )
+
+        [peak] = evaluated.by_pattern_error
+        self.assertEqual(peak["error"], 0.5)
+        self.assertEqual(peak["pattern_time_count"], 4)
+        self.assertEqual(peak["true_count_time_observations"], 2)
+        self.assertEqual(peak["patterns_per_release"], 4)
+
+    def test_pattern_distribution_is_mean_true_count_per_release(self) -> None:
+        rows: list[dict[str, object]] = []
+        for trial in range(2):
+            for dataset in range(2):
+                rows.extend(
+                    [
+                        {
+                            "trial": trial,
+                            "dataset": dataset,
+                            "algorithm": "Algorithm 1 (ours)",
+                            "mode": "ours",
+                            "estimator": "estimated_count / n",
+                            "ell": 2,
+                            "error": error,
+                            "pattern_time_count": 4,
+                            "true_count_time_observations": (
+                                6 if error == 0.0 else 14
+                            ),
+                            "release_count": 2,
+                            "patterns_per_release": 4,
+                            "population_per_release": 10,
+                        }
+                        for error in (0.0, 0.5)
+                    ]
+                )
+        # This deliberately incomplete logical trial is valid only when the
+        # complete trial is excluded, matching expected Bun failure handling.
+        rows.extend({**row, "trial": 2} for row in rows[:2])
+        with self.assertRaisesRegex(ValueError, "all configured datasets"):
+            summarize_pattern_error_distribution(rows, 2)
+
+        summary = summarize_pattern_error_distribution(
+            rows,
+            2,
+            excluded_mode_trials={("ours", 2)},
+        )
+
+        self.assertEqual(len(summary), 2)
+        self.assertEqual({row["successful_trials"] for row in summary}, {2})
+        self.assertEqual({row["evaluated_releases"] for row in summary}, {8})
+        np.testing.assert_allclose(
+            [row["mean_patterns_per_release"] for row in summary],
+            [2.0, 2.0],
+        )
+        self.assertAlmostEqual(
+            sum(row["mean_patterns_per_release"] for row in summary),
+            4.0,
+        )
+        np.testing.assert_allclose(
+            [row["mean_true_count_per_release"] for row in summary],
+            [3.0, 7.0],
+        )
+        self.assertAlmostEqual(
+            sum(row["mean_true_count_per_release"] for row in summary),
+            10.0,
+        )
 
     def test_categorical_errors_use_the_existing_metric_row_schema(
         self,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from numbers import Integral
 
 import numpy as np
@@ -100,6 +100,7 @@ def padding_table(
 AVERAGE_TRIALS_REST_MAX = "average_trials_rest_max"
 TRIAL_VARIABILITY = "trial_variability"
 TIME_VARIABILITY = "time_variability"
+PATTERN_ERROR_DISTRIBUTION = "pattern_error_distribution"
 
 
 ESTIMATOR_DEFINITIONS = {
@@ -117,6 +118,44 @@ ESTIMATOR_DEFINITIONS = {
 class EvaluatedErrors:
     by_length: list[dict[str, object]]
     by_time: list[dict[str, object]]
+    by_pattern_error: list[dict[str, object]] = field(default_factory=list)
+
+
+def _compressed_error_frequencies(
+    absolute: np.ndarray,
+    truth: np.ndarray,
+) -> list[tuple[float, int, int]]:
+    """Compress errors and their true population mass one release at a time."""
+
+    if absolute.shape != truth.shape or absolute.ndim != 2:
+        raise ValueError(
+            "Absolute errors and true counts must be matching matrices"
+        )
+
+    frequencies: dict[float, tuple[int, int]] = {}
+    for release_errors, release_truth in zip(absolute, truth):
+        values, inverse, counts = np.unique(
+            release_errors,
+            return_inverse=True,
+            return_counts=True,
+        )
+        true_masses = np.zeros(len(values), dtype=np.int64)
+        np.add.at(
+            true_masses,
+            inverse,
+            np.asarray(release_truth, dtype=np.int64),
+        )
+        for value, count, true_mass in zip(values, counts, true_masses):
+            key = float(value)
+            old_count, old_mass = frequencies.get(key, (0, 0))
+            frequencies[key] = (
+                old_count + int(count),
+                old_mass + int(true_mass),
+            )
+    return [
+        (error, pattern_count, true_mass)
+        for error, (pattern_count, true_mass) in sorted(frequencies.items())
+    ]
 
 
 def evaluate_error_metrics(
@@ -131,6 +170,7 @@ def evaluate_error_metrics(
     time_ell_values: Iterable[int] = (),
     compute_max_time_max_string: bool,
     compute_average_time_max_string: bool,
+    pattern_error_ell_values: Iterable[int] = (),
 ) -> EvaluatedErrors:
     """Compute only the per-trial statistics needed by enabled definitions.
 
@@ -206,9 +246,15 @@ def evaluate_error_metrics(
 
     length_ell_values = {int(ell) for ell in ell_values}
     time_ell_values = {int(ell) for ell in time_ell_values}
-    requested_ell_values = sorted(length_ell_values | time_ell_values)
+    pattern_error_ell_values = {
+        int(ell) for ell in pattern_error_ell_values
+    }
+    requested_ell_values = sorted(
+        length_ell_values | time_ell_values | pattern_error_ell_values
+    )
     length_rows: list[dict[str, object]] = []
     time_rows: list[dict[str, object]] = []
+    pattern_error_rows: list[dict[str, object]] = []
     for ell in requested_ell_values:
         if not 1 <= ell <= k:
             raise ValueError("ell values must lie in [1, k]")
@@ -274,6 +320,30 @@ def evaluate_error_metrics(
             raise AssertionError(
                 "Paper raw proportion error must lie in [0, 1]"
             )
+        if ell in pattern_error_ell_values:
+            pattern_error_rows.extend(
+                {
+                    "trial": trial,
+                    "algorithm": label,
+                    "mode": mode,
+                    "estimator": estimator,
+                    "ell": ell,
+                    "error": float(error_value),
+                    "pattern_time_count": int(frequency),
+                    "true_count_time_observations": int(true_count_mass),
+                    "release_count": int(absolute.shape[0]),
+                    "patterns_per_release": int(absolute.shape[1]),
+                    "population_per_release": int(n_users),
+                }
+                for (
+                    error_value,
+                    frequency,
+                    true_count_mass,
+                ) in _compressed_error_frequencies(
+                    absolute,
+                    truth,
+                )
+            )
         if (
             ell in length_ell_values
             and (
@@ -309,7 +379,11 @@ def evaluate_error_metrics(
                 }
                 for time, value in enumerate(max_string_error, start=k)
             )
-    return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
+    return EvaluatedErrors(
+        by_length=length_rows,
+        by_time=time_rows,
+        by_pattern_error=pattern_error_rows,
+    )
 
 
 def evaluate_categorical_error_metrics(
@@ -324,6 +398,7 @@ def evaluate_categorical_error_metrics(
     time_ell_values: Iterable[int] = (),
     compute_max_time_max_string: bool,
     compute_average_time_max_string: bool,
+    pattern_error_ell_values: Iterable[int] = (),
 ) -> EvaluatedErrors:
     """Evaluate a categorical synthetic panel with the binary-flow metrics.
 
@@ -407,11 +482,16 @@ def evaluate_categorical_error_metrics(
 
     length_ell_values = {int(ell) for ell in ell_values}
     time_ell_values = {int(ell) for ell in time_ell_values}
-    requested_ell_values = sorted(length_ell_values | time_ell_values)
+    pattern_error_ell_values = {
+        int(ell) for ell in pattern_error_ell_values
+    }
+    requested_ell_values = sorted(
+        length_ell_values | time_ell_values | pattern_error_ell_values
+    )
     if any(not 1 <= ell <= k for ell in requested_ell_values):
         raise ValueError("ell values must lie in [1, k]")
     if not requested_ell_values:
-        return EvaluatedErrors(by_length=[], by_time=[])
+        return EvaluatedErrors(by_length=[], by_time=[], by_pattern_error=[])
 
     # Import locally to keep the general metrics module independent at import
     # time while still accepting the categorical mechanisms' public results.
@@ -426,6 +506,7 @@ def evaluate_categorical_error_metrics(
     estimator = ESTIMATOR_DEFINITIONS[mode]
     length_rows: list[dict[str, object]] = []
     time_rows: list[dict[str, object]] = []
+    pattern_error_rows: list[dict[str, object]] = []
 
     for ell in requested_ell_values:
         if ell not in true_counts:
@@ -461,6 +542,32 @@ def evaluate_categorical_error_metrics(
         error -= truth
         error /= n_users
         absolute = np.abs(error, out=error)
+
+        if ell in pattern_error_ell_values:
+            pattern_error_rows.extend(
+                {
+                    "trial": trial,
+                    "algorithm": label,
+                    "mode": mode,
+                    "mechanism": mode,
+                    "estimator": estimator,
+                    "ell": ell,
+                    "error": float(error_value),
+                    "pattern_time_count": int(frequency),
+                    "true_count_time_observations": int(true_count_mass),
+                    "release_count": int(absolute.shape[0]),
+                    "patterns_per_release": int(absolute.shape[1]),
+                    "population_per_release": int(n_users),
+                }
+                for (
+                    error_value,
+                    frequency,
+                    true_count_mass,
+                ) in _compressed_error_frequencies(
+                    absolute,
+                    truth,
+                )
+            )
 
         if (
             ell in length_ell_values
@@ -501,7 +608,11 @@ def evaluate_categorical_error_metrics(
                 for time, value in enumerate(max_string_error, start=k)
             )
 
-    return EvaluatedErrors(by_length=length_rows, by_time=time_rows)
+    return EvaluatedErrors(
+        by_length=length_rows,
+        by_time=time_rows,
+        by_pattern_error=pattern_error_rows,
+    )
 
 
 def average_error_rows_across_datasets(
@@ -603,6 +714,229 @@ def average_error_rows_across_datasets(
         averaged["datasets_averaged"] = int(dataset_count)
         averaged_rows.append(averaged)
     return averaged_rows
+
+
+def summarize_pattern_error_distribution(
+    rows: list[dict[str, object]],
+    dataset_count: int,
+    excluded_mode_trials: set[tuple[str, int]] | None = None,
+) -> list[dict[str, object]]:
+    """Average compressed pattern-error frequencies over all releases.
+
+    Evaluators contribute one row per distinct error within a single
+    mechanism/dataset/trial/length run.  This function keeps only complete
+    logical trials, pools equal error values, and divides by the number of
+    evaluated releases.  The plotted weight is the true count attached to
+    each pattern, so the resulting bin heights sum to the original population
+    ``n`` rather than growing with the horizon, dataset count, or trials.
+    Distinct-pattern frequencies are retained as supporting diagnostics.
+    """
+
+    if (
+        isinstance(dataset_count, (bool, np.bool_))
+        or not isinstance(dataset_count, Integral)
+        or dataset_count <= 0
+    ):
+        raise ValueError("dataset_count must be a positive integer")
+    if not rows:
+        return []
+
+    frame = pd.DataFrame(rows)
+    identity_columns = ["algorithm", "mode", "estimator", "ell"]
+    if "mechanism" in frame.columns:
+        identity_columns.insert(2, "mechanism")
+    required = {
+        "trial",
+        "dataset",
+        *identity_columns,
+        "error",
+        "pattern_time_count",
+        "true_count_time_observations",
+        "release_count",
+        "patterns_per_release",
+        "population_per_release",
+    }
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError(
+            "Pattern-error rows are missing columns: "
+            + ", ".join(sorted(missing))
+        )
+
+    excluded = excluded_mode_trials or set()
+    if excluded:
+        keep = [
+            (str(mode), int(trial)) not in excluded
+            for mode, trial in zip(frame["mode"], frame["trial"])
+        ]
+        frame = frame.loc[keep].copy()
+        if frame.empty:
+            return []
+
+    errors = pd.to_numeric(frame["error"], errors="raise").to_numpy(
+        dtype=float
+    )
+    if not np.all(np.isfinite(errors)) or np.any(errors < 0):
+        raise ValueError("Pattern errors must be finite and nonnegative")
+    frame["error"] = errors
+
+    integer_columns = (
+        "trial",
+        "dataset",
+        "ell",
+        "pattern_time_count",
+        "true_count_time_observations",
+        "release_count",
+        "patterns_per_release",
+        "population_per_release",
+    )
+    for column in integer_columns:
+        numeric = pd.to_numeric(frame[column], errors="raise").to_numpy(
+            dtype=float
+        )
+        if (
+            not np.all(np.isfinite(numeric))
+            or not np.all(numeric == np.floor(numeric))
+        ):
+            raise ValueError(f"{column} must contain finite integers")
+        frame[column] = numeric.astype(np.int64)
+    if np.any(frame["pattern_time_count"] <= 0):
+        raise ValueError("pattern_time_count must be positive")
+    if np.any(frame["true_count_time_observations"] < 0):
+        raise ValueError("true_count_time_observations must be nonnegative")
+    if np.any(frame["release_count"] <= 0):
+        raise ValueError("release_count must be positive")
+    if np.any(frame["patterns_per_release"] <= 0):
+        raise ValueError("patterns_per_release must be positive")
+    if np.any(frame["population_per_release"] <= 0):
+        raise ValueError("population_per_release must be positive")
+    if np.any(frame["ell"] <= 0):
+        raise ValueError("ell must be positive")
+
+    expected_datasets = set(range(int(dataset_count)))
+    observed_datasets = set(frame["dataset"].astype(int))
+    if not observed_datasets.issubset(expected_datasets):
+        raise ValueError(
+            "Dataset indices must lie in {0, ..., dataset_count - 1}"
+        )
+
+    logical_identity = ["trial", *identity_columns]
+    for _, group in frame.groupby(logical_identity, sort=False, dropna=False):
+        datasets = set(group["dataset"].astype(int))
+        if datasets != expected_datasets:
+            missing_datasets = sorted(expected_datasets.difference(datasets))
+            raise ValueError(
+                "Every retained pattern-error trial must contain all "
+                "configured datasets; missing dataset indices: "
+                + ", ".join(str(value) for value in missing_datasets)
+            )
+
+    run_identity = ["trial", "dataset", *identity_columns]
+    run_rows: list[dict[str, object]] = []
+    for group_key, group in frame.groupby(
+        run_identity, sort=False, dropna=False
+    ):
+        if group["error"].duplicated().any():
+            raise ValueError(
+                "Each pattern-error run must contain unique error values"
+            )
+        release_values = group["release_count"].unique()
+        pattern_values = group["patterns_per_release"].unique()
+        population_values = group["population_per_release"].unique()
+        if (
+            len(release_values) != 1
+            or len(pattern_values) != 1
+            or len(population_values) != 1
+        ):
+            raise ValueError(
+                "Pattern-error run metadata must be internally consistent"
+            )
+        releases = int(release_values[0])
+        patterns = int(pattern_values[0])
+        population = int(population_values[0])
+        observed_count = int(group["pattern_time_count"].sum())
+        if observed_count != releases * patterns:
+            raise ValueError(
+                "Pattern-error frequencies must cover every pattern in "
+                "every release"
+            )
+        observed_true_count = int(
+            group["true_count_time_observations"].sum()
+        )
+        if observed_true_count != releases * population:
+            raise ValueError(
+                "True-count frequencies must sum to the original population "
+                "in every release"
+            )
+        if not isinstance(group_key, tuple):
+            group_key = (group_key,)
+        run_rows.append(
+            {
+                **dict(zip(run_identity, group_key)),
+                "release_count": releases,
+                "patterns_per_release": patterns,
+                "population_per_release": population,
+            }
+        )
+    run_frame = pd.DataFrame(run_rows)
+
+    summary_rows: list[dict[str, object]] = []
+    for summary_key, group in frame.groupby(
+        identity_columns, sort=False, dropna=False
+    ):
+        if not isinstance(summary_key, tuple):
+            summary_key = (summary_key,)
+        identity = dict(zip(identity_columns, summary_key))
+        matching_runs = run_frame
+        for column, value in identity.items():
+            matching_runs = matching_runs.loc[matching_runs[column] == value]
+        pattern_values = matching_runs["patterns_per_release"].unique()
+        population_values = matching_runs["population_per_release"].unique()
+        if len(pattern_values) != 1:
+            raise ValueError(
+                "patterns_per_release must agree across retained runs"
+            )
+        if len(population_values) != 1:
+            raise ValueError(
+                "population_per_release must agree across retained runs"
+            )
+        patterns = int(pattern_values[0])
+        population = int(population_values[0])
+        evaluated_releases = int(matching_runs["release_count"].sum())
+        successful_trials = int(matching_runs["trial"].nunique())
+
+        for error_value, error_group in group.groupby("error", sort=True):
+            observation_count = int(
+                error_group["pattern_time_count"].sum()
+            )
+            true_count_observations = int(
+                error_group["true_count_time_observations"].sum()
+            )
+            mean_count = observation_count / evaluated_releases
+            mean_true_count = true_count_observations / evaluated_releases
+            summary_rows.append(
+                {
+                    **identity,
+                    "error": float(error_value),
+                    "pattern_time_observations": observation_count,
+                    "true_count_time_observations": (
+                        true_count_observations
+                    ),
+                    "evaluated_releases": evaluated_releases,
+                    "mean_patterns_per_release": float(mean_count),
+                    "observation_fraction": float(mean_count / patterns),
+                    "patterns_per_release": patterns,
+                    "mean_true_count_per_release": float(mean_true_count),
+                    "true_count_fraction": float(
+                        mean_true_count / population
+                    ),
+                    "population_per_release": population,
+                    "successful_trials": successful_trials,
+                    "datasets_per_trial": int(dataset_count),
+                }
+            )
+
+    return summary_rows
 
 
 def summarize_error_by_length(

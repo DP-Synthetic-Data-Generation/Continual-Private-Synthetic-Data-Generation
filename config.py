@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 # "matrix", "demo", "categorical_matrix", and "categorical_demo". For a new
 # source, use a new identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "london_smartmeter_categorical"
+DATASET_MODE = "london_smartmeter_binary"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -89,7 +89,7 @@ HORIZON = 100
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 4
+K = 10
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -206,6 +206,19 @@ synthetic_dataset_plot_options = [
 EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 
+# Plot the distribution of absolute per-pattern errors.  For each error
+# interval, the height is the mean true population count carried by patterns
+# in that interval per release, averaged over t=K,...,T, successful trials,
+# and datasets. Heights therefore sum to n. None chooses distinct available
+# lengths near K/4 and K/2, plus K; ell=1 is used only when K=1. Provide a
+# list to create one separate figure for each requested ell.
+EVALUATE_PATTERN_ERROR_DISTRIBUTION = True
+PATTERN_ERROR_DISTRIBUTION_ELL_VALUES = None
+# Equal-width intervals and x-limits are chosen separately for each ell and
+# shared by its mechanisms/comparisons. Every x-axis includes both 0 and 1;
+# its upper limit is rounded upward to two significant digits (e.g. 438->440).
+PATTERN_ERROR_DISTRIBUTION_BINS = 100
+
 # Two string lengths compared using across-trial mean curves on one time axis.
 # None chooses approximately K/2 and K (using processed lengths when Sparse
 # private synopsis is selected). Set an explicit two-value list to override.
@@ -264,6 +277,9 @@ TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE = (
 )
 COMBINED_TIME_MAX_STRING_MEAN_FIGURE = (
     "error_average_trials_max_string_combined_vs_time.png"
+)
+PATTERN_ERROR_DISTRIBUTION_FIGURE_TEMPLATE = (
+    "error_pattern_distribution_ell_{ell}.png"
 )
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.

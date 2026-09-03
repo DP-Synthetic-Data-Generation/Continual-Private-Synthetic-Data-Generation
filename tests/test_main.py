@@ -58,6 +58,347 @@ class OutputConfigurationTests(unittest.TestCase):
             config.OUTPUT_DIR / "private_synthetic_data",
         )
 
+    def test_pattern_error_bins_are_shared_and_preserve_mass(self) -> None:
+        common = {
+            "estimator": "estimated_count / n",
+            "ell": 2,
+            "evaluated_releases": 1,
+            "patterns_per_release": 4,
+            "population_per_release": 5,
+            "successful_trials": 1,
+            "datasets_per_trial": 1,
+        }
+        frequency = main.pd.DataFrame(
+            [
+                {
+                    **common,
+                    "algorithm": "Algorithm 1 (ours)",
+                    "mode": "ours",
+                    "error": 0.0,
+                    "pattern_time_observations": 3,
+                    "true_count_time_observations": 4,
+                    "mean_patterns_per_release": 3.0,
+                    "mean_true_count_per_release": 4.0,
+                },
+                {
+                    **common,
+                    "algorithm": "Algorithm 1 (ours)",
+                    "mode": "ours",
+                    "error": 0.5,
+                    "pattern_time_observations": 1,
+                    "true_count_time_observations": 1,
+                    "mean_patterns_per_release": 1.0,
+                    "mean_true_count_per_release": 1.0,
+                },
+                {
+                    **common,
+                    "algorithm": "Bun padding included",
+                    "mode": "bun-raw",
+                    "error": 0.5,
+                    "pattern_time_observations": 1,
+                    "true_count_time_observations": 2,
+                    "mean_patterns_per_release": 1.0,
+                    "mean_true_count_per_release": 2.0,
+                },
+                {
+                    **common,
+                    "algorithm": "Bun padding included",
+                    "mode": "bun-raw",
+                    "error": 1.0,
+                    "pattern_time_observations": 3,
+                    "true_count_time_observations": 3,
+                    "mean_patterns_per_release": 3.0,
+                    "mean_true_count_per_release": 3.0,
+                },
+            ]
+        )
+
+        binned = main.bin_pattern_error_distribution(frequency, 4)
+        ours = binned.loc[binned["mode"] == "ours"].sort_values(
+            "bin_index"
+        )
+        bun = binned.loc[binned["mode"] == "bun-raw"].sort_values(
+            "bin_index"
+        )
+
+        main.np.testing.assert_array_equal(
+            ours["error_interval_left"], bun["error_interval_left"]
+        )
+        main.np.testing.assert_allclose(
+            ours["mean_patterns_per_release"], [3.0, 0.0, 1.0, 0.0]
+        )
+        main.np.testing.assert_allclose(
+            bun["mean_patterns_per_release"], [0.0, 0.0, 1.0, 3.0]
+        )
+        main.np.testing.assert_allclose(
+            ours["mean_true_count_per_release"], [4.0, 0.0, 1.0, 0.0]
+        )
+        main.np.testing.assert_allclose(
+            bun["mean_true_count_per_release"], [0.0, 0.0, 2.0, 3.0]
+        )
+        self.assertAlmostEqual(ours["mean_patterns_per_release"].sum(), 4.0)
+        self.assertAlmostEqual(bun["mean_patterns_per_release"].sum(), 4.0)
+        self.assertAlmostEqual(ours["mean_true_count_per_release"].sum(), 5.0)
+        self.assertAlmostEqual(bun["mean_true_count_per_release"].sum(), 5.0)
+        self.assertLessEqual(ours["mean_true_count_per_release"].max(), 5.0)
+        self.assertLessEqual(bun["mean_true_count_per_release"].max(), 5.0)
+        self.assertTrue(bool(bun.iloc[-1]["right_edge_inclusive"]))
+
+    def test_pattern_error_bins_use_per_length_axes_including_one(self) -> None:
+        rows = []
+        specifications = (
+            (1, 2, "Algorithm 1 (ours)", "ours", 0.1),
+            (1, 2, "Bun padding included", "bun-raw", 0.2),
+            (2, 4, "Algorithm 1 (ours)", "ours", 0.4),
+            (2, 4, "Bun padding included", "bun-raw", 1.6),
+        )
+        for ell, patterns, algorithm, mode, error in specifications:
+            rows.append(
+                {
+                    "algorithm": algorithm,
+                    "mode": mode,
+                    "estimator": "estimated_count / n",
+                    "ell": ell,
+                    "error": error,
+                    "pattern_time_observations": patterns,
+                    "true_count_time_observations": 5,
+                    "evaluated_releases": 1,
+                    "mean_patterns_per_release": float(patterns),
+                    "mean_true_count_per_release": 5.0,
+                    "patterns_per_release": patterns,
+                    "population_per_release": 5,
+                    "successful_trials": 1,
+                    "datasets_per_trial": 1,
+                }
+            )
+        frequency = main.pd.DataFrame(rows)
+
+        def edges(frame):
+            first_mode = frame["mode"].iloc[0]
+            group = frame.loc[frame["mode"] == first_mode].sort_values(
+                "bin_index"
+            )
+            return main.np.concatenate(
+                (
+                    group["error_interval_left"].to_numpy(dtype=float),
+                    group["error_interval_right"].to_numpy(dtype=float)[-1:],
+                )
+            )
+
+        with (
+            patch.object(main.config, "private_synopsis_plot_options", []),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["bun_et_al_padding_included", "algorithm_1_ours"],
+            ),
+            patch.object(main.config, "RAW_BASELINE_ESTIMAND", "normalized-count"),
+            patch.object(main.config, "PATTERN_ERROR_DISTRIBUTION_BINS", 4),
+        ):
+            outputs = main.prepare_pattern_error_distribution_bins(
+                frequency, [1, 2], 5
+            )
+            below_one_outputs = main.prepare_pattern_error_distribution_bins(
+                frequency.assign(error=frequency["error"] / 10), [1, 2], 5
+            )
+        with (
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+            patch.object(
+                main.config,
+                "synthetic_dataset_plot_options",
+                ["bun_et_al_padding_included"],
+            ),
+            patch.object(
+                main.config, "RAW_BASELINE_ESTIMAND", "normalized-count"
+            ),
+            patch.object(main.config, "PATTERN_ERROR_DISTRIBUTION_BINS", 4),
+        ):
+            cross_comparison_outputs = (
+                main.prepare_pattern_error_distribution_bins(
+                    frequency, [1, 2], 5
+                )
+            )
+
+        self.assertEqual(len(outputs), 2)
+        self.assertEqual(edges(outputs[0][1])[-1], 1.0)
+        self.assertEqual(edges(outputs[1][1])[-1], 1.6)
+        self.assertFalse(
+            main.np.array_equal(edges(outputs[0][1]), edges(outputs[1][1]))
+        )
+        for _, frame in outputs:
+            totals = frame.groupby("mode")[
+                "mean_true_count_per_release"
+            ].sum()
+            main.np.testing.assert_allclose(totals, [5.0, 5.0])
+
+        self.assertEqual(len(below_one_outputs), 2)
+        main.np.testing.assert_array_equal(
+            edges(below_one_outputs[0][1]), edges(below_one_outputs[1][1])
+        )
+        self.assertEqual(edges(below_one_outputs[0][1])[-1], 1.0)
+        self.assertEqual(len(cross_comparison_outputs), 4)
+        edges_by_comparison_and_length = {
+            (comparison.key, int(frame["ell"].iloc[0])): edges(frame)
+            for comparison, frame in cross_comparison_outputs
+        }
+        comparison_keys = list(
+            dict.fromkeys(
+                comparison.key
+                for comparison, _ in cross_comparison_outputs
+            )
+        )
+        self.assertEqual(len(comparison_keys), 2)
+        for ell in (1, 2):
+            main.np.testing.assert_array_equal(
+                edges_by_comparison_and_length[(comparison_keys[0], ell)],
+                edges_by_comparison_and_length[(comparison_keys[1], ell)],
+            )
+        self.assertFalse(
+            main.np.array_equal(
+                edges_by_comparison_and_length[(comparison_keys[0], 1)],
+                edges_by_comparison_and_length[(comparison_keys[0], 2)],
+            )
+        )
+
+    def test_pattern_error_upper_edge_rounds_up_cleanly(self) -> None:
+        expected = {
+            0.0: 1.0,
+            0.9: 1.0,
+            1.0: 1.0,
+            1.01: 1.1,
+            1.6: 1.6,
+            143.042: 150.0,
+            438.0: 440.0,
+        }
+        for maximum_error, rounded in expected.items():
+            with self.subTest(maximum_error=maximum_error):
+                self.assertEqual(
+                    main.rounded_pattern_error_upper_edge(maximum_error),
+                    rounded,
+                )
+
+        for invalid in (True, -0.1, float("inf"), float("nan")):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(
+                    ValueError, "finite and nonnegative"
+                ):
+                    main.rounded_pattern_error_upper_edge(invalid)
+
+    def test_all_zero_pattern_errors_have_a_finite_histogram_range(self) -> None:
+        frequency = main.pd.DataFrame(
+            [
+                {
+                    "algorithm": "Algorithm 1 (ours)",
+                    "mode": "ours",
+                    "estimator": "estimated_count / n",
+                    "ell": 2,
+                    "error": 0.0,
+                    "pattern_time_observations": 8,
+                    "true_count_time_observations": 14,
+                    "evaluated_releases": 2,
+                    "mean_patterns_per_release": 4.0,
+                    "mean_true_count_per_release": 7.0,
+                    "patterns_per_release": 4,
+                    "population_per_release": 7,
+                    "successful_trials": 1,
+                    "datasets_per_trial": 1,
+                }
+            ]
+        )
+
+        binned = main.bin_pattern_error_distribution(
+            frequency, 4, zero_range_width=0.1
+        )
+
+        main.np.testing.assert_allclose(
+            binned["mean_patterns_per_release"], [4.0, 0.0, 0.0, 0.0]
+        )
+        main.np.testing.assert_allclose(
+            binned["mean_true_count_per_release"], [7.0, 0.0, 0.0, 0.0]
+        )
+        self.assertTrue(
+            main.np.isfinite(binned["error_interval_right"]).all()
+        )
+        self.assertEqual(binned.iloc[-1]["error_interval_right"], 0.1)
+
+    def test_pattern_error_plot_uses_true_count_range_and_formula(self) -> None:
+        binned = main.pd.DataFrame(
+            [
+                {
+                    "algorithm": "Algorithm 1 (ours)",
+                    "mode": "ours",
+                    "ell": 1,
+                    "bin_index": 0,
+                    "error_interval_left": 0.0,
+                    "error_interval_right": 0.1,
+                    "mean_true_count_per_release": 5.0,
+                    "population_per_release": 5,
+                    "successful_trials": 50,
+                }
+            ]
+        )
+        comparison = main.PairwiseComparison(
+            key="test",
+            modes=("ours",),
+            caption="test",
+            use_log_scale=True,
+        )
+
+        with (
+            patch.object(
+                main, "comparison_output_dir", return_value=Path("unused")
+            ),
+            patch.object(main.plt.Figure, "savefig"),
+            patch.object(main.plt, "close"),
+        ):
+            main.plot_pattern_error_distribution(
+                binned,
+                k=1,
+                horizon=2,
+                n_users=5,
+                comparison=comparison,
+            )
+            figure = main.plt.gcf()
+            axis = figure.axes[0]
+            self.assertEqual(axis.get_ylim(), (0.0, 5.0))
+            self.assertEqual(axis.get_yscale(), "linear")
+            self.assertEqual(axis.get_xlim()[0], 0.0)
+            self.assertGreaterEqual(axis.get_xlim()[1], 1.0)
+            self.assertTrue(main.np.isclose(axis.get_xticks(), 0.0).any())
+            self.assertTrue(main.np.isclose(axis.get_xticks(), 1.0).any())
+            self.assertLessEqual(
+                len(axis.get_xticks()), main.MAX_PATTERN_ERROR_X_TICKS
+            )
+            self.assertIn(r"\widehat f", axis.get_xlabel())
+            self.assertIn("Bin counts averaged over trials", axis.get_xlabel())
+            self.assertNotIn(r"\sum", axis.get_xlabel())
+            self.assertNotIn("successful trials", axis.get_xlabel())
+            self.assertEqual(
+                axis.get_title(), r"Error Distribution, $\ell=1$"
+            )
+            self.assertEqual(
+                [text.get_text() for text in axis.get_legend().get_texts()],
+                ["Algorithm 1 (ours)"],
+            )
+
+        main.plt.close(figure)
+
+    def test_pattern_error_ticks_keep_zero_and_one_for_large_ranges(self) -> None:
+        for upper_edge in (1.0, 2.0, 100.0, 10_000.0):
+            with self.subTest(upper_edge=upper_edge):
+                ticks = main.pattern_error_x_ticks(upper_edge)
+                self.assertTrue(main.np.isclose(ticks, 0.0).any())
+                self.assertTrue(main.np.isclose(ticks, 1.0).any())
+                self.assertLessEqual(
+                    len(ticks), main.MAX_PATTERN_ERROR_X_TICKS
+                )
+                self.assertTrue((ticks >= 0).all())
+                self.assertTrue((ticks <= upper_edge).all())
+
     def test_comparison_figures_use_separate_output_directories(self) -> None:
         with (
             patch.object(
@@ -539,7 +880,7 @@ class OutputConfigurationTests(unittest.TestCase):
     ) -> None:
         experiments = (
             ("Algorithm 1 (ours)", "ours"),
-            ("Bun et al. (debiased)", "bun-debiased"),
+            ("Bun padding included", "bun-raw"),
         )
         trials = main.pd.DataFrame(
             [
@@ -560,9 +901,9 @@ class OutputConfigurationTests(unittest.TestCase):
             ]
         )
         comparison = main.PairwiseComparison(
-            key="ours_vs_private_synopsis",
-            modes=("ours", "bun-debiased"),
-            caption="Private synopsis comparison",
+            key="ours_vs_private_synthetic_data",
+            modes=("ours", "bun-raw"),
+            caption="Private synthetic dataset comparison",
             use_log_scale=False,
         )
         figure = Mock()
@@ -592,7 +933,7 @@ class OutputConfigurationTests(unittest.TestCase):
         ):
             main.plot_combined_time_max_string_means(
                 trials,
-                [1, 2],
+                [2, 1],
                 k=2,
                 horizon=3,
                 n_users=10,
@@ -611,28 +952,43 @@ class OutputConfigurationTests(unittest.TestCase):
         )
         for call, expected in zip(plot_calls, expected_means):
             main.np.testing.assert_allclose(call.args[1], expected)
-        self.assertEqual(
+        self.assertNotEqual(
             plot_calls[0].kwargs["color"], plot_calls[1].kwargs["color"]
         )
-        self.assertEqual(
+        self.assertNotEqual(
             plot_calls[2].kwargs["color"], plot_calls[3].kwargs["color"]
         )
-        self.assertNotEqual(
-            plot_calls[0].kwargs["color"], plot_calls[2].kwargs["color"]
-        )
         self.assertEqual(
-            plot_calls[0].kwargs["linestyle"],
-            plot_calls[2].kwargs["linestyle"],
+            len({call.kwargs["color"] for call in plot_calls}), 4
         )
-        self.assertEqual(
-            plot_calls[1].kwargs["linestyle"],
-            plot_calls[3].kwargs["linestyle"],
+        self.assertEqual(plot_calls[0].kwargs["linestyle"], "-")
+        self.assertEqual(plot_calls[1].kwargs["linestyle"], "--")
+        self.assertEqual(plot_calls[2].kwargs["linestyle"], "-")
+        self.assertEqual(plot_calls[3].kwargs["linestyle"], "--")
+        self.assertEqual(plot_calls[0].kwargs["marker"], "o")
+        self.assertEqual(plot_calls[1].kwargs["marker"], "s")
+        self.assertEqual(plot_calls[2].kwargs["marker"], "o")
+        self.assertEqual(plot_calls[3].kwargs["marker"], "s")
+        self.assertGreater(
+            plot_calls[1].kwargs["zorder"],
+            plot_calls[0].kwargs["zorder"],
         )
         self.assertNotEqual(
-            plot_calls[0].kwargs["linestyle"],
-            plot_calls[1].kwargs["linestyle"],
+            plot_calls[0].kwargs["markevery"],
+            plot_calls[1].kwargs["markevery"],
+        )
+        self.assertNotEqual(
+            plot_calls[2].kwargs["markevery"],
+            plot_calls[3].kwargs["markevery"],
         )
         self.assertEqual(len({call.kwargs["label"] for call in plot_calls}), 4)
+        self.assertTrue(
+            all(
+                "solid" not in call.kwargs["label"]
+                and "dashed" not in call.kwargs["label"]
+                for call in plot_calls
+            )
+        )
         axis.set_yscale.assert_called_once_with(
             "symlog",
             base=10,
@@ -647,7 +1003,46 @@ class OutputConfigurationTests(unittest.TestCase):
         self.assertTrue(any(main.np.isclose(y_ticks, 0.20)))
         axis.annotate.assert_not_called()
         figure.legend.assert_called_once()
+        legend_options = figure.legend.call_args.kwargs
+        self.assertEqual(legend_options["handlelength"], 4.0)
+        self.assertEqual(legend_options["numpoints"], 2)
         figure.savefig.assert_called_once()
+
+    def test_combined_time_styles_are_stable_for_every_supported_mode(
+        self,
+    ) -> None:
+        for ell_index in (0, 1):
+            styles = {
+                mode: main.combined_time_curve_style(ell_index, mode)
+                for mode in (
+                    "ours",
+                    "bun-raw",
+                    "bun-debiased",
+                    "our-private-synopsis",
+                )
+            }
+            self.assertEqual(len(set(styles.values())), 4)
+            self.assertEqual(styles["ours"][1:3], ("-", "o"))
+            self.assertEqual(styles["bun-raw"][1:3], ("--", "s"))
+            self.assertEqual(styles["bun-debiased"][1:3], ("-.", "D"))
+            self.assertEqual(
+                styles["our-private-synopsis"][1:3], (":", "^")
+            )
+
+        self.assertEqual(
+            main.combined_time_curve_style(0, "categorical"),
+            main.combined_time_curve_style(0, "ours"),
+        )
+        self.assertEqual(
+            main.combined_time_curve_style(
+                1, main.BUN_BLACKBOX_CATEGORICAL_MODE
+            ),
+            main.combined_time_curve_style(1, "bun-raw"),
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            main.combined_time_curve_style(0, "unknown")
+        with self.assertRaisesRegex(ValueError, "exactly two lengths"):
+            main.combined_time_curve_style(2, "ours")
 
     def test_combined_time_plot_rejects_incomplete_mode_coverage(self) -> None:
         trials = main.pd.DataFrame(
@@ -1310,6 +1705,18 @@ class MainValidationTests(unittest.TestCase):
         self.assertEqual(
             main.time_max_string_formula(8), expected_time_formula
         )
+        if config.MULTI_DATASET_MODE:
+            expected_pattern_formula = (
+                r"$|e_{r,d,s}^{t}|="
+                r"|\widehat f_{r,d,s}^{t}-f_{d,s}^{t}|$"
+            )
+        else:
+            expected_pattern_formula = (
+                r"$|e_{r,s}^{t}|=|\widehat f_{r,s}^{t}-f_{s}^{t}|$"
+            )
+        self.assertEqual(
+            main.pattern_error_formula(), expected_pattern_formula
+        )
 
     def test_error_formula_titles_have_extra_vertical_padding(self) -> None:
         axis = Mock()
@@ -1505,6 +1912,170 @@ class MainValidationTests(unittest.TestCase):
                 with patch.object(main.config, setting, value):
                     with self.assertRaisesRegex(ValueError, message):
                         main.combined_time_scale_settings()
+
+    def test_pattern_error_distribution_lengths_are_strict(self) -> None:
+        for invalid_k in (True, 0, 1.5):
+            with self.subTest(k=invalid_k):
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    main.pattern_error_distribution_ell_values(invalid_k)
+
+        with (
+            patch.object(
+                main.config,
+                "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(12), [3, 6, 12]
+            )
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(10), [2, 5, 10]
+            )
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(16), [4, 8, 16]
+            )
+
+        with (
+            patch.object(
+                main.config,
+                "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["our_private_synopsis"],
+            ),
+        ):
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(12), [2, 4, 12]
+            )
+
+        with (
+            patch.object(
+                main.config,
+                "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(1), [1]
+            )
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(2), [2]
+            )
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(3), [2, 3]
+            )
+
+        with (
+            patch.object(
+                main.config,
+                "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                [8, 2],
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            self.assertEqual(
+                main.pattern_error_distribution_ell_values(12), [2, 8]
+            )
+
+        invalid_cases = (
+            ([], "nonempty list"),
+            ([2, 2], "duplicates"),
+            ([True], "integers"),
+            ([1.5], "integers"),
+            ([0], "contained"),
+            ([13], "contained"),
+        )
+        for values, message in invalid_cases:
+            with self.subTest(values=values):
+                with (
+                    patch.object(
+                        main.config,
+                        "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                        values,
+                    ),
+                    patch.object(
+                        main.config,
+                        "private_synopsis_plot_options",
+                        ["algorithm_1_ours"],
+                    ),
+                ):
+                    with self.assertRaisesRegex(ValueError, message):
+                        main.pattern_error_distribution_ell_values(12)
+
+        with (
+            patch.object(
+                main.config,
+                "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                [3],
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["our_private_synopsis"],
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "not processed"):
+                main.pattern_error_distribution_ell_values(5)
+
+    def test_pattern_error_distribution_bin_count_is_capped(self) -> None:
+        for value in (True, 0, 501, 2.5):
+            with self.subTest(value=value):
+                with patch.object(
+                    main.config, "PATTERN_ERROR_DISTRIBUTION_BINS", value
+                ):
+                    with self.assertRaisesRegex(ValueError, "integer in"):
+                        main.validate_config()
+
+    def test_pattern_error_distribution_can_be_the_only_metric(self) -> None:
+        with (
+            patch.object(main.config, "K", 5),
+            patch.object(main.config, "ELL_VALUES", [1]),
+            patch.object(
+                main.config, "EVALUATE_AVERAGE_TRIALS_REST_MAX", False
+            ),
+            patch.object(main.config, "EVALUATE_TRIAL_VARIABILITY", False),
+            patch.object(main.config, "EVALUATE_TIME_VARIABILITY", False),
+            patch.object(
+                main.config, "EVALUATE_PATTERN_ERROR_DISTRIBUTION", True
+            ),
+            patch.object(
+                main.config,
+                "PATTERN_ERROR_DISTRIBUTION_ELL_VALUES",
+                None,
+            ),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            modes = main.get_experiment_modes()
+
+        self.assertEqual(modes.pattern_error_ell_values, [2, 3, 5])
+        self.assertEqual(modes.evaluated_length_ell_values, [])
+        self.assertFalse(modes.compute_max_time_max_string)
+        self.assertFalse(modes.compute_average_time_max_string)
+        self.assertTrue(
+            modes.enabled_definitions[main.PATTERN_ERROR_DISTRIBUTION]
+        )
 
     def test_fixed_k_core_evaluates_union_of_time_plot_lengths(self) -> None:
         data = main.np.zeros((2, 3), dtype=main.np.uint8)
@@ -2227,6 +2798,7 @@ class CategoricalFlowTests(unittest.TestCase):
             },
             compute_max_time_max_string=True,
             compute_average_time_max_string=False,
+            pattern_error_ell_values=[1],
         )
 
     def test_categorical_configuration_has_one_plot_family(self) -> None:
@@ -2357,6 +2929,21 @@ class CategoricalFlowTests(unittest.TestCase):
         )
         self.assertTrue(
             (result.error_by_length_trials["max_time_max_string_error"] == 0).all()
+        )
+        self.assertEqual(
+            set(result.pattern_error_distribution["mode"]),
+            set(main.CATEGORICAL_EVALUATION_MODES),
+        )
+        pattern_totals = result.pattern_error_distribution.groupby("mode")[
+            "mean_patterns_per_release"
+        ].sum()
+        main.np.testing.assert_allclose(pattern_totals, [3.0, 3.0])
+        true_count_totals = result.pattern_error_distribution.groupby("mode")[
+            "mean_true_count_per_release"
+        ].sum()
+        main.np.testing.assert_allclose(true_count_totals, [3.0, 3.0])
+        self.assertTrue(
+            (result.pattern_error_distribution["error"] == 0).all()
         )
         self.assertEqual(len(result.tracking), 4)
         self.assertEqual(
