@@ -896,7 +896,7 @@ class OutputConfigurationTests(unittest.TestCase):
                 }
                 for ell in (1, 2)
                 for mechanism, (algorithm, mode) in enumerate(experiments)
-                for time in (2, 3)
+                for time in (2, 3, 4, 5)
                 for trial in (0, 1)
             ]
         )
@@ -922,20 +922,14 @@ class OutputConfigurationTests(unittest.TestCase):
                 "comparison_output_dir",
                 return_value=Path("combined-test-output"),
             ),
-            patch.object(main.config, "COMBINED_TIME_Y_SCALE", "symlog"),
-            patch.object(
-                main.config, "COMBINED_TIME_SYMLOG_LINTHRESH", 0.25
-            ),
-            patch.object(
-                main.config, "COMBINED_TIME_SYMLOG_LINSCALE", 2.0
-            ),
+            patch.object(main.config, "COMBINED_TIME_Y_SCALE", "log"),
             patch.object(main.plt, "close"),
         ):
             main.plot_combined_time_max_string_means(
                 trials,
                 [2, 1],
                 k=2,
-                horizon=3,
+                horizon=5,
                 n_users=10,
                 comparison=comparison,
             )
@@ -945,26 +939,21 @@ class OutputConfigurationTests(unittest.TestCase):
         axis.violinplot.assert_not_called()
         plot_calls = axis.plot.call_args_list
         expected_means = (
-            [102.05, 103.05],
-            [112.05, 113.05],
-            [202.05, 203.05],
-            [212.05, 213.05],
+            [102.05, 103.05, 104.05, 105.05],
+            [112.05, 113.05, 114.05, 115.05],
+            [202.05, 203.05, 204.05, 205.05],
+            [212.05, 213.05, 214.05, 215.05],
         )
         for call, expected in zip(plot_calls, expected_means):
             main.np.testing.assert_allclose(call.args[1], expected)
-        self.assertNotEqual(
-            plot_calls[0].kwargs["color"], plot_calls[1].kwargs["color"]
-        )
-        self.assertNotEqual(
-            plot_calls[2].kwargs["color"], plot_calls[3].kwargs["color"]
-        )
-        self.assertEqual(
-            len({call.kwargs["color"] for call in plot_calls}), 4
-        )
-        self.assertEqual(plot_calls[0].kwargs["linestyle"], "-")
+        self.assertEqual(plot_calls[0].kwargs["color"], main.OUR_COLOR)
+        self.assertEqual(plot_calls[1].kwargs["color"], main.BUN_RAW_COLOR)
+        self.assertEqual(plot_calls[2].kwargs["color"], main.OUR_COLOR)
+        self.assertEqual(plot_calls[3].kwargs["color"], main.BUN_RAW_COLOR)
+        self.assertEqual(plot_calls[0].kwargs["linestyle"], "--")
         self.assertEqual(plot_calls[1].kwargs["linestyle"], "--")
         self.assertEqual(plot_calls[2].kwargs["linestyle"], "-")
-        self.assertEqual(plot_calls[3].kwargs["linestyle"], "--")
+        self.assertEqual(plot_calls[3].kwargs["linestyle"], "-")
         self.assertEqual(plot_calls[0].kwargs["marker"], "o")
         self.assertEqual(plot_calls[1].kwargs["marker"], "s")
         self.assertEqual(plot_calls[2].kwargs["marker"], "o")
@@ -981,6 +970,9 @@ class OutputConfigurationTests(unittest.TestCase):
             plot_calls[2].kwargs["markevery"],
             plot_calls[3].kwargs["markevery"],
         )
+        self.assertEqual(
+            len({call.kwargs["markevery"] for call in plot_calls}), 4
+        )
         self.assertEqual(len({call.kwargs["label"] for call in plot_calls}), 4)
         self.assertTrue(
             all(
@@ -989,18 +981,22 @@ class OutputConfigurationTests(unittest.TestCase):
                 for call in plot_calls
             )
         )
-        axis.set_yscale.assert_called_once_with(
-            "symlog",
-            base=10,
-            linthresh=0.25,
-            linscale=2.0,
-        )
+        axis.set_yscale.assert_called_once_with("log", base=10)
         axis.set_ylabel.assert_called_once_with(
-            "Mean worst-string error (symlog)"
+            "Mean worst-string error (log scale)"
         )
         y_ticks = axis.set_yticks.call_args.args[0]
-        self.assertTrue(any(main.np.isclose(y_ticks, 0.15)))
-        self.assertTrue(any(main.np.isclose(y_ticks, 0.20)))
+        main.np.testing.assert_allclose(y_ticks, [100.0, 200.0])
+        self.assertEqual(
+            axis.set_yticks.call_args.kwargs["labels"], ["100", "200"]
+        )
+        axis.minorticks_off.assert_called_once_with()
+        lower, upper = axis.set_ylim.call_args.args
+        self.assertLess(lower, expected_means[0][0])
+        self.assertGreater(upper, expected_means[-1][-1])
+        axis.grid.assert_called_once_with(
+            True, which="major", linewidth=0.5, alpha=0.30
+        )
         axis.annotate.assert_not_called()
         figure.legend.assert_called_once()
         legend_options = figure.legend.call_args.kwargs
@@ -1022,11 +1018,27 @@ class OutputConfigurationTests(unittest.TestCase):
                 )
             }
             self.assertEqual(len(set(styles.values())), 4)
-            self.assertEqual(styles["ours"][1:3], ("-", "o"))
-            self.assertEqual(styles["bun-raw"][1:3], ("--", "s"))
-            self.assertEqual(styles["bun-debiased"][1:3], ("-.", "D"))
+            expected_line = "--" if ell_index == 0 else "-"
             self.assertEqual(
-                styles["our-private-synopsis"][1:3], (":", "^")
+                styles["ours"],
+                (main.OUR_COLOR, expected_line, "o", 2.0),
+            )
+            self.assertEqual(
+                styles["bun-raw"],
+                (main.BUN_RAW_COLOR, expected_line, "s", 3.0),
+            )
+            self.assertEqual(
+                styles["bun-debiased"],
+                (main.BUN_COLOR, expected_line, "D", 3.5),
+            )
+            self.assertEqual(
+                styles["our-private-synopsis"],
+                (
+                    main.OUR_PRIVATE_SYNOPSIS_COLOR,
+                    expected_line,
+                    "^",
+                    2.5,
+                ),
             )
 
         self.assertEqual(
@@ -1874,44 +1886,73 @@ class MainValidationTests(unittest.TestCase):
         self.assertEqual(modes.evaluated_time_ell_values, [1, 4, 8, 16])
 
     def test_combined_time_scale_settings_are_strict(self) -> None:
-        with (
-            patch.object(main.config, "COMBINED_TIME_Y_SCALE", " SYMLOG "),
-            patch.object(
-                main.config, "COMBINED_TIME_SYMLOG_LINTHRESH", 0.3
-            ),
-            patch.object(
-                main.config, "COMBINED_TIME_SYMLOG_LINSCALE", 1.5
-            ),
-        ):
-            self.assertEqual(
-                main.combined_time_scale_settings(),
-                ("symlog", 0.3, 1.5),
-            )
+        with patch.object(main.config, "COMBINED_TIME_Y_SCALE", " LOG "):
+            self.assertEqual(main.combined_time_scale_settings(), "log")
 
         invalid_cases = (
             ("COMBINED_TIME_Y_SCALE", None, "must be a string"),
-            ("COMBINED_TIME_Y_SCALE", "sqrt", "linear.*log.*symlog"),
-            (
-                "COMBINED_TIME_SYMLOG_LINTHRESH",
-                0,
-                "positive and finite",
-            ),
-            (
-                "COMBINED_TIME_SYMLOG_LINTHRESH",
-                True,
-                "positive and finite",
-            ),
-            (
-                "COMBINED_TIME_SYMLOG_LINSCALE",
-                float("inf"),
-                "positive and finite",
-            ),
+            ("COMBINED_TIME_Y_SCALE", "sqrt", "linear.*log"),
+            ("COMBINED_TIME_Y_SCALE", "symlog", "linear.*log"),
         )
         for setting, value, message in invalid_cases:
             with self.subTest(setting=setting, value=value):
                 with patch.object(main.config, setting, value):
                     with self.assertRaisesRegex(ValueError, message):
                         main.combined_time_scale_settings()
+
+    def test_combined_time_log_axis_uses_decimal_125_ticks(self) -> None:
+        limits, ticks, labels = main.combined_time_log_axis_spec(
+            main.np.array([0.17, 143.0])
+        )
+
+        expected_ticks = [
+            0.2,
+            0.5,
+            1.0,
+            2.0,
+            5.0,
+            10.0,
+            20.0,
+            50.0,
+            100.0,
+        ]
+        main.np.testing.assert_allclose(ticks, expected_ticks)
+        self.assertEqual(
+            labels,
+            ["0.2", "0.5", "1", "2", "5", "10", "20", "50", "100"],
+        )
+        self.assertGreater(0.17, limits[0])
+        self.assertLess(143.0, limits[1])
+        self.assertGreater(limits[0], 0.1)
+        self.assertLess(limits[1], 200.0)
+
+        _, subunit_ticks, subunit_labels = (
+            main.combined_time_log_axis_spec(
+                main.np.array([0.0017, 0.007])
+            )
+        )
+        main.np.testing.assert_allclose(subunit_ticks, [0.002, 0.005])
+        self.assertEqual(subunit_labels, ["0.002", "0.005"])
+
+    def test_combined_time_log_axis_widens_only_narrow_ranges(self) -> None:
+        for values in ([0.25, 0.25], [0.21, 0.24]):
+            with self.subTest(values=values):
+                limits, ticks, labels = main.combined_time_log_axis_spec(
+                    main.np.array(values)
+                )
+                self.assertGreaterEqual(len(ticks), 2)
+                self.assertEqual(len(ticks), len(labels))
+                self.assertGreater(min(values), limits[0])
+                self.assertLess(max(values), limits[1])
+
+    def test_combined_time_log_axis_rejects_zero_without_shifting_it(self) -> None:
+        with patch.object(main.config, "COMBINED_TIME_Y_SCALE", "log"):
+            with self.assertRaisesRegex(
+                ValueError, "strictly positive.*use 'linear'"
+            ):
+                main.apply_combined_time_axis_scale(
+                    Mock(), main.np.array([0.0, 1.0])
+                )
 
     def test_pattern_error_distribution_lengths_are_strict(self) -> None:
         for invalid_k in (True, 0, 1.5):

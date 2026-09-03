@@ -224,11 +224,9 @@ PATTERN_ERROR_DISTRIBUTION_BINS = 100
 # private synopsis is selected). Set an explicit two-value list to override.
 COMBINED_TIME_VARIABILITY_ELL_VALUES = None
 
-# Scale used only by the combined across-trial mean figure. Symlog keeps small
-# errors in a readable linear region while compressing very large padded errors.
-COMBINED_TIME_Y_SCALE = "symlog"  # Valid: linear, log, or symlog.
-COMBINED_TIME_SYMLOG_LINTHRESH = 0.25
-COMBINED_TIME_SYMLOG_LINSCALE = 2.0
+# Scale used only by the combined across-trial mean figure. The default log
+# scale uses decimal 1-2-5 ticks and tight data-driven limits.
+COMBINED_TIME_Y_SCALE = "log"  # Valid: linear or log.
 
 # ---------------------------------------------------------------------------
 # Results are separated by dataset, evaluation, and experiment mode under

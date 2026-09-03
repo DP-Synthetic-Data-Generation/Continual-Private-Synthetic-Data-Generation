@@ -56,26 +56,13 @@ OUR_COLOR = "tab:orange"
 OUR_PRIVATE_SYNOPSIS_COLOR = "tab:green"
 BUN_COLOR = "tab:blue"
 BUN_RAW_COLOR = "tab:cyan"
-COMBINED_LENGTH_METHOD_COLORS = (
-    {
-        "ours": "#6A51A3",
-        "bun": "#9E9AC8",
-        "bun-debiased": "#BCBDDC",
-        "synopsis": "#807DBA",
-    },
-    {
-        "ours": "#238B45",
-        "bun": "#74C476",
-        "bun-debiased": "#A1D99B",
-        "synopsis": "#41AB5D",
-    },
-)
-COMBINED_METHOD_LINESTYLES = {
-    "ours": "-",
-    "bun": "--",
-    "bun-debiased": "-.",
-    "synopsis": ":",
+COMBINED_METHOD_COLORS = {
+    "ours": OUR_COLOR,
+    "bun": BUN_RAW_COLOR,
+    "bun-debiased": BUN_COLOR,
+    "synopsis": OUR_PRIVATE_SYNOPSIS_COLOR,
 }
+COMBINED_LENGTH_LINESTYLES = ("--", "-")
 COMBINED_METHOD_MARKERS = {
     "ours": "o",
     "bun": "s",
@@ -761,74 +748,96 @@ def apply_comparison_axis_scale(
     return scale
 
 
-def combined_time_scale_settings() -> tuple[str, float, float]:
-    """Validate and return settings used only by the combined time figure."""
+def combined_time_scale_settings() -> str:
+    """Validate and return the scale used only by the combined time figure."""
 
     configured_scale = config.COMBINED_TIME_Y_SCALE
     if not isinstance(configured_scale, str):
         raise ValueError("COMBINED_TIME_Y_SCALE must be a string")
     scale = configured_scale.strip().lower()
-    if scale not in {"linear", "log", "symlog"}:
-        raise ValueError(
-            "COMBINED_TIME_Y_SCALE must be 'linear', 'log', or 'symlog'"
-        )
-
-    numeric_settings = (
-        (
-            "COMBINED_TIME_SYMLOG_LINTHRESH",
-            config.COMBINED_TIME_SYMLOG_LINTHRESH,
-        ),
-        (
-            "COMBINED_TIME_SYMLOG_LINSCALE",
-            config.COMBINED_TIME_SYMLOG_LINSCALE,
-        ),
-    )
-    validated_values: list[float] = []
-    for setting, value in numeric_settings:
-        if (
-            isinstance(value, (bool, np.bool_))
-            or not isinstance(value, Real)
-            or not np.isfinite(value)
-            or value <= 0
-        ):
-            raise ValueError(f"{setting} must be positive and finite")
-        validated_values.append(float(value))
-
-    return scale, *validated_values
+    if scale not in {"linear", "log"}:
+        raise ValueError("COMBINED_TIME_Y_SCALE must be 'linear' or 'log'")
+    return scale
 
 
-def combined_time_symlog_ticks(
-    values: np.ndarray, linthresh: float
-) -> tuple[list[float], list[str]]:
-    """Return readable linear-region and decade ticks for a symlog axis."""
+def combined_time_log_axis_spec(
+    values: np.ndarray,
+) -> tuple[tuple[float, float], list[float], list[str]]:
+    """Return tight limits and decimal 1-2-5 ticks for a positive log axis."""
 
-    linear_ticks = np.linspace(0.0, linthresh, 6).tolist()
+    values = np.asarray(values, dtype=float)
+    minimum = float(np.min(values))
     maximum = float(np.max(values))
-    logarithmic_ticks: list[float] = []
-    if maximum > linthresh:
-        first_exponent = math.ceil(math.log10(linthresh))
-        last_exponent = math.floor(math.log10(maximum))
-        logarithmic_ticks = [
-            float(10**exponent)
-            for exponent in range(first_exponent, last_exponent + 1)
-            if 10**exponent > linthresh
+    log_minimum = math.log10(minimum)
+    log_maximum = math.log10(maximum)
+    log_span = log_maximum - log_minimum
+    padding = max(0.03, 0.04 * log_span)
+    lower_log = log_minimum - padding
+    upper_log = log_maximum + padding
+
+    def canonical_ticks(start: float, stop: float) -> list[float]:
+        first_exponent = math.floor(start) - 1
+        last_exponent = math.ceil(stop) + 1
+        candidates: list[float] = []
+        for exponent in range(first_exponent, last_exponent + 1):
+            decade = 10.0**exponent
+            candidates.extend(
+                mantissa * decade for mantissa in (1.0, 2.0, 5.0)
+            )
+        return [
+            tick
+            for tick in candidates
+            if np.isfinite(tick) and tick > 0
         ]
-    ticks = linear_ticks + logarithmic_ticks
-    labels = [
-        (
-            f"{value:.3g}"
-            if value <= linthresh
-            else rf"$10^{{{round(math.log10(value))}}}$"
-        )
-        for value in ticks
+
+    candidates = canonical_ticks(lower_log, upper_log)
+    ticks = [
+        tick
+        for tick in candidates
+        if lower_log <= math.log10(tick) <= upper_log
     ]
-    return ticks, labels
+
+    # Very narrow ranges can lie between two canonical log ticks. Widen only
+    # enough to show two neighboring 1-2-5 ticks instead of an unreadable axis
+    # with zero or one labeled position.
+    if len(ticks) < 2:
+        below = [tick for tick in candidates if math.log10(tick) < lower_log]
+        above = [tick for tick in candidates if math.log10(tick) > upper_log]
+        if not ticks:
+            ticks = [max(below), min(above)]
+        else:
+            lower_neighbor = max(below)
+            upper_neighbor = min(above)
+            lower_expansion = lower_log - math.log10(lower_neighbor)
+            upper_expansion = math.log10(upper_neighbor) - upper_log
+            ticks.append(
+                lower_neighbor
+                if lower_expansion <= upper_expansion
+                else upper_neighbor
+            )
+            ticks.sort()
+
+        edge_margin = 0.015
+        lower_log = min(lower_log, math.log10(ticks[0]) - edge_margin)
+        upper_log = max(upper_log, math.log10(ticks[-1]) + edge_margin)
+        ticks = [
+            tick
+            for tick in candidates
+            if lower_log <= math.log10(tick) <= upper_log
+        ]
+
+    limits = (10.0**lower_log, 10.0**upper_log)
+    labels = [
+        np.format_float_positional(tick, unique=True, trim="-")
+        for tick in ticks
+    ]
+    return limits, ticks, labels
 
 
 def apply_combined_time_axis_scale(
     ax: plt.Axes, values: np.ndarray
 ) -> str:
-    """Apply the combined figure's independent linear/log/symlog policy."""
+    """Apply the combined figure's independent linear/log policy."""
 
     values = np.asarray(values, dtype=float)
     if (
@@ -837,25 +846,22 @@ def apply_combined_time_axis_scale(
         or np.any(values < 0)
     ):
         raise ValueError("Combined time errors must be finite and nonnegative")
-    scale, linthresh, linscale = combined_time_scale_settings()
+    scale = combined_time_scale_settings()
     if scale == "linear":
         ax.set_ylim(bottom=0.0)
-    elif scale == "log":
+    else:
         if np.any(values <= 0):
             raise ValueError(
-                "COMBINED_TIME_Y_SCALE='log' requires strictly positive errors"
+                "COMBINED_TIME_Y_SCALE='log' requires strictly positive "
+                "errors; use 'linear' when an error is zero"
             )
-        ax.set_yscale("log")
-    else:
-        ax.set_yscale(
-            "symlog",
-            base=10,
-            linthresh=linthresh,
-            linscale=linscale,
-        )
-        ax.set_ylim(bottom=0.0)
-        ticks, labels = combined_time_symlog_ticks(values, linthresh)
+        limits, ticks, labels = combined_time_log_axis_spec(values)
+        ax.set_yscale("log", base=10)
         ax.set_yticks(ticks, labels=labels)
+        ax.minorticks_off()
+        # Matplotlib may expand the view when fixed ticks are installed, so
+        # restore the deliberately tight data-driven limits afterwards.
+        ax.set_ylim(*limits)
     return scale
 
 
@@ -2336,14 +2342,14 @@ def combined_time_method_kind(mode: str) -> str:
 def combined_time_curve_style(
     ell_index: int, mode: str
 ) -> tuple[str, str, str, float]:
-    """Return color, line, marker, and layer styles for one mean curve."""
+    """Encode mechanism by color/marker and sorted length by line style."""
 
-    if not 0 <= ell_index < len(COMBINED_LENGTH_METHOD_COLORS):
+    if not 0 <= ell_index < len(COMBINED_LENGTH_LINESTYLES):
         raise ValueError("Combined-time plot supports exactly two lengths")
     method_kind = combined_time_method_kind(mode)
     return (
-        COMBINED_LENGTH_METHOD_COLORS[ell_index][method_kind],
-        COMBINED_METHOD_LINESTYLES[method_kind],
+        COMBINED_METHOD_COLORS[method_kind],
+        COMBINED_LENGTH_LINESTYLES[ell_index],
         COMBINED_METHOD_MARKERS[method_kind],
         COMBINED_METHOD_ZORDERS[method_kind],
     )
@@ -2371,7 +2377,9 @@ def plot_combined_time_max_string_means(
     fig, ax = plt.subplots(figsize=(10.8, 6.2))
     experiment_handles: list[Line2D] = []
     plotted_means: list[np.ndarray] = []
-    for ell_index, ell in enumerate(sorted(ell_values)):
+    sorted_ell_values = sorted(ell_values)
+    curve_count = len(sorted_ell_values) * len(mechanisms)
+    for ell_index, ell in enumerate(sorted_ell_values):
         for mechanism_index, ((algorithm, mode), group) in enumerate(
             mechanisms
         ):
@@ -2383,11 +2391,12 @@ def plot_combined_time_max_string_means(
                 ell_index, str(mode)
             )
             mark_every = max(
-                len(mechanisms), int(np.ceil(len(means) / 10))
+                curve_count, int(np.ceil(len(means) / 10))
             )
+            curve_index = ell_index * len(mechanisms) + mechanism_index
             marker_offset = min(
                 len(means) - 1,
-                mechanism_index * mark_every // len(mechanisms),
+                curve_index * mark_every // curve_count,
             )
             (handle,) = ax.plot(
                 means.index.to_numpy(dtype=int),
@@ -2415,9 +2424,8 @@ def plot_combined_time_max_string_means(
     ax.set_xticks(tick_times)
     ax.set_xlim(min(all_times) - 0.4, max(all_times) + 0.4)
     ax.set_xlabel(r"Time $t$")
-    scale_suffix = "" if scale == "linear" else f" ({scale})"
-    ax.set_ylabel(f"Mean worst-string error{scale_suffix}")
-    ax.grid(True, which="both", linewidth=0.5, alpha=0.30)
+    ax.set_ylabel(f"Mean worst-string error{axis_scale_note(scale)}")
+    ax.grid(True, which="major", linewidth=0.5, alpha=0.30)
 
     fig.suptitle(
         combined_time_max_string_formula(ell_values),

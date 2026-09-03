@@ -703,9 +703,7 @@ or to enable either capability.
 | `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of worst-string error across trials |
 | `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
 | `COMBINED_TIME_VARIABILITY_ELL_VALUES` | Two lengths compared by across-trial mean curves in an additional single-axis time figure; `None` chooses approximately $k/2$ and $k$ |
-| `COMBINED_TIME_Y_SCALE` | Scale used only by the combined mean-curve figure: `linear`, `log`, or `symlog` |
-| `COMBINED_TIME_SYMLOG_LINTHRESH` | Boundary of the combined figure's linear symlog region; default `0.25` |
-| `COMBINED_TIME_SYMLOG_LINSCALE` | Relative visual size of that linear region; default `2.0` |
+| `COMBINED_TIME_Y_SCALE` | Scale used only by the combined mean-curve figure: `linear` or `log` (default); log mode uses tight data-driven limits and decimal $1$-$2$-$5$ ticks |
 | `EVALUATE_PATTERN_ERROR_DISTRIBUTION` | Enable fixed-mode histograms of absolute per-pattern error |
 | `PATTERN_ERROR_DISTRIBUTION_ELL_VALUES` | Histogram lengths; `None` chooses distinct available lengths closest to $K/4$ and $K/2$, plus $K$; $\ell=1$ is used only when $K=1$. An explicit list creates one figure per length |
 | `PATTERN_ERROR_DISTRIBUTION_BINS` | Number of equal-width error intervals; defaults to 100 and requires an integer from 1 through 500. Edges and limits are selected separately for each $\ell$, shared by that length's comparisons, and rounded upward to a two-significant-digit upper bound |
@@ -928,24 +926,26 @@ logical trial values, while strip and violin plots retain those $R$ values:
    One additional figure places every mechanism-length combination for
    `COMBINED_TIME_VARIABILITY_ELL_VALUES` on the same time axis after averaging
    $B_{r,t,\ell}$ over successful trials. With two mechanisms, this produces
-   four mean curves. String length is encoded by hue: the shorter length uses
-   purple and the longer length uses green. Within each hue, Algorithm 1 uses
-   a darker solid line with circle markers, while Bun et al. uses a lighter
-   dashed line with square markers. Marker positions are staggered so nearly
-   coincident curves remain distinguishable. The legend names every
+   four mean curves. Mechanism is encoded with the same colors as the other
+   figures: Algorithm 1 is orange and the padding-included Bun baseline is
+   cyan. String length is encoded by line style: the shorter selected length
+   (normally near $k/2$) is dashed and the larger length (normally $k$) is
+   solid. Algorithm 1 retains circle markers and Bun retains square markers.
+   Marker positions are staggered so nearly coincident curves remain
+   distinguishable. The legend names every
    algorithm-length combination directly and uses longer line samples that
    visibly preserve these styles. No style words are added to its labels. No
-   matter how an explicit pair is ordered, the shorter length remains purple
-   and the longer length remains green. If additional configured mechanisms
-   are present, the sparse synopsis uses a dotted triangle style and Bun's
-   debiased variant uses a dash-dot diamond style. No violins are drawn in this
-   combined figure. Its default symlog
-   scale is linear through error `0.25` and logarithmic above it, with an enlarged
-   linear region so nearby small errors remain distinguishable while large
-   padding-inclusive errors remain visible. Its y-axis includes regular ticks
-   throughout the linear region instead of placing values next to individual
-   curves. These settings affect only this figure; the comparison-family scale
-   settings continue to control every other error plot. Categorical runs have
+   matter how an explicit pair is ordered, the shorter length remains dashed
+   and the longer length remains solid. If additional configured mechanisms
+   are present, the sparse synopsis retains its green color and triangle
+   marker, while Bun's debiased variant retains its blue color and diamond
+   marker. No violins are drawn in this
+   combined figure. Its default standard logarithmic scale uses tight
+   data-driven limits, decimal ticks at $1$, $2$, and $5$ within each decade,
+   and matching major gridlines. Log mode requires every plotted mean error to
+   be strictly positive; select `linear` if a curve can contain zero. This
+   setting affects only this figure; the comparison-family scale settings
+   continue to control every other error plot. Categorical runs have
    two mechanisms and therefore two curves per selected length. `None` chooses
    $k$ and the available length closest to $k/2$; an explicit setting such as
    `[4, 16]` overrides it. When Sparse private synopsis is enabled, both
