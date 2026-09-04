@@ -25,6 +25,7 @@ from algorithms import (
 )
 from categorical_algorithms import (
     categorical_suffix_histograms,
+    run_bun_direct_categorical,
     run_categorical_algorithm,
 )
 from data_loader import (
@@ -40,6 +41,7 @@ from metrics import (
     TIME_VARIABILITY,
     TRIAL_VARIABILITY,
     average_error_rows_across_datasets,
+    categorical_padding_per_bin,
     categorical_privacy_table,
     evaluate_categorical_error_metrics,
     evaluate_error_metrics,
@@ -56,9 +58,11 @@ OUR_COLOR = "tab:orange"
 OUR_PRIVATE_SYNOPSIS_COLOR = "tab:green"
 BUN_COLOR = "tab:blue"
 BUN_RAW_COLOR = "tab:cyan"
+BUN_DIRECT_CATEGORICAL_COLOR = "#1f4e8c"
 COMBINED_METHOD_COLORS = {
     "ours": OUR_COLOR,
     "bun": BUN_RAW_COLOR,
+    "bun-direct": BUN_DIRECT_CATEGORICAL_COLOR,
     "bun-debiased": BUN_COLOR,
     "synopsis": OUR_PRIVATE_SYNOPSIS_COLOR,
 }
@@ -66,12 +70,14 @@ COMBINED_LENGTH_LINESTYLES = ("--", "-")
 COMBINED_METHOD_MARKERS = {
     "ours": "o",
     "bun": "s",
+    "bun-direct": "D",
     "bun-debiased": "D",
     "synopsis": "^",
 }
 COMBINED_METHOD_ZORDERS = {
     "ours": 2.0,
     "bun": 3.0,
+    "bun-direct": 3.25,
     "bun-debiased": 3.5,
     "synopsis": 2.5,
 }
@@ -97,9 +103,11 @@ SYNTHETIC_DATASET_OPTION_MODES = {
 }
 CATEGORICAL_EVALUATION_MODE = "categorical"
 BUN_BLACKBOX_CATEGORICAL_MODE = "bun_blackbox_categorical"
+BUN_DIRECT_CATEGORICAL_MODE = "bun_direct_categorical"
 CATEGORICAL_EVALUATION_MODES = (
     CATEGORICAL_EVALUATION_MODE,
     BUN_BLACKBOX_CATEGORICAL_MODE,
+    BUN_DIRECT_CATEGORICAL_MODE,
 )
 CATEGORICAL_COMPARISON_KEY = "categorical_private_synthetic_data"
 
@@ -350,9 +358,10 @@ ERROR_FORMULA_SUBSCRIPT = (
 )
 AVERAGE_TRIALS_REST_MAX_FORMULA = (
     "$"
+    + r"\operatorname{avg}_{r\in\mathrm{trials}}\left["
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right]$"
 )
 K_SWEEP_ERROR_FORMULA = (
     r"$\text{avg}_{r\in\text{trials}}\,"
@@ -456,15 +465,35 @@ class PairwiseComparison:
     use_log_scale: bool
 
 
-def algorithm_color(label: str) -> str:
+def algorithm_color(label: str, mode: str | None = None) -> str:
     """Return a stable color for each mechanism across all figures."""
+    if mode in {"ours", CATEGORICAL_EVALUATION_MODE}:
+        return OUR_COLOR
+    if mode == BUN_BLACKBOX_CATEGORICAL_MODE:
+        return BUN_RAW_COLOR
+    if mode == BUN_DIRECT_CATEGORICAL_MODE:
+        return BUN_DIRECT_CATEGORICAL_COLOR
     if label.startswith(("Algorithm 1", "Categorical continual mechanism")):
         return OUR_COLOR
+    if label == "Direct categorical extension of Bun et al.":
+        return BUN_DIRECT_CATEGORICAL_COLOR
+    if label == "Bun et al. through binary reduction":
+        return BUN_RAW_COLOR
     if label == "Sparse private synopsis (ours)":
         return OUR_PRIVATE_SYNOPSIS_COLOR
     if "padding included" in label or "raw proportion" in label:
         return BUN_RAW_COLOR
     return BUN_COLOR
+
+
+def algorithm_marker(mode: str) -> str:
+    """Return a stable point marker for each mechanism mode."""
+
+    if mode == BUN_BLACKBOX_CATEGORICAL_MODE:
+        return "s"
+    if mode == BUN_DIRECT_CATEGORICAL_MODE:
+        return "D"
+    return "o"
 
 
 def uses_raw_error_axis(mode: str) -> bool:
@@ -560,7 +589,7 @@ def selected_k_sweep_modes() -> tuple[str, ...]:
 def pairwise_comparison_frames(
     frame: pd.DataFrame,
 ) -> list[tuple[PairwiseComparison, pd.DataFrame]]:
-    """Split metric data into the two canonical comparison pairs."""
+    """Split metric data into the configured comparison families."""
     if "mode" not in frame.columns:
         raise ValueError("Pairwise comparison data is missing column: mode")
 
@@ -622,7 +651,7 @@ def pattern_error_formula() -> str:
 def comparison_filename(
     filename: str, comparison: PairwiseComparison
 ) -> str:
-    """Give each pairwise figure a stable, collision-free filename."""
+    """Give each comparison figure a stable, collision-free filename."""
     path = Path(filename)
     return str(
         path.with_name(f"{path.stem}_{comparison.key}{path.suffix}")
@@ -904,7 +933,8 @@ def parameter_text(k: int, horizon: int, n_users: int) -> str:
         )
         return (
             f"k={k}, T={horizon}, n={n_users}, trials={config.N_TRIALS}, "
-            f"rho={config.RHO:g}{alphabet_text}{dataset_text}"
+            f"rho={config.RHO:g}, beta={config.BETA:g}"
+            f"{alphabet_text}{dataset_text}"
         )
     return (
         f"k={k}, T={horizon}, n={n_users}, trials={config.N_TRIALS}, "
@@ -930,7 +960,8 @@ def k_sweep_parameter_text(
         )
         return (
             f"k values={values_text}, T={horizon}, n={n_users}, "
-            f"trials={config.N_TRIALS}, rho per run={config.RHO:g}"
+            f"trials={config.N_TRIALS}, rho per run={config.RHO:g}, "
+            f"beta={config.BETA:g}"
             f"{alphabet_text}{dataset_text}"
         )
     return (
@@ -1072,7 +1103,7 @@ def _plot_error_curve(
     footer: str,
     vertical_reference: int | None = None,
 ) -> None:
-    """Plot one pairwise error curve against a configured integer axis."""
+    """Plot one comparison family against a configured integer axis."""
 
     selected = summary.loc[summary["definition"] == definition]
     fig, ax = plt.subplots(figsize=(7.2, 4.8))
@@ -1101,10 +1132,10 @@ def _plot_error_curve(
         plot_ax.plot(
             x,
             error,
-            marker="o",
+            marker=algorithm_marker(mode),
             linewidth=2,
             linestyle="--" if uses_raw_error_axis(mode) else "-",
-            color=algorithm_color(algorithm),
+            color=algorithm_color(algorithm, mode),
             label=algorithm,
         )
 
@@ -1628,7 +1659,7 @@ def plot_pattern_error_distribution(
         ax.stairs(
             group["mean_true_count_per_release"].to_numpy(dtype=float),
             edges,
-            color=algorithm_color(str(algorithm)),
+            color=algorithm_color(str(algorithm), mode),
             linestyle="--" if uses_raw_error_axis(mode) else "-",
             linewidth=2.2,
             label=str(algorithm),
@@ -1751,17 +1782,19 @@ def time_variability_ell_values(k: int) -> list[int]:
     if configured is None:
         if k <= 3:
             return available
-        if not synopsis_is_plotted:
-            return sorted(
-                {max(1, k // 5), max(1, k // 2), k - 1}
-            )
-        return sorted(
-            {
-                available[0],
-                available[len(available) // 2],
-                available[-1],
-            }
+        interior = [value for value in available if value != k]
+        quarter = min(
+            interior,
+            key=lambda value: (abs(value - k / 4), value),
         )
+        half_candidates = [
+            value for value in interior if value != quarter
+        ]
+        midpoint = min(
+            half_candidates,
+            key=lambda value: (abs(value - k / 2), value),
+        )
+        return sorted({quarter, midpoint, k})
 
     ell_values = sorted({int(value) for value in configured})
     if not ell_values or ell_values[0] < 1 or ell_values[-1] > k:
@@ -1957,7 +1990,9 @@ def plot_trial_strip_chart(
     algorithm_handles = []
 
     for offset, ((algorithm, mode), group) in zip(offsets, mechanisms):
-        color = algorithm_color(str(algorithm))
+        mode = str(mode)
+        color = algorithm_color(str(algorithm), mode)
+        marker = algorithm_marker(mode)
         ell = group["ell"].to_numpy(dtype=float)
         error = group[spec.value_column].to_numpy(dtype=float)
         x = ell + offset + jitter_rng.uniform(-0.055, 0.055, len(group))
@@ -1966,6 +2001,7 @@ def plot_trial_strip_chart(
             error,
             s=11,
             color=color,
+            marker=marker,
             alpha=0.32,
             linewidths=0,
             zorder=2,
@@ -1993,7 +2029,7 @@ def plot_trial_strip_chart(
                 [0],
                 [0],
                 color=color,
-                marker="o",
+                marker=marker,
                 linewidth=2.2,
                 markersize=5,
                 label=str(algorithm),
@@ -2100,8 +2136,10 @@ def draw_trial_violin_axis(
     offsets = trial_plot_mechanism_offsets(x_column, len(mechanisms))
     algorithm_handles: list[Line2D] = []
 
-    for offset, ((algorithm, _mode), group) in zip(offsets, mechanisms):
-        color = algorithm_color(str(algorithm))
+    for offset, ((algorithm, mode), group) in zip(offsets, mechanisms):
+        mode = str(mode)
+        color = algorithm_color(str(algorithm), mode)
+        marker = algorithm_marker(mode)
         mean_positions = []
         plotted_means = []
         for x_value, x_group in group.groupby(x_column, sort=True):
@@ -2162,6 +2200,8 @@ def draw_trial_violin_axis(
                 color=color,
                 linewidth=5,
                 alpha=0.55,
+                marker=marker,
+                markersize=5,
                 label=str(algorithm),
             )
         )
@@ -2332,6 +2372,8 @@ def combined_time_method_kind(mode: str) -> str:
         BUN_BLACKBOX_CATEGORICAL_MODE,
     }:
         return "bun"
+    if mode == BUN_DIRECT_CATEGORICAL_MODE:
+        return "bun-direct"
     if mode == "bun-debiased":
         return "bun-debiased"
     if mode == "our-private-synopsis":
@@ -2860,7 +2902,12 @@ def _run_categorical_error_experiment_for_k(
             "mechanisms"
         )
     run_categorical_ours = CATEGORICAL_EVALUATION_MODE in selected_modes
-    run_categorical_bun = BUN_BLACKBOX_CATEGORICAL_MODE in selected_modes
+    run_categorical_blackbox_bun = (
+        BUN_BLACKBOX_CATEGORICAL_MODE in selected_modes
+    )
+    run_categorical_direct_bun = (
+        BUN_DIRECT_CATEGORICAL_MODE in selected_modes
+    )
     pattern_error_modes = (
         {
             mode
@@ -2875,9 +2922,9 @@ def _run_categorical_error_experiment_for_k(
     bits_per_category = (len(alphabet) - 1).bit_length()
     binary_window_length = bits_per_category * k
     binary_horizon = bits_per_category * horizon
-    n_pad = 0
-    if run_categorical_bun:
-        n_pad = padding_per_bin(
+    blackbox_n_pad = 0
+    if run_categorical_blackbox_bun:
+        blackbox_n_pad = padding_per_bin(
             binary_window_length,
             binary_horizon,
             config.RHO,
@@ -2888,7 +2935,23 @@ def _run_categorical_error_experiment_for_k(
         print(
             f"k={k}: categorical Bun reduction uses binary K="
             f"{binary_window_length}, H={binary_horizon}, padding="
-            f"{n_pad:,} per binary window bin"
+            f"{blackbox_n_pad:,} per binary window bin"
+        )
+    direct_n_pad = 0
+    if run_categorical_direct_bun:
+        direct_n_pad = categorical_padding_per_bin(
+            k,
+            horizon,
+            config.RHO,
+            config.BETA,
+            len(alphabet),
+            rule=config.PADDING_RULE,
+            fixed_padding=config.FIXED_PADDING_PER_BIN,
+        )
+        print(
+            f"k={k}: direct categorical Bun extension uses "
+            f"{len(alphabet) ** k:,} native categorical window bins, "
+            f"padding={direct_n_pad:,} per bin"
         )
     metric_options = modes.metric_options
     dataset_length_rows: list[dict[str, object]] = []
@@ -2905,7 +2968,9 @@ def _run_categorical_error_experiment_for_k(
             max_length=k,
         )
         for trial in range(config.N_TRIALS):
-            categorical_seed, bun_seed, _ = seed_grid[dataset][trial]
+            categorical_seed, blackbox_bun_seed, direct_bun_seed = (
+                seed_grid[dataset][trial]
+            )
 
             if run_categorical_ours:
                 started = perf_counter()
@@ -2954,7 +3019,7 @@ def _run_categorical_error_experiment_for_k(
                 )
                 del categorical_result
 
-            if run_categorical_bun:
+            if run_categorical_blackbox_bun:
                 try:
                     started = perf_counter()
                     bun_result = bun_blackbox_categorical(
@@ -2962,8 +3027,8 @@ def _run_categorical_error_experiment_for_k(
                         alphabet,
                         k,
                         config.RHO,
-                        n_pad,
-                        np.random.default_rng(bun_seed),
+                        blackbox_n_pad,
+                        np.random.default_rng(blackbox_bun_seed),
                     )
                     bun_result["runtime_seconds"] = perf_counter() - started
                     errors = evaluate_categorical_error_metrics(
@@ -3024,6 +3089,91 @@ def _run_categorical_error_experiment_for_k(
                                     ),
                                     "mechanism": (
                                         BUN_BLACKBOX_CATEGORICAL_MODE
+                                    ),
+                                },
+                                trial,
+                                succeeded=False,
+                                error=str(error),
+                            ),
+                            "dataset": dataset,
+                        }
+                    )
+
+            if run_categorical_direct_bun:
+                try:
+                    started = perf_counter()
+                    direct_bun_result = run_bun_direct_categorical(
+                        data,
+                        alphabet,
+                        k,
+                        config.RHO,
+                        direct_n_pad,
+                        np.random.default_rng(direct_bun_seed),
+                        true_counts=true_counts,
+                    )
+                    direct_bun_result["runtime_seconds"] = (
+                        perf_counter() - started
+                    )
+                    errors = evaluate_categorical_error_metrics(
+                        direct_bun_result,
+                        true_counts,
+                        n_users,
+                        k,
+                        modes.evaluated_length_ell_values,
+                        trial,
+                        mode=BUN_DIRECT_CATEGORICAL_MODE,
+                        time_ell_values=modes.evaluated_time_ell_values,
+                        pattern_error_ell_values=(
+                            modes.pattern_error_ell_values or []
+                        )
+                        if BUN_DIRECT_CATEGORICAL_MODE
+                        in pattern_error_modes
+                        else [],
+                        **metric_options,
+                    )
+                    dataset_length_rows.extend(
+                        {**row, "dataset": dataset}
+                        for row in errors.by_length
+                    )
+                    dataset_time_rows.extend(
+                        {**row, "dataset": dataset}
+                        for row in errors.by_time
+                    )
+                    if modes.pattern_error_ell_values:
+                        dataset_pattern_error_rows.extend(
+                            {**row, "dataset": dataset}
+                            for row in errors.by_pattern_error
+                        )
+                    tracking_rows.append(
+                        {
+                            **tracking_record(direct_bun_result, trial),
+                            "dataset": dataset,
+                        }
+                    )
+                    del direct_bun_result
+                except RuntimeError as error:
+                    failed_mode_trials.add(
+                        (BUN_DIRECT_CATEGORICAL_MODE, trial)
+                    )
+                    prefix = (
+                        f"Dataset {dataset + 1}/{dataset_count}, "
+                        if dataset_count > 1
+                        else ""
+                    )
+                    print(
+                        f"{prefix}k={k}, trial {trial + 1}: direct "
+                        f"categorical Bun extension failed: {error}"
+                    )
+                    tracking_rows.append(
+                        {
+                            **tracking_record(
+                                {
+                                    "name": (
+                                        "Direct categorical extension of "
+                                        "Bun et al."
+                                    ),
+                                    "mechanism": (
+                                        BUN_DIRECT_CATEGORICAL_MODE
                                     ),
                                 },
                                 trial,

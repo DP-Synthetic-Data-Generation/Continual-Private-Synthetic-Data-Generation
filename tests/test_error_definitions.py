@@ -794,7 +794,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             [0.0, 1 / 3, 0.0, 1 / 3],
         )
 
-    def test_categorical_bun_uses_released_population_but_original_scale(
+    def test_categorical_bun_modes_use_released_population_but_original_scale(
         self,
     ) -> None:
         alphabet = ("a", "b")
@@ -805,45 +805,54 @@ class ErrorDefinitionTests(unittest.TestCase):
         synthetic = np.full((4, 3), "a", dtype=object)
         truth = categorical_suffix_histograms(source, alphabet, 2)
 
-        evaluated = evaluate_categorical_error_metrics(
-            {
-                "synthetic_data": synthetic,
-                "population_size": 4,
-                "alphabet": alphabet,
-                "mechanism": "bun_blackbox_categorical",
-            },
-            truth,
-            n_users=2,
-            k=2,
-            ell_values=[1, 2],
-            trial=3,
-            time_ell_values=[1],
-            compute_max_time_max_string=True,
-            compute_average_time_max_string=True,
+        cases = (
+            (
+                "bun_blackbox_categorical",
+                "Bun et al. through binary reduction",
+            ),
+            (
+                "bun_direct_categorical",
+                "Direct categorical extension of Bun et al.",
+            ),
         )
+        for mechanism, label in cases:
+            with self.subTest(mechanism=mechanism):
+                evaluated = evaluate_categorical_error_metrics(
+                    {
+                        "synthetic_data": synthetic,
+                        "population_size": 4,
+                        "alphabet": alphabet,
+                        "mechanism": mechanism,
+                    },
+                    truth,
+                    n_users=2,
+                    k=2,
+                    ell_values=[1, 2],
+                    trial=3,
+                    mode=mechanism,
+                    time_ell_values=[1],
+                    compute_max_time_max_string=True,
+                    compute_average_time_max_string=True,
+                )
 
-        self.assertEqual(len(evaluated.by_length), 2)
-        for row in evaluated.by_length:
-            self.assertEqual(
-                row["algorithm"], "Bun et al. through binary reduction"
-            )
-            self.assertEqual(row["mode"], "bun_blackbox_categorical")
-            self.assertEqual(
-                row["mechanism"], "bun_blackbox_categorical"
-            )
-            self.assertEqual(row["estimator"], "synthetic_count / n")
-            # The largest count difference is 4 - 1 = 3, divided by the
-            # original population 2 rather than the released population 4.
-            self.assertEqual(row["max_time_max_string_error"], 1.5)
-            self.assertEqual(row["average_time_max_string_error"], 1.5)
-        self.assertEqual(
-            [row["time"] for row in evaluated.by_time],
-            [2, 3],
-        )
-        self.assertEqual(
-            [row["max_string_error"] for row in evaluated.by_time],
-            [1.5, 1.5],
-        )
+                self.assertEqual(len(evaluated.by_length), 2)
+                for row in evaluated.by_length:
+                    self.assertEqual(row["algorithm"], label)
+                    self.assertEqual(row["mode"], mechanism)
+                    self.assertEqual(row["mechanism"], mechanism)
+                    self.assertEqual(row["estimator"], "synthetic_count / n")
+                    # The largest count difference is 4 - 1 = 3, divided by
+                    # original n=2 rather than the released population 4.
+                    self.assertEqual(row["max_time_max_string_error"], 1.5)
+                    self.assertEqual(row["average_time_max_string_error"], 1.5)
+                self.assertEqual(
+                    [row["time"] for row in evaluated.by_time],
+                    [2, 3],
+                )
+                self.assertEqual(
+                    [row["max_string_error"] for row in evaluated.by_time],
+                    [1.5, 1.5],
+                )
 
     def test_categorical_mechanism_metadata_survives_aggregation(self) -> None:
         rows = [
@@ -926,7 +935,7 @@ class ErrorDefinitionTests(unittest.TestCase):
             alphabet_size=5,
         )
 
-        self.assertEqual(len(table), 2)
+        self.assertEqual(len(table), 3)
         row = table.iloc[0]
         self.assertEqual(row["algorithm"], "Categorical continual mechanism")
         self.assertEqual(row["binary_algorithm"], "Algorithm 1 (ours)")
@@ -936,6 +945,7 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertEqual(row["bits_per_category"], 3)
         self.assertEqual(row["binary_window_length"], 6)
         self.assertEqual(row["binary_horizon"], 12)
+        self.assertEqual(row["native_pattern_count"], 25)
         self.assertEqual(row["zCDP_rho"], 0.25)
         self.assertEqual(row["max_privacy_relevant_calls"], 144)
         self.assertAlmostEqual(
@@ -960,14 +970,37 @@ class ErrorDefinitionTests(unittest.TestCase):
             bun["discrete_gaussian_sigma_squared"], 7 / 0.25
         )
 
-        binary_special_case = categorical_privacy_table(
+        direct = table.iloc[2]
+        self.assertEqual(
+            direct["algorithm"],
+            "Direct categorical extension of Bun et al.",
+        )
+        self.assertEqual(direct["mechanism"], "bun_direct_categorical")
+        self.assertTrue(pd.isna(direct["binary_algorithm"]))
+        self.assertTrue(pd.isna(direct["bits_per_category"]))
+        self.assertTrue(pd.isna(direct["binary_window_length"]))
+        self.assertTrue(pd.isna(direct["binary_horizon"]))
+        self.assertEqual(direct["categorical_window_length"], 2)
+        self.assertEqual(direct["categorical_horizon"], 4)
+        self.assertEqual(direct["alphabet_size"], 5)
+        self.assertEqual(direct["native_pattern_count"], 25)
+        self.assertEqual(direct["max_privacy_relevant_calls"], 3)
+        self.assertEqual(
+            direct["discrete_gaussian_sigma_squared"],
+            3 / 0.25,
+        )
+        self.assertEqual(direct["zCDP_rho"], 0.25)
+
+        binary_special_table = categorical_privacy_table(
             k=2,
             horizon=4,
             rho=0.25,
             delta=1e-6,
             alphabet_size=2,
-        ).iloc[0]
-        ordinary = privacy_table(2, 4, 0.25, 1e-6).iloc[0]
+        )
+        binary_special_case = binary_special_table.iloc[0]
+        ordinary_table = privacy_table(2, 4, 0.25, 1e-6)
+        ordinary = ordinary_table.iloc[0]
         self.assertEqual(
             binary_special_case["max_privacy_relevant_calls"],
             ordinary["max_privacy_relevant_calls"],
@@ -975,6 +1008,18 @@ class ErrorDefinitionTests(unittest.TestCase):
         self.assertEqual(
             binary_special_case["per_call_epsilon"],
             ordinary["per_call_epsilon"],
+        )
+        direct_binary_special_case = binary_special_table.iloc[2]
+        ordinary_bun = ordinary_table.iloc[2]
+        self.assertEqual(
+            direct_binary_special_case["max_privacy_relevant_calls"],
+            ordinary_bun["max_privacy_relevant_calls"],
+        )
+        self.assertEqual(
+            direct_binary_special_case[
+                "discrete_gaussian_sigma_squared"
+            ],
+            ordinary_bun["discrete_gaussian_sigma_squared"],
         )
 
 

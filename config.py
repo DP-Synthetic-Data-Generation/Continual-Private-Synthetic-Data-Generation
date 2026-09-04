@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 # "matrix", "demo", "categorical_matrix", and "categorical_demo". For a new
 # source, use a new identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "london_smartmeter_binary"
+DATASET_MODE = "categorical_demo"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -53,10 +53,10 @@ LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 MAX_USERS = None
 
 # Demo population size and Markov transition probabilities.
-DEMO_N_USERS = 2000
-DEMO_INITIAL_ONE_PROBABILITY = 0.20
-DEMO_ZERO_TO_ONE_PROBABILITY = 0.30
-DEMO_ONE_TO_ONE_PROBABILITY = 0.95
+DEMO_N_USERS = 10000
+DEMO_INITIAL_ONE_PROBABILITY = 0.50
+DEMO_ZERO_TO_ONE_PROBABILITY = 0.50
+DEMO_ONE_TO_ONE_PROBABILITY = 0.50
 
 # categorical_demo uses integer categories 0, ..., d-1. Initial categories are
 # uniform. At later times a user stays in the same category with the configured
@@ -82,14 +82,14 @@ EXPERIMENT_MODE = "fixed_k"
 # leading columns. Each London column is one half-hour, so HORIZON = 100 means
 # the first 100 evaluation half-hours. SIPP requires 1 <= HORIZON <= 12; None
 # uses the full translated horizon.
-HORIZON = 100
+HORIZON = 200
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 10
+K = 3
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -104,7 +104,8 @@ K_SWEEP_VALUES = None
 ELL_VALUES = None
 
 RHO = 0.05       # Total zCDP privacy budget.
-BETA = 0.05      # Failure probability in Bun's binary-stream padding guarantee.
+BETA = 0.05      # Binary padding failure probability; also used by the
+                 # experimental direct categorical padding extrapolation.
 DELTA = 1e-6      # Used only for the reported (epsilon, delta)-DP conversion.
 N_TRIALS = 50   # Independent runs; Bun et al. use 1000.
 RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
@@ -116,10 +117,15 @@ RANDOM_SEED = 2025  # Reproduces data generation and mechanism randomness.
 MULTI_DATASET_MODE = False
 N_DATASETS = 5  # Used only when MULTI_DATASET_MODE is True.
 
-# Bun fixed-window padding per binary length-K bin. The categorical black-box
-# baseline applies this after expanding its window and horizon to b*k and b*T:
-# "corrected": our paper's sufficient bound for nonnegative reconciliation.
-# "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency.
+# Bun fixed-window padding per length-K bin. The categorical black-box
+# baseline applies this after expanding its window and horizon to b*k and b*T.
+# The direct categorical extension applies the corresponding native d-ary
+# extrapolation over d**K bins at the original categorical horizon. That
+# extrapolation is experimental: Bun et al. do not prove a d-way padding bound.
+# "corrected": our paper's sufficient binary bound. Its direct categorical
+#              analogue replaces the binary domain term K by K*log(d).
+# "bun-original": Bun et al.'s form, recalibrated to replace-one adjacency;
+#                 the direct analogue replaces 2**K by d**K.
 # "fixed": the manually specified FIXED_PADDING_PER_BIN value.
 PADDING_RULE = "corrected"
 FIXED_PADDING_PER_BIN = None
@@ -175,8 +181,9 @@ CATEGORICAL_PLOTS_USE_LOG_SCALE = True
 # Algorithms shown in each plot family
 # ---------------------------------------------------------------------------
 # Binary algorithms included in each family of error figures. Categorical runs
-# ignore both lists and plot the categorical continual mechanism together with
-# its Bun-through-binary-reduction baseline. Remove entries to hide a binary
+# ignore both lists and plot all three categorical mechanisms: Algorithm 1
+# through the binary reduction, Bun through the binary reduction, and the
+# direct d-ary Bun extension. Remove entries to hide a binary
 # mechanism from that family; order is also the legend order.
 # In fixed_k these lists affect plots only and every mechanism is still run.
 # In k_sweep their deduplicated union determines which mechanisms run, while
@@ -200,9 +207,9 @@ synthetic_dataset_plot_options = [
 # RAW_BASELINE_ESTIMAND.
 
 # At each selected ell and time t, show the across-trial distribution of the
-# maximum error over all length-ell strings. None chooses representative
-# processed lengths when Sparse private synopsis (ours) is plotted; for K=16
-# this gives [1, 4, 16].
+# maximum error over all length-ell strings. None chooses the available lengths
+# nearest K/4 and K/2, plus K. When Sparse private synopsis (ours) is plotted,
+# the nearest lengths are selected from the lengths it processes.
 EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 

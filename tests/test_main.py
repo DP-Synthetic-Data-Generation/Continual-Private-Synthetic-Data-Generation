@@ -445,6 +445,28 @@ class OutputConfigurationTests(unittest.TestCase):
             main.algorithm_color("Sparse private synopsis (ours)"),
             "tab:green",
         )
+        self.assertEqual(
+            main.algorithm_color(
+                "Bun et al. through binary reduction",
+                main.BUN_BLACKBOX_CATEGORICAL_MODE,
+            ),
+            main.BUN_RAW_COLOR,
+        )
+        self.assertEqual(
+            main.algorithm_color(
+                "Direct categorical extension of Bun et al.",
+                main.BUN_DIRECT_CATEGORICAL_MODE,
+            ),
+            main.BUN_DIRECT_CATEGORICAL_COLOR,
+        )
+        self.assertEqual(
+            main.algorithm_marker(main.BUN_BLACKBOX_CATEGORICAL_MODE),
+            "s",
+        )
+        self.assertEqual(
+            main.algorithm_marker(main.BUN_DIRECT_CATEGORICAL_MODE),
+            "D",
+        )
         self.assertFalse(main.uses_raw_error_axis("bun-raw"))
         self.assertTrue(
             main.uses_raw_error_axis("bun-raw-proportion")
@@ -1050,6 +1072,18 @@ class OutputConfigurationTests(unittest.TestCase):
                 1, main.BUN_BLACKBOX_CATEGORICAL_MODE
             ),
             main.combined_time_curve_style(1, "bun-raw"),
+        )
+        self.assertEqual(
+            main.combined_time_curve_style(
+                1,
+                main.BUN_DIRECT_CATEGORICAL_MODE,
+            ),
+            (
+                main.BUN_DIRECT_CATEGORICAL_COLOR,
+                "-",
+                "D",
+                3.25,
+            ),
         )
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             main.combined_time_curve_style(0, "unknown")
@@ -1691,9 +1725,17 @@ class MainValidationTests(unittest.TestCase):
                 for formula in length_formulas
             )
         )
-        self.assertNotIn(
-            r"\text{avg}_{r\in\text{trials}}",
+        self.assertIn(
+            r"\operatorname{avg}_{r\in\mathrm{trials}}",
             main.AVERAGE_TRIALS_REST_MAX_FORMULA,
+        )
+        self.assertLess(
+            main.AVERAGE_TRIALS_REST_MAX_FORMULA.index(
+                r"\operatorname{avg}_{r\in\mathrm{trials}}"
+            ),
+            main.AVERAGE_TRIALS_REST_MAX_FORMULA.index(
+                r"\max_{k\leq t\leq T}"
+            ),
         )
         self.assertIn(
             r"\max_{s,\,|s|=\ell}",
@@ -1751,7 +1793,22 @@ class MainValidationTests(unittest.TestCase):
         ):
             ell_values = main.time_variability_ell_values(16)
 
-        self.assertEqual(ell_values, [1, 4, 16])
+        self.assertEqual(ell_values, [4, 8, 16])
+
+    def test_default_time_variability_lengths_use_quarter_half_and_k(
+        self,
+    ) -> None:
+        with (
+            patch.object(main.config, "TIME_VARIABILITY_ELL_VALUES", None),
+            patch.object(
+                main.config,
+                "private_synopsis_plot_options",
+                ["algorithm_1_ours"],
+            ),
+        ):
+            ell_values = main.time_variability_ell_values(10)
+
+        self.assertEqual(ell_values, [2, 5, 10])
 
     def test_time_variability_lengths_can_be_configured(self) -> None:
         with (
@@ -2862,7 +2919,28 @@ class CategoricalFlowTests(unittest.TestCase):
             comparisons[0].modes, main.CATEGORICAL_EVALUATION_MODES
         )
 
-    def test_categorical_plot_data_keeps_both_mechanisms(self) -> None:
+    def test_categorical_footers_report_padding_and_alphabet_parameters(
+        self,
+    ) -> None:
+        data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", self.loader(data)),
+            patch.object(main.config, "BETA", 0.07),
+            patch.object(
+                main,
+                "_ACTIVE_CATEGORICAL_ALPHABET",
+                ("a", "b", "c"),
+            ),
+        ):
+            fixed = main.parameter_text(1, 2, 2)
+            sweep = main.k_sweep_parameter_text((1, 2), 2, 2)
+
+        for footer in (fixed, sweep):
+            self.assertIn("beta=0.07", footer)
+            self.assertIn("d=3", footer)
+
+    def test_categorical_plot_data_keeps_all_three_mechanisms(self) -> None:
         data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
         loader = self.loader(data)
         frame = main.pd.DataFrame(
@@ -2874,6 +2952,10 @@ class CategoricalFlowTests(unittest.TestCase):
                 {
                     "algorithm": "Bun et al. through binary reduction",
                     "mode": main.BUN_BLACKBOX_CATEGORICAL_MODE,
+                },
+                {
+                    "algorithm": "Direct categorical extension of Bun et al.",
+                    "mode": main.BUN_DIRECT_CATEGORICAL_MODE,
                 },
             ]
         )
@@ -2893,10 +2975,11 @@ class CategoricalFlowTests(unittest.TestCase):
             {
                 "Categorical continual mechanism",
                 "Bun et al. through binary reduction",
+                "Direct categorical extension of Bun et al.",
             },
         )
 
-    def test_categorical_core_runs_both_categorical_mechanisms(self) -> None:
+    def test_categorical_core_runs_all_three_categorical_mechanisms(self) -> None:
         data = main.np.array(
             [["a", "b"], ["b", "b"], ["c", "a"]],
             dtype=object,
@@ -2923,6 +3006,25 @@ class CategoricalFlowTests(unittest.TestCase):
                 "alphabet": tuple(alphabet),
             }
 
+        def direct_bun_identity_result(
+            data,
+            alphabet,
+            k,
+            rho,
+            n_pad,
+            rng,
+            *,
+            true_counts,
+        ):
+            del k, rho, n_pad, rng, true_counts
+            return {
+                "name": "Direct categorical extension of Bun et al.",
+                "mechanism": main.BUN_DIRECT_CATEGORICAL_MODE,
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
         seed_grid = main.mechanism_seed_grid(8, 2, 1)
 
         with (
@@ -2940,6 +3042,11 @@ class CategoricalFlowTests(unittest.TestCase):
                 "bun_blackbox_categorical",
                 side_effect=bun_identity_result,
             ) as categorical_bun,
+            patch.object(
+                main,
+                "run_bun_direct_categorical",
+                side_effect=direct_bun_identity_result,
+            ) as direct_categorical_bun,
             patch.object(main, "run_algorithm_1") as binary_ours,
             patch.object(main, "run_algorithm_2") as bun,
             patch.object(main, "run_our_private_synopsis") as synopsis,
@@ -2957,6 +3064,7 @@ class CategoricalFlowTests(unittest.TestCase):
 
         self.assertEqual(categorical.call_count, 2)
         self.assertEqual(categorical_bun.call_count, 2)
+        self.assertEqual(direct_categorical_bun.call_count, 2)
         binary_ours.assert_not_called()
         bun.assert_not_called()
         synopsis.assert_not_called()
@@ -2978,50 +3086,91 @@ class CategoricalFlowTests(unittest.TestCase):
         pattern_totals = result.pattern_error_distribution.groupby("mode")[
             "mean_patterns_per_release"
         ].sum()
-        main.np.testing.assert_allclose(pattern_totals, [3.0, 3.0])
+        main.np.testing.assert_allclose(pattern_totals, [3.0, 3.0, 3.0])
         true_count_totals = result.pattern_error_distribution.groupby("mode")[
             "mean_true_count_per_release"
         ].sum()
-        main.np.testing.assert_allclose(true_count_totals, [3.0, 3.0])
+        main.np.testing.assert_allclose(
+            true_count_totals,
+            [3.0, 3.0, 3.0],
+        )
         self.assertTrue(
             (result.pattern_error_distribution["error"] == 0).all()
         )
-        self.assertEqual(len(result.tracking), 4)
+        self.assertEqual(len(result.tracking), 6)
         self.assertEqual(
             set(result.tracking["algorithm"]),
             {
                 "Categorical continual mechanism",
                 "Bun et al. through binary reduction",
+                "Direct categorical extension of Bun et al.",
             },
         )
         self.assertEqual(
             set(result.tracking["mechanism"]),
             set(main.CATEGORICAL_EVALUATION_MODES),
         )
-        self.assertEqual(len(result.privacy), 2)
+        self.assertEqual(len(result.privacy), 3)
         self.assertTrue((result.privacy["alphabet_size"] == 3).all())
 
-        for trial, (ours_call, bun_call) in enumerate(
-            zip(categorical.call_args_list, categorical_bun.call_args_list)
+        for trial, (ours_call, bun_call, direct_call) in enumerate(
+            zip(
+                categorical.call_args_list,
+                categorical_bun.call_args_list,
+                direct_categorical_bun.call_args_list,
+            )
         ):
             self.assertIs(ours_call.args[0], data)
             self.assertIs(bun_call.args[0], data)
+            self.assertIs(direct_call.args[0], data)
             self.assertEqual(tuple(ours_call.args[1]), ("a", "b", "c"))
             self.assertEqual(tuple(bun_call.args[1]), ("a", "b", "c"))
+            self.assertEqual(tuple(direct_call.args[1]), ("a", "b", "c"))
             self.assertEqual(ours_call.args[2:4], (1, main.config.RHO))
             self.assertEqual(bun_call.args[2:4], (1, main.config.RHO))
+            self.assertEqual(direct_call.args[2:4], (1, main.config.RHO))
+            self.assertEqual(
+                bun_call.args[4],
+                main.padding_per_bin(
+                    2,
+                    4,
+                    main.config.RHO,
+                    main.config.BETA,
+                    main.config.PADDING_RULE,
+                    main.config.FIXED_PADDING_PER_BIN,
+                ),
+            )
+            self.assertEqual(
+                direct_call.args[4],
+                main.categorical_padding_per_bin(
+                    1,
+                    2,
+                    main.config.RHO,
+                    main.config.BETA,
+                    3,
+                    rule=main.config.PADDING_RULE,
+                    fixed_padding=main.config.FIXED_PADDING_PER_BIN,
+                ),
+            )
+            self.assertIn("true_counts", direct_call.kwargs)
 
             actual_ours = ours_call.args[4].integers(0, 2**31, size=4)
             actual_bun = bun_call.args[5].integers(0, 2**31, size=4)
+            actual_direct = direct_call.args[5].integers(0, 2**31, size=4)
             expected_ours = main.np.random.default_rng(
                 seed_grid[0][trial][0]
             ).integers(0, 2**31, size=4)
             expected_bun = main.np.random.default_rng(
                 seed_grid[0][trial][1]
             ).integers(0, 2**31, size=4)
+            expected_direct = main.np.random.default_rng(
+                seed_grid[0][trial][2]
+            ).integers(0, 2**31, size=4)
             main.np.testing.assert_array_equal(actual_ours, expected_ours)
             main.np.testing.assert_array_equal(actual_bun, expected_bun)
+            main.np.testing.assert_array_equal(actual_direct, expected_direct)
             self.assertFalse(main.np.array_equal(actual_ours, actual_bun))
+            self.assertFalse(main.np.array_equal(actual_bun, actual_direct))
 
     def test_main_skips_binary_padding_for_categorical_fixed_k(self) -> None:
         data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
@@ -3046,7 +3195,108 @@ class CategoricalFlowTests(unittest.TestCase):
         padding.assert_not_called()
         run_error.assert_called_once_with(datasets, 2, 2, modes)
 
-    def test_london_categorical_mode_selects_both_mechanisms(self) -> None:
+    def test_direct_categorical_failure_excludes_only_its_logical_trial(
+        self,
+    ) -> None:
+        data = main.np.array(
+            [["a", "b"], ["b", "c"], ["c", "a"]],
+            dtype=object,
+        )
+        loader = self.loader(data)
+
+        def result_for(data, alphabet, name, mechanism):
+            return {
+                "name": name,
+                "mechanism": mechanism,
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
+        direct_call = 0
+
+        def direct_result(
+            data,
+            alphabet,
+            k,
+            rho,
+            n_pad,
+            rng,
+            *,
+            true_counts,
+        ):
+            nonlocal direct_call
+            del k, rho, n_pad, rng, true_counts
+            direct_call += 1
+            if direct_call == 1:
+                raise RuntimeError("expected direct failure")
+            return result_for(
+                data,
+                alphabet,
+                "Direct categorical extension of Bun et al.",
+                main.BUN_DIRECT_CATEGORICAL_MODE,
+            )
+
+        with (
+            patch.object(main.config, "DATASET_MODE", "future_source"),
+            patch.object(main.config, "DATASET_LOADER", loader),
+            patch.object(main.config, "N_TRIALS", 2),
+            patch.object(main.config, "MULTI_DATASET_MODE", False),
+            patch.object(
+                main,
+                "run_categorical_algorithm",
+                side_effect=lambda data, alphabet, *args: result_for(
+                    data,
+                    alphabet,
+                    "Categorical continual mechanism",
+                    main.CATEGORICAL_EVALUATION_MODE,
+                ),
+            ),
+            patch.object(
+                main,
+                "bun_blackbox_categorical",
+                side_effect=lambda data, alphabet, *args: result_for(
+                    data,
+                    alphabet,
+                    "Bun et al. through binary reduction",
+                    main.BUN_BLACKBOX_CATEGORICAL_MODE,
+                ),
+            ),
+            patch.object(
+                main,
+                "run_bun_direct_categorical",
+                side_effect=direct_result,
+            ),
+            patch("builtins.print"),
+        ):
+            result = main._run_error_experiment_for_k(
+                data,
+                n_users=3,
+                horizon=2,
+                modes=self.modes(),
+                k=1,
+                seed_grid=main.mechanism_seed_grid(19, 2, 1),
+                evaluation_modes=main.CATEGORICAL_EVALUATION_MODES,
+                present_fixed_outputs=False,
+            )
+
+        successful = result.error_by_length_summary.set_index("mode")[
+            "successful_trials"
+        ]
+        self.assertEqual(successful[main.CATEGORICAL_EVALUATION_MODE], 2)
+        self.assertEqual(successful[main.BUN_BLACKBOX_CATEGORICAL_MODE], 2)
+        self.assertEqual(successful[main.BUN_DIRECT_CATEGORICAL_MODE], 1)
+        direct_tracking = result.tracking.loc[
+            result.tracking["mechanism"]
+            == main.BUN_DIRECT_CATEGORICAL_MODE
+        ].sort_values("trial")
+        self.assertEqual(list(direct_tracking["succeeded"]), [False, True])
+        self.assertIn(
+            "expected direct failure",
+            str(direct_tracking.iloc[0]["error"]),
+        )
+
+    def test_london_categorical_mode_selects_all_three_mechanisms(self) -> None:
         data = main.np.array([[0, 1], [2, 3]], dtype=object)
         modes = self.modes()
         sentinel = object()
@@ -3112,6 +3362,25 @@ class CategoricalFlowTests(unittest.TestCase):
                 "alphabet": tuple(alphabet),
             }
 
+        def direct_bun_identity_result(
+            data,
+            alphabet,
+            k,
+            rho,
+            n_pad,
+            rng,
+            *,
+            true_counts,
+        ):
+            del k, rho, n_pad, rng, true_counts
+            return {
+                "name": "Direct categorical extension of Bun et al.",
+                "mechanism": main.BUN_DIRECT_CATEGORICAL_MODE,
+                "synthetic_data": data.copy(),
+                "population_size": data.shape[0],
+                "alphabet": tuple(alphabet),
+            }
+
         with (
             patch.object(main.config, "DATASET_MODE", "future_source"),
             patch.object(main.config, "DATASET_LOADER", loader),
@@ -3127,6 +3396,11 @@ class CategoricalFlowTests(unittest.TestCase):
                 "bun_blackbox_categorical",
                 side_effect=bun_identity_result,
             ) as categorical_bun,
+            patch.object(
+                main,
+                "run_bun_direct_categorical",
+                side_effect=direct_bun_identity_result,
+            ) as direct_categorical_bun,
             patch.object(main, "csv_k_sweep_results"),
             patch.object(main, "plot_error_by_k") as plot_error,
         ):
@@ -3139,6 +3413,7 @@ class CategoricalFlowTests(unittest.TestCase):
 
         self.assertEqual(categorical.call_count, 2)
         self.assertEqual(categorical_bun.call_count, 2)
+        self.assertEqual(direct_categorical_bun.call_count, 2)
         self.assertEqual(
             set(result.error_by_k_summary["mode"]),
             set(main.CATEGORICAL_EVALUATION_MODES),

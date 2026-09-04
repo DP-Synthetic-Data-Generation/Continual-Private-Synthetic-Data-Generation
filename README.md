@@ -8,10 +8,11 @@ The original comparison uses a longitudinal binary dataset with one row per
 user and one column per time step. The binary synthetic-data mechanisms publish
 consistent counts for suffix queries. Sparse private synopsis (ours) instead
 publishes thresholded counts at selected lengths; its released bins need not
-form a consistent population histogram. The categorical modes apply the same
-categorical-to-binary reduction to Algorithm 1 and to the Bun fixed-window
-mechanism, then evaluate both decoded outputs using native categorical suffix
-histograms. Every mechanism protects each user's complete trajectory.
+form a consistent population histogram. The categorical modes compare
+Algorithm 1 and Bun through the same categorical-to-binary reduction with an
+experimental direct $d$-ary extension of Bun's mechanism. All three outputs
+are evaluated using native categorical suffix histograms. Every mechanism
+protects each user's complete trajectory.
 
 
 ## How the three binary algorithms compare
@@ -128,16 +129,17 @@ $n^*$. Set `RAW_BASELINE_ESTIMAND = "paper-proportion"` to select it instead;
 only one raw estimand is plotted at a time, so the two are never presented as
 the same metric.
 
-### Categorical reduction
+### Categorical mechanisms
 
-The categorical mechanisms operate on an ordered alphabet of size $d$. They
-assign codes $0,\ldots,d-1$ in alphabet order and encode each category using
+The categorical mechanisms operate on a public, ordered alphabet of size $d$.
+The first two mechanisms assign codes $0,\ldots,d-1$ in alphabet order and
+encode each category using
 
 $$
 b=\lceil\log_2 d\rceil
 $$
 
-bits, least-significant bit first. Each categorical mechanism invokes its binary
+bits, least-significant bit first. Each reduction invokes its binary
 black box exactly once on the expanded panel with internal window length $bk$,
 internal horizon $bT$, and the unchanged total privacy budget `RHO`. The budget
 is not divided by $b$, and the code does not run $b$ independent mechanisms.
@@ -154,21 +156,37 @@ padding, discrete Gaussian noise, randomized reconciliation, privacy accounting,
 and random-number stream. Only categorical boundary releases $t=k,\ldots,T$ are
 evaluated; internal binary-time releases are not reported.
 
+`Direct categorical extension of Bun et al.` is the experimental native
+$d$-ary generalization. At each release it privatizes all $d^k$ categorical
+window counts directly. For every length-$(k-1)$ overlap, it applies the equal
+correction and uniform balanced-subset rounding, preserving the required group
+sum exactly, and then extends the corresponding synthetic rows in stable order.
+With $R=T-k+1$, its discrete Gaussian variance is $R/\rho$, matching this
+repository's replace-one adjacency convention. It does not encode categories
+as binary strings.
+
 Categorical accuracy is evaluated natively rather than on the intermediate
 bits. A length-$\ell$ categorical suffix histogram has $d^\ell$ bins, and the
 reported errors use the same normalized absolute count discrepancy and the same
 aggregations over patterns, times, datasets, and trials as the binary flow.
 `K` and `ELL_VALUES` are therefore measured in categorical time steps, not
-bits. The privacy summary additionally records the expanded $bk$ and $bT$
-parameters used by the internal binary invocation.
+bits. The privacy summary records expanded $bk$ and $bT$ parameters for the two
+reductions and native categorical parameters for the direct extension.
 
-Categorical dataset modes run these two reductions and do not run Sparse private
-synopsis or a natural Bun extension over all $d^k$ categorical patterns. They
-do not produce a separate padding figure, although the black-box Bun reduction
-uses the configured padding rule with $K=bk$ and $H=bT$. Native evaluation
-histograms have $d^\ell$ bins for each requested $\ell$. Independently of
-`ELL_VALUES`, both binary black boxes have a largest internal domain of
-$2^{bK}$ patterns. Start with a small `K` and increase it gradually.
+Categorical dataset modes run all three mechanisms and do not run Sparse
+private synopsis. They do not produce a separate padding figure. The black-box
+Bun reduction uses the configured padding rule with $K=bk$ and $H=bT$; the
+direct extension applies the corresponding rule over $d^k$ native cells at
+horizon $T$. For `bun-original`, this replaces $2^k$ by $d^k$. For
+`corrected`, the native-domain term is extrapolated as $k\log d$. These direct
+categorical padding substitutions are experimental, not a theorem from Bun et
+al. A negative reconciled count fails that complete mechanism trial instead of
+being clipped or retried. `fixed` uses `FIXED_PADDING_PER_BIN` unchanged.
+Native evaluation histograms have $d^\ell$ bins for each requested $\ell$.
+Independently of `ELL_VALUES`, the two binary reductions have largest internal
+domain $2^{bK}$, while the direct extension has $d^K$ cells and a padded
+population of roughly $n+d^K n_{\mathrm{pad}}$. Start with a small `K` and
+increase it gradually.
 
 
 
@@ -265,7 +283,7 @@ includes $k=11$ and $k=12$ in the requested $k>\log_2 n$ regime. To choose the
 points directly, assign an explicit list such as
 `K_SWEEP_VALUES = [8, 10, 11, 12]`.
 
-Categorical sweeps likewise rerun both categorical mechanisms from scratch with
+Categorical sweeps likewise rerun all three categorical mechanisms from scratch with
 $\ell=k$ at every point, but the native metric has $d^k$ bins and the binary
 reduction works over $2^{bk}$ patterns. When `K_SWEEP_VALUES` is `None`, the
 automatic upper endpoint scales the binary $\lceil\log_2 n\rceil+1$ boundary
@@ -296,7 +314,7 @@ For binary data, the two option lists independently control their figure
 families in this mode. The runner executes the deduplicated union of mechanisms
 named in `private_synopsis_plot_options` and `synthetic_dataset_plot_options`,
 while each figure shows only the mechanisms in its own list. Categorical modes
-instead run both categorical reductions. `K` and `ELL_VALUES` remain the
+instead run all three categorical mechanisms. `K` and `ELL_VALUES` remain the
 fixed-mode settings and do not choose the sweep points.
 
 The implementation stores dense suffix histograms, so peak memory and work
@@ -690,7 +708,7 @@ or to enable either capability.
 | `N_TRIALS` | Independent repetitions |
 | `MULTI_DATASET_MODE` | `False` uses one fixed dataset; `True` averages each trial over independent panels from a capable loader |
 | `N_DATASETS` | Number of panels averaged inside each trial when multi-dataset mode is enabled |
-| `PADDING_RULE` | `corrected`, `bun-original`, or `fixed`; used by the direct binary Bun baseline and by the categorical Bun reduction at transformed $K=bk$, $H=bT$ |
+| `PADDING_RULE` | `corrected`, `bun-original`, or `fixed`; used by the direct binary Bun baseline, the categorical Bun reduction at transformed $K=bk$, $H=bT$, and the experimental direct categorical extension over $d^K$ native cells |
 | `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
 | `private_synopsis_plot_options` | Ordered algorithms for binary private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
 | `synthetic_dataset_plot_options` | Ordered algorithms for binary synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
@@ -701,7 +719,7 @@ or to enable either capability.
 | `PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE` | Vertical scale for private synthetic dataset figures; `False` is linear and `True` is log |
 | `CATEGORICAL_PLOTS_USE_LOG_SCALE` | Vertical scale for categorical mechanism figures; `False` is linear and `True` is log |
 | `EVALUATE_TIME_VARIABILITY` | Enable time-indexed violin plots of worst-string error across trials |
-| `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects representative beginning/middle/end lengths |
+| `TIME_VARIABILITY_ELL_VALUES` | Lengths for time-indexed violins; `None` selects the available lengths nearest $k/4$ and $k/2$, plus $k$ |
 | `COMBINED_TIME_VARIABILITY_ELL_VALUES` | Two lengths compared by across-trial mean curves in an additional single-axis time figure; `None` chooses approximately $k/2$ and $k$ |
 | `COMBINED_TIME_Y_SCALE` | Scale used only by the combined mean-curve figure: `linear` or `log` (default); log mode uses tight data-driven limits and decimal $1$-$2$-$5$ ticks |
 | `EVALUATE_PATTERN_ERROR_DISTRIBUTION` | Enable fixed-mode histograms of absolute per-pattern error |
@@ -711,7 +729,8 @@ or to enable either capability.
 For binary runs, list order determines legend order. An empty list disables
 that figure family, but at least one of the two algorithm lists must be
 nonempty. Categorical runs ignore both binary algorithm lists and always plot
-the categorical Algorithm 1 and Bun reductions using
+the categorical Algorithm 1 reduction, Bun binary reduction, and direct Bun
+categorical extension using
 `CATEGORICAL_PLOTS_USE_LOG_SCALE`. Unknown
 entries and duplicates are rejected before data is loaded. When
 `our_private_synopsis` is selected, mechanisms that support every configured
@@ -746,15 +765,16 @@ uses `outputs/demo/k_sweep/`, and a multi-dataset demo run uses
 
 Categorical figures reuse the `private_synthetic_data/` directory and have the
 `categorical_private_synthetic_data` filename suffix. They contain the
-categorical Algorithm 1 series and the `Bun et al. through binary reduction`
-series rather than one of the configurable binary comparison families.
+categorical Algorithm 1 series, `Bun et al. through binary reduction`, and
+`Direct categorical extension of Bun et al.` rather than one of the
+configurable binary comparison families.
 
 For binary runs, the fixed-mode padding figure remains directly under the
 evaluation folder. Categorical runs omit that figure and its padding CSV. All
 other CSV files remain in the run's `csv/` folder. Every multi-dataset figure
 footer reports the number of datasets averaged per trial in addition to $k$,
-$T$, $n$, the number of trials, and $\rho$. Binary figures also report $\beta$;
-categorical figures report the alphabet size $d$.
+$T$, $n$, the number of trials, and $\rho$. Every figure reports $\beta$;
+categorical figures additionally report the alphabet size $d$.
 At the start of a valid run, old `error_*.png` files in the active mode's two
 figure folders are removed so query-length-dependent filenames cannot
 accumulate across configurations. Padding figures, CSVs, and unrelated files
@@ -767,11 +787,12 @@ filenames below, `<figure-folder>` is `private_synopsis` or
 `ours_vs_private_synopsis` or `ours_vs_private_synthetic_data`. Each binary
 figure contains the algorithms selected in its corresponding configuration
 list, so a figure may contain three modes. Categorical runs substitute the
-categorical filename suffix and their two decoded mechanisms.
-For fixed-mode plots, the title gives the within-trial aggregation formula and
-the y-axis gives a short verbal description; the outer average over trials is
-intentionally omitted from that formula label. The sweep title instead shows
-the complete $E_k$ formula, including its average over trials.
+categorical filename suffix and their three categorical mechanisms.
+For fixed-mode plots, the title gives the aggregation formula and the y-axis
+gives a short verbal description. The worst-case length-summary title includes
+its outer average over trials, while trial-level strip and violin titles retain
+their per-trial formulas. The sweep title likewise shows the complete $E_k$
+formula, including its average over trials.
 
 The dedicated `k_sweep/` subtree contains these sweep-specific outputs:
 
@@ -781,7 +802,7 @@ The dedicated `k_sweep/` subtree contains these sweep-specific outputs:
 | `csv/error_by_k_trials.csv` | Per-trial, per-$k$ worst-time/worst-pattern errors before averaging over trials |
 | `csv/error_by_k_summary.csv` | Mean sweep error and supporting summary fields by mechanism and $k$ |
 | `csv/mechanism_tracking.csv` | Per-$k$, per-dataset runtime, success status, padding, and operation counters |
-| `csv/privacy_summary.csv` | Per-run privacy parameters for each mechanism and $k$; categorical rows include the internal $bk$ window and $bT$ horizon |
+| `csv/privacy_summary.csv` | Per-run privacy parameters for each mechanism and $k$; categorical reduction rows include internal $bk$ and $bT$, while the direct extension records native $k$, $T$, and $d^k$ |
 
 These filenames are separate from the fixed-mode length CSVs, and the
 dedicated subtree prevents the identically named tracking and privacy files
@@ -807,7 +828,7 @@ existing `fixed_k` experiment:
 | `csv/error_max_string_by_time_trials.csv` | Per-trial worst-string error at each time for all individual and combined-figure lengths |
 | `csv/error_pattern_distribution.csv` | Numeric interval edges, mean true counts, true-count fractions, and supporting distinct-pattern/release diagnostics for the pattern-error figures |
 | `csv/mechanism_tracking.csv` | Per-dataset runtime, failures, whole-trial validity, padding, and operation counters |
-| `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters; categorical rows include the internal $bk$ window and $bT$ horizon |
+| `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters; categorical reduction rows include internal $bk$ and $bT$, while the direct extension records native categorical parameters |
 
 Let
 
@@ -825,7 +846,7 @@ $$
 \widehat C_{r,d,t,s}/n,
   & \text{Algorithm 1},\\
 \widehat C^{\mathrm{cat}}_{r,d,t,s}/n,
-  & \text{either decoded categorical mechanism},\\
+  & \text{any categorical mechanism},\\
 \widetilde C_{r,d,t,s}/n,
   & \text{Sparse private synopsis (ours)},\\
 p_{r,d,t,s}/n,
@@ -837,7 +858,8 @@ $$
 
 Thus every curve in these figures uses the same original-population
 denominator. The categorical count ranges over the $d^\ell$ native categorical
-patterns after decoding. Padding-included and padding-subtracted estimates need
+patterns in the released synthetic panel. Padding-included and
+padding-subtracted estimates need
 not be valid proportions, so their errors are not bounded by $1$. Selecting
 `RAW_BASELINE_ESTIMAND = "paper-proportion"` instead uses
 $p_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it compares two valid
@@ -858,9 +880,8 @@ logical trial values, while strip and violin plots retain those $R$ values:
    \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
    $$
 
-   The summary curve averages these per-trial worst-case values. Its plot
-   formula shows only the dataset average and the maxima over times and
-   strings; the outer average over trials is omitted from the label.
+   The summary curve averages these per-trial worst-case values, and its plot
+   formula explicitly shows that outer average over trials.
 
 2. **Trial variability**
 
@@ -916,17 +937,18 @@ logical trial values, while strip and violin plots retain those $R$ values:
 
    The x-axis is $t$, and each violin is the across-trial distribution of
    $B_{r,t,\ell}$. Solid lines connect the means across trials. By default,
-   representative beginning, middle, and end lengths are selected independently
-   of `ELL_VALUES`. When Sparse private synopsis (ours) is plotted, these are
-   chosen from its processed lengths; for $k=16$, they are
-   $\ell\in\{1,4,16\}$.
+   the available lengths nearest $k/4$ and $k/2$, plus exactly $k$, are
+   selected independently of `ELL_VALUES`. When Sparse private synopsis
+   (ours) is plotted, the nearest lengths are chosen from its processed
+   lengths; for $k=16$, they are $\ell\in\{4,8,16\}$.
    Explicit `TIME_VARIABILITY_ELL_VALUES` must likewise be processed lengths
    when that mechanism is enabled.
 
    One additional figure places every mechanism-length combination for
    `COMBINED_TIME_VARIABILITY_ELL_VALUES` on the same time axis after averaging
    $B_{r,t,\ell}$ over successful trials. With two mechanisms, this produces
-   four mean curves. Mechanism is encoded with the same colors as the other
+   four mean curves; categorical runs now have three mechanisms and therefore
+   six. Mechanism is encoded with the same colors as the other
    figures: Algorithm 1 is orange and the padding-included Bun baseline is
    cyan. String length is encoded by line style: the shorter selected length
    (normally near $k/2$) is dashed and the larger length (normally $k$) is
@@ -945,8 +967,10 @@ logical trial values, while strip and violin plots retain those $R$ values:
    and matching major gridlines. Log mode requires every plotted mean error to
    be strictly positive; select `linear` if a curve can contain zero. This
    setting affects only this figure; the comparison-family scale settings
-   continue to control every other error plot. Categorical runs have
-   two mechanisms and therefore two curves per selected length. `None` chooses
+   continue to control every other error plot. Categorical runs use orange
+   circles for Algorithm 1, cyan squares for Bun through the binary reduction,
+   and dark-blue diamonds for the direct extension, giving three curves per
+   selected length. `None` chooses
    $k$ and the available length closest to $k/2$; an explicit setting such as
    `[4, 16]` overrides it. When Sparse private synopsis is enabled, both
    explicit lengths must be processed by that mechanism. The existing
@@ -1020,7 +1044,7 @@ switch is `True`.
 ```text
 .
 |-- algorithms.py   # Count-space implementations of all three mechanisms
-|-- categorical_algorithms.py # Categorical-to-binary reduction and decoding
+|-- categorical_algorithms.py # Categorical reductions and direct d-ary Bun extension
 |-- config.py       # Experiment and dataset settings
 |-- data_loader.py  # Domain-aware adapter boundary and built-in loaders
 |-- london_smartmeter.py # London CSV translation and validation CLI

@@ -1,22 +1,22 @@
-"""Categorical reduction for continual binary synthetic-data mechanisms.
+"""Categorical continual synthetic-data mechanisms.
 
-The public categorical mechanism is batch-shaped to match this repository's
-experiment code.  Its binary black box must nevertheless represent one
-prefix-causal continual mechanism and return coherent, row-aligned binary
-trajectories.  The internal binary trajectories are decoded and are never
-included in the public result.
+This module contains the categorical-to-binary reduction and the direct
+``d``-ary extension of Bun et al.'s fixed-window mechanism.  Public mechanisms
+are batch-shaped to match this repository's experiment code while retaining
+coherent, row-aligned categorical trajectories.
 """
 
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Hashable, Mapping, Sequence
 from numbers import Integral
 from typing import Protocol
 
 import numpy as np
 
-from algorithms import run_algorithm_1
+from algorithms import _sample_discrete_gaussian, run_algorithm_1
 
 
 class BinarySyntheticAlgorithm(Protocol):
@@ -133,6 +133,427 @@ def categorical_suffix_histograms(
             )
         histograms[ell] = values
     return histograms
+
+
+def _require_addressable_array(
+    shape: tuple[int, ...],
+    dtype: np.dtype[object] | type[object],
+    *,
+    description: str,
+) -> None:
+    """Reject arrays whose byte size cannot be represented by ``np.intp``."""
+
+    elements = math.prod(shape)
+    itemsize = np.dtype(dtype).itemsize
+    if elements > int(np.iinfo(np.intp).max) // itemsize:
+        raise RuntimeError(
+            f"Direct categorical Bun mechanism cannot materialize the "
+            f"{description}: its shape {shape} exceeds the platform address "
+            "space. Reduce the alphabet size, k, padding, or horizon."
+        )
+
+
+def _validate_direct_categorical_true_counts(
+    true_counts: object,
+    *,
+    categories: tuple[Hashable, ...],
+    population_size: int,
+    k: int,
+    horizon: int,
+    domain_size: int,
+) -> np.ndarray:
+    """Validate an optional native categorical length-``k`` count table."""
+
+    if not isinstance(true_counts, Mapping) or k not in true_counts:
+        raise ValueError(
+            "true_counts must contain native categorical length-k counts"
+        )
+
+    count_alphabet = getattr(true_counts, "alphabet", None)
+    if count_alphabet is not None:
+        supplied_categories, _ = _validate_alphabet(count_alphabet)
+        if supplied_categories != categories:
+            raise ValueError(
+                "true_counts alphabet must match alphabet in the same order"
+            )
+
+    values = np.asarray(true_counts[k])
+    expected_shape = (horizon, domain_size)
+    if values.shape != expected_shape:
+        raise ValueError(
+            f"native categorical length-{k} counts must have shape "
+            f"{expected_shape}"
+        )
+    if not np.issubdtype(values.dtype, np.integer):
+        raise ValueError("true_counts must contain integers")
+    if np.any(values < 0):
+        raise ValueError("true_counts must be nonnegative")
+    int64_max = int(np.iinfo(np.int64).max)
+    if np.issubdtype(values.dtype, np.unsignedinteger) and np.any(
+        values > int64_max
+    ):
+        raise ValueError("true_counts exceed the supported int64 range")
+
+    values = values.astype(np.int64, copy=False)
+    if np.any(values[: k - 1]):
+        raise ValueError(
+            "length-k true_counts must be zero before their first release"
+        )
+    for time_index in range(k - 1, horizon):
+        if sum(int(value) for value in values[time_index]) != population_size:
+            raise ValueError(
+                "length-k true_counts must sum to the input population at "
+                "every release time"
+            )
+    return values
+
+
+def _direct_categorical_window_codes(
+    codes: np.ndarray,
+    *,
+    k: int,
+    alphabet_size: int,
+) -> np.ndarray:
+    """Encode the first categorical length-``k`` window in base ``d``."""
+
+    window_codes = np.zeros(codes.shape[0], dtype=np.int64)
+    for column in range(k):
+        window_codes *= alphabet_size
+        window_codes += codes[:, column]
+    return window_codes
+
+
+def run_bun_direct_categorical(
+    data: np.ndarray,
+    alphabet: Sequence[Hashable],
+    k: int,
+    rho: float,
+    n_pad: int,
+    rng: np.random.Generator,
+    true_counts: Mapping[int, np.ndarray] | None = None,
+) -> dict[str, object]:
+    """Run the direct ``d``-ary extension of Bun et al.'s mechanism.
+
+    Every release privatizes all ``d**k`` native categorical patterns.  For
+    each length-``k - 1`` overlap, balanced random rounding projects the new
+    noisy child counts onto the number of synthetic rows available from the
+    preceding release.  The subset used for rounding is uniform, while the
+    corresponding rows are partitioned deterministically in stable row order.
+
+    The noise uses replace-one user adjacency, consistently with
+    :func:`algorithms.run_algorithm_2`: with ``R = T - k + 1`` releases and
+    squared l2 sensitivity 2, ``sigma_squared = R / rho`` spends ``rho``-zCDP.
+    Padding is included in the returned synthetic population.  If it is too
+    small to keep every reconciled count nonnegative, the whole trial fails.
+
+    The implementation streams one native histogram per release rather than
+    storing a ``T`` by ``d**k`` table.  It must still enumerate all ``d**k``
+    cells and materialize the final padded users-by-time panel.
+    """
+
+    categories, category_to_code = _validate_alphabet(alphabet)
+    _, codes = _validate_categorical_matrix(data, category_to_code)
+    n_users, horizon = codes.shape
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or not 1 <= k <= horizon
+    ):
+        raise ValueError("k must be an integer in [1, horizon]")
+    if (
+        isinstance(rho, (bool, np.bool_))
+        or not math.isfinite(rho)
+        or rho <= 0
+    ):
+        raise ValueError("rho must be positive and finite")
+    if (
+        isinstance(n_pad, (bool, np.bool_))
+        or not isinstance(n_pad, Integral)
+        or n_pad < 0
+    ):
+        raise ValueError("n_pad must be a nonnegative integer")
+
+    k = int(k)
+    rho = float(rho)
+    n_pad = int(n_pad)
+    alphabet_size = len(categories)
+    domain_size = alphabet_size**k
+    prefix_count = alphabet_size ** (k - 1)
+    int64_max = int(np.iinfo(np.int64).max)
+    if domain_size > int64_max:
+        raise RuntimeError(
+            "Direct categorical Bun mechanism requires d**k pattern codes "
+            "that exceed the supported int64 range; reduce the alphabet "
+            "size or k."
+        )
+    if n_pad > int64_max - n_users:
+        raise ValueError(
+            "n_pad is too large to represent a padded per-pattern count"
+        )
+    _require_addressable_array(
+        (domain_size,),
+        np.int64,
+        description="native d**k histogram",
+    )
+
+    native_true_counts: np.ndarray | None = None
+    if true_counts is not None:
+        native_true_counts = _validate_direct_categorical_true_counts(
+            true_counts,
+            categories=categories,
+            population_size=n_users,
+            k=k,
+            horizon=horizon,
+            domain_size=domain_size,
+        )
+
+    rounds = horizon - k + 1
+    sigma_squared = rounds / rho
+    if not math.isfinite(sigma_squared):
+        raise ValueError("rho is too small to represent the noise variance")
+    planned_padding = domain_size * n_pad
+    category_values = np.empty(alphabet_size, dtype=object)
+    for index, category in enumerate(categories):
+        category_values[index] = category
+
+    window_codes: np.ndarray | None = None
+    if native_true_counts is None:
+        window_codes = _direct_categorical_window_codes(
+            codes,
+            k=k,
+            alphabet_size=alphabet_size,
+        )
+
+    previous = np.empty(0, dtype=np.int64)
+    synthetic: np.ndarray | None = None
+    row_suffix_codes: np.ndarray | None = None
+    synthetic_size: int | None = None
+    rounding_events = 0
+    start = time.perf_counter()
+
+    try:
+        for time_index in range(k - 1, horizon):
+            if native_true_counts is None:
+                assert window_codes is not None
+                if time_index > k - 1:
+                    window_codes %= prefix_count
+                    window_codes *= alphabet_size
+                    window_codes += codes[:, time_index]
+                truth = np.bincount(
+                    window_codes,
+                    minlength=domain_size,
+                ).astype(np.int64, copy=False)
+            else:
+                truth = native_true_counts[time_index]
+
+            noise = _sample_discrete_gaussian(
+                sigma_squared,
+                domain_size,
+                rng,
+            )
+            base = truth + n_pad
+            positive_noise = noise > 0
+            if np.any(
+                base[positive_noise]
+                > int64_max - noise[positive_noise]
+            ):
+                raise RuntimeError(
+                    "Direct categorical Bun mechanism produced a count "
+                    "outside the supported int64 range"
+                )
+            negative_noise = noise < 0
+            if np.any(
+                noise[negative_noise]
+                < np.iinfo(np.int64).min + base[negative_noise]
+            ):
+                raise RuntimeError(
+                    "Direct categorical Bun mechanism produced a count "
+                    "outside the supported int64 range"
+                )
+            noisy = base + noise
+
+            if time_index == k - 1:
+                current = noisy.astype(np.int64, copy=True)
+            else:
+                available_by_overlap = previous.reshape(
+                    alphabet_size,
+                    prefix_count,
+                ).sum(axis=0, dtype=np.int64)
+                current = np.empty(domain_size, dtype=np.int64)
+                for overlap in range(prefix_count):
+                    offset = overlap * alphabet_size
+                    desired = noisy[offset : offset + alphabet_size]
+                    available = int(available_by_overlap[overlap])
+                    discrepancy = available - sum(
+                        int(value) for value in desired
+                    )
+                    quotient, remainder = divmod(
+                        discrepancy,
+                        alphabet_size,
+                    )
+                    rounded_up: set[int] = set()
+                    if remainder:
+                        rounded_up = {
+                            int(value)
+                            for value in rng.choice(
+                                alphabet_size,
+                                size=remainder,
+                                replace=False,
+                            )
+                        }
+                        rounding_events += 1
+
+                    adjusted: list[int] = []
+                    for child in range(alphabet_size):
+                        count = (
+                            int(desired[child])
+                            + quotient
+                            + int(child in rounded_up)
+                        )
+                        if count < 0:
+                            raise RuntimeError(
+                                "Direct categorical Bun mechanism produced "
+                                f"a negative count at time {time_index + 1}; "
+                                "increase padding or use a more conservative "
+                                "padding rule."
+                            )
+                        if count > int64_max:
+                            raise RuntimeError(
+                                "Direct categorical Bun mechanism produced a "
+                                "count outside the supported int64 range"
+                            )
+                        adjusted.append(count)
+                    current[offset : offset + alphabet_size] = adjusted
+
+            if np.any(current < 0):
+                raise RuntimeError(
+                    "Direct categorical Bun mechanism produced a negative "
+                    f"count at time {time_index + 1}; increase padding or "
+                    "use a more conservative padding rule."
+                )
+
+            if time_index == k - 1:
+                synthetic_size = sum(int(value) for value in current)
+                if synthetic_size <= 0:
+                    raise RuntimeError(
+                        "Direct categorical Bun mechanism produced a "
+                        "nonpositive initial population"
+                    )
+                if synthetic_size > int(np.iinfo(np.intp).max):
+                    raise RuntimeError(
+                        "Direct categorical Bun mechanism produced a padded "
+                        "population that exceeds the platform index range"
+                    )
+                _require_addressable_array(
+                    (synthetic_size, horizon),
+                    object,
+                    description="padded synthetic users-by-time panel",
+                )
+                _require_addressable_array(
+                    (synthetic_size,),
+                    np.int64,
+                    description="padded synthetic row index",
+                )
+
+                initial_codes = np.repeat(
+                    np.arange(domain_size, dtype=np.int64),
+                    current,
+                )
+                if initial_codes.size != synthetic_size:
+                    raise AssertionError(
+                        "Direct categorical Bun mechanism could not "
+                        "initialize its synthetic rows"
+                    )
+                row_suffix_codes = initial_codes % prefix_count
+                synthetic = np.empty(
+                    (synthetic_size, horizon),
+                    dtype=object,
+                )
+                working_codes = initial_codes
+                for column in range(k - 1, -1, -1):
+                    digits = working_codes % alphabet_size
+                    synthetic[:, column] = category_values[digits]
+                    working_codes //= alphabet_size
+            else:
+                assert synthetic_size is not None
+                assert synthetic is not None
+                assert row_suffix_codes is not None
+                if int(current.sum(dtype=np.int64)) != synthetic_size:
+                    raise AssertionError(
+                        "Direct categorical Bun mechanism did not preserve "
+                        "population size"
+                    )
+
+                order = np.argsort(row_suffix_codes, kind="stable")
+                observed = np.bincount(
+                    row_suffix_codes,
+                    minlength=prefix_count,
+                )
+                expected = current.reshape(
+                    prefix_count,
+                    alphabet_size,
+                ).sum(axis=1, dtype=np.int64)
+                if not np.array_equal(observed, expected):
+                    raise AssertionError(
+                        "Direct categorical Bun counts cannot extend the "
+                        "materialized synthetic rows"
+                    )
+
+                next_suffix_codes = np.empty_like(row_suffix_codes)
+                group_offset = 0
+                for overlap, group_size_value in enumerate(observed):
+                    group_size = int(group_size_value)
+                    rows = order[group_offset : group_offset + group_size]
+                    child_offset = 0
+                    count_offset = overlap * alphabet_size
+                    for child in range(alphabet_size):
+                        child_size = int(current[count_offset + child])
+                        child_rows = rows[
+                            child_offset : child_offset + child_size
+                        ]
+                        synthetic[child_rows, time_index] = category_values[
+                            child
+                        ]
+                        next_suffix_codes[child_rows] = (
+                            overlap * alphabet_size + child
+                        ) % prefix_count
+                        child_offset += child_size
+                    if child_offset != group_size:
+                        raise AssertionError(
+                            "Direct categorical Bun row partition did not "
+                            "preserve an overlap group"
+                        )
+                    group_offset += group_size
+                row_suffix_codes = next_suffix_codes
+
+            previous = current
+    except MemoryError as error:
+        raise RuntimeError(
+            "Direct categorical Bun mechanism could not allocate its native "
+            "d**k histogram or padded synthetic population. Reduce the "
+            "alphabet size, k, padding, or horizon."
+        ) from error
+
+    runtime = time.perf_counter() - start
+    assert synthetic is not None
+    assert synthetic_size is not None
+    return {
+        "name": "Direct categorical extension of Bun et al.",
+        "mechanism": "bun_direct_categorical",
+        "synthetic_data": synthetic,
+        "population_size": synthetic_size,
+        "alphabet": categories,
+        "release_times": tuple(range(k, horizon + 1)),
+        "runtime_seconds": runtime,
+        "sigma_squared": sigma_squared,
+        "noise_draws": rounds * domain_size,
+        "rounding_events": rounding_events,
+        "padding_per_bin": n_pad,
+        "planned_padding": planned_padding,
+        "realized_population_overhead": synthetic_size - n_users,
+        "alphabet_size": alphabet_size,
+        "window_domain_size": domain_size,
+    }
 
 
 def _encode_codes(codes: np.ndarray, bits_per_category: int) -> np.ndarray:

@@ -58,6 +58,81 @@ def padding_per_bin(
     return int(math.ceil(value))
 
 
+def categorical_padding_per_bin(
+    k: int,
+    horizon: int,
+    rho: float,
+    beta: float,
+    alphabet_size: int,
+    rule: str = "corrected",
+    fixed_padding: int | None = None,
+) -> int:
+    """Return per-bin padding for the direct categorical Bun extension.
+
+    The paper does not prove a padding bound for the direct ``d``-ary
+    extension.  The non-fixed rules below are therefore experimental native
+    domain extrapolations of the corresponding binary rules: the number of
+    length-``k`` cells is ``d**k``, whose natural-log contribution is
+    ``k * log(d)``.  ``fixed`` retains the configured padding unchanged.
+    """
+
+    if (
+        isinstance(k, (bool, np.bool_))
+        or not isinstance(k, Integral)
+        or isinstance(horizon, (bool, np.bool_))
+        or not isinstance(horizon, Integral)
+        or not 1 <= k <= horizon
+    ):
+        raise ValueError("Require integer parameters 1 <= k <= horizon")
+    if (
+        isinstance(alphabet_size, (bool, np.bool_))
+        or not isinstance(alphabet_size, Integral)
+        or alphabet_size < 2
+    ):
+        raise ValueError("alphabet_size must be an integer at least 2")
+    if (
+        not math.isfinite(rho)
+        or rho <= 0
+        or not math.isfinite(beta)
+        or not 0 < beta < 1
+    ):
+        raise ValueError(
+            "rho must be positive and finite, and beta must lie in (0,1)"
+        )
+
+    k = int(k)
+    horizon = int(horizon)
+    alphabet_size = int(alphabet_size)
+    log_domain_size = k * math.log(alphabet_size)
+    if rule == "corrected":
+        value = 2.0 * math.sqrt(
+            (2.0 * horizon / rho + 9.0)
+            * (
+                log_domain_size
+                + math.log(horizon)
+                + math.log(4.0 / beta)
+            )
+        )
+    elif rule == "bun-original":
+        rounds = horizon - k + 1
+        value = (
+            math.sqrt(2.0 * rounds / rho) + 1.0 / math.sqrt(2.0)
+        ) * math.sqrt(
+            log_domain_size + math.log(rounds) - math.log(beta)
+        )
+    elif rule == "fixed":
+        if (
+            isinstance(fixed_padding, (bool, np.bool_))
+            or not isinstance(fixed_padding, Integral)
+            or fixed_padding < 0
+        ):
+            raise ValueError("FIXED_PADDING_PER_BIN must be a nonnegative integer")
+        value = float(int(fixed_padding))
+    else:
+        raise ValueError("PADDING_RULE must be 'corrected', 'bun-original', or 'fixed'")
+    return int(math.ceil(value))
+
+
 def padding_table(
     k_values: Iterable[int],
     horizon: int,
@@ -111,6 +186,7 @@ ESTIMATOR_DEFINITIONS = {
     "bun-debiased": "(released_padded_count - padding_count) / n",
     "categorical": "synthetic_count / n",
     "bun_blackbox_categorical": "synthetic_count / n",
+    "bun_direct_categorical": "synthetic_count / n",
 }
 
 
@@ -407,11 +483,12 @@ def evaluate_categorical_error_metrics(
     rows are converted to categorical suffix histograms using the result's
     ordered alphabet.  For every requested length and release time, the error
     is ``abs(synthetic_count - true_count) / n_users``.  The black-box Bun
-    reduction may release a padded population ``n_star``; its histograms must
-    sum to that released population, while errors retain the original
-    ``n_users`` denominator.  The returned rows use the same schema and
-    aggregation definitions as :func:`evaluate_error_metrics`, so the existing
-    across-dataset summaries and plotting code can consume them unchanged.
+    reduction and direct categorical Bun extension may release a padded
+    population ``n_star``; their histograms must sum to that released
+    population, while errors retain the original ``n_users`` denominator.
+    The returned rows use the same schema and aggregation definitions as
+    :func:`evaluate_error_metrics`, so the existing across-dataset summaries
+    and plotting code can consume them unchanged.
     """
 
     if not isinstance(result, Mapping):
@@ -454,6 +531,8 @@ def evaluate_categorical_error_metrics(
         label = "Categorical continual mechanism"
     elif mode == "bun_blackbox_categorical":
         label = "Bun et al. through binary reduction"
+    elif mode == "bun_direct_categorical":
+        label = "Direct categorical extension of Bun et al."
     else:
         raise ValueError(f"Unknown categorical evaluation mode: {mode}")
 
@@ -1120,6 +1199,7 @@ def tracking_record(
         "error": error,
         "runtime_seconds": result.get("runtime_seconds", np.nan),
         "population_size": result.get("population_size", np.nan),
+        "padding_per_bin": result.get("padding_per_bin", np.nan),
         "planned_padding": result.get("planned_padding", np.nan),
         "realized_population_overhead": result.get(
             "realized_population_overhead", np.nan
@@ -1128,6 +1208,7 @@ def tracking_record(
         "candidate_evaluations": result.get("candidate_evaluations", np.nan),
         "noisy_vectors": result.get("noisy_vectors", np.nan),
         "noise_draws": result.get("noise_draws", np.nan),
+        "sigma_squared": result.get("sigma_squared", np.nan),
         "published_bins": result.get("published_bins", np.nan),
         "rounding_events": result.get("rounding_events", np.nan),
     }
@@ -1191,14 +1272,15 @@ def categorical_privacy_table(
     delta: float,
     alphabet_size: int,
 ) -> pd.DataFrame:
-    """Account for both binary calls used by the categorical mechanisms.
+    """Account for the three categorical mechanisms under replace-one adjacency.
 
     An alphabet of size ``d`` uses ``b = ceil(log2(d))`` bits per category.
-    Each categorical reduction invokes its binary mechanism once with window
-    length ``b * k`` and horizon ``b * horizon`` while passing the global
-    ``rho`` budget through unchanged.  The returned table retains the columns
-    of :func:`privacy_table` and records both the public categorical parameters
-    and the internal binary parameters used for the accounting.
+    Each binary reduction invokes its binary mechanism once with window length
+    ``b * k`` and horizon ``b * horizon`` while passing the global ``rho``
+    budget through unchanged.  The direct Bun extension instead works in the
+    native categorical domain for ``horizon - k + 1`` releases and uses
+    discrete-Gaussian variance ``(horizon - k + 1) / rho``.  Binary-codec
+    columns are inapplicable to that row and therefore contain ``NaN``.
     """
 
     if (
@@ -1255,4 +1337,23 @@ def categorical_privacy_table(
     selected.insert(5, "bits_per_category", bits_per_category)
     selected.insert(6, "binary_window_length", binary_window_length)
     selected.insert(7, "binary_horizon", binary_horizon)
-    return selected.reset_index(drop=True)
+    selected.insert(6, "native_pattern_count", alphabet_size**k)
+
+    direct = privacy_table(k, horizon, rho, delta).loc[
+        lambda frame: frame["algorithm"]
+        == "Bun et al. fixed-window mechanism"
+    ].copy()
+    if len(direct) != 1:
+        raise RuntimeError("Direct categorical privacy accounting row is missing")
+    direct.insert(1, "binary_algorithm", np.nan)
+    direct.insert(1, "mechanism", "bun_direct_categorical")
+    direct.loc[:, "algorithm"] = "Direct categorical extension of Bun et al."
+    direct.insert(2, "categorical_window_length", k)
+    direct.insert(3, "categorical_horizon", horizon)
+    direct.insert(4, "alphabet_size", alphabet_size)
+    direct.insert(5, "bits_per_category", np.nan)
+    direct.insert(6, "binary_window_length", np.nan)
+    direct.insert(7, "binary_horizon", np.nan)
+    direct.insert(6, "native_pattern_count", alphabet_size**k)
+
+    return pd.concat([selected, direct], ignore_index=True)
