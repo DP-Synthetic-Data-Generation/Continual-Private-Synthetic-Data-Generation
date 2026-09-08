@@ -173,6 +173,7 @@ def padding_table(
 
 
 AVERAGE_TRIALS_REST_MAX = "average_trials_rest_max"
+AVERAGE_TRIALS_REST_L1 = "average_trials_rest_l1"
 TRIAL_VARIABILITY = "trial_variability"
 TIME_VARIABILITY = "time_variability"
 PATTERN_ERROR_DISTRIBUTION = "pattern_error_distribution"
@@ -195,6 +196,8 @@ class EvaluatedErrors:
     by_length: list[dict[str, object]]
     by_time: list[dict[str, object]]
     by_pattern_error: list[dict[str, object]] = field(default_factory=list)
+    l1_by_length: list[dict[str, object]] = field(default_factory=list)
+    l1_by_time: list[dict[str, object]] = field(default_factory=list)
 
 
 def _compressed_error_frequencies(
@@ -252,7 +255,9 @@ def evaluate_error_metrics(
 
     Every statistic uses the common comparison range t = k,...,T. Returned
     rows contain per-trial values used by length summaries and time-indexed
-    trial-distribution plots.
+    trial-distribution plots. The existing worst-pattern statistics and their
+    L1 analogues are computed from the same absolute-error matrix and returned
+    separately so existing consumers retain their original schemas.
     """
 
     if (
@@ -331,6 +336,8 @@ def evaluate_error_metrics(
     length_rows: list[dict[str, object]] = []
     time_rows: list[dict[str, object]] = []
     pattern_error_rows: list[dict[str, object]] = []
+    l1_length_rows: list[dict[str, object]] = []
+    l1_time_rows: list[dict[str, object]] = []
     for ell in requested_ell_values:
         if not 1 <= ell <= k:
             raise ValueError("ell values must lie in [1, k]")
@@ -389,6 +396,7 @@ def evaluate_error_metrics(
             error /= n_users
 
         absolute = np.abs(error, out=error)
+        l1_error = absolute.sum(axis=1, dtype=float)
         if (
             mode == "bun-raw-proportion"
             and np.any(absolute > 1.0 + 1e-12)
@@ -441,6 +449,19 @@ def evaluate_error_metrics(
                     absolute.max(axis=1).mean()
                 )
             length_rows.append(row)
+
+            l1_row: dict[str, object] = {
+                "trial": trial,
+                "algorithm": label,
+                "mode": mode,
+                "estimator": estimator,
+                "ell": ell,
+            }
+            if compute_max_time_max_string:
+                l1_row["max_time_l1_error"] = float(l1_error.max())
+            if compute_average_time_max_string:
+                l1_row["average_time_l1_error"] = float(l1_error.mean())
+            l1_length_rows.append(l1_row)
         if ell in time_ell_values:
             max_string_error = absolute.max(axis=1)
             time_rows.extend(
@@ -455,10 +476,24 @@ def evaluate_error_metrics(
                 }
                 for time, value in enumerate(max_string_error, start=k)
             )
+            l1_time_rows.extend(
+                {
+                    "trial": trial,
+                    "algorithm": label,
+                    "mode": mode,
+                    "estimator": estimator,
+                    "ell": ell,
+                    "time": time,
+                    "l1_error": float(value),
+                }
+                for time, value in enumerate(l1_error, start=k)
+            )
     return EvaluatedErrors(
         by_length=length_rows,
         by_time=time_rows,
         by_pattern_error=pattern_error_rows,
+        l1_by_length=l1_length_rows,
+        l1_by_time=l1_time_rows,
     )
 
 
@@ -487,8 +522,8 @@ def evaluate_categorical_error_metrics(
     population ``n_star``; their histograms must sum to that released
     population, while errors retain the original ``n_users`` denominator.
     The returned rows use the same schema and aggregation definitions as
-    :func:`evaluate_error_metrics`, so the existing across-dataset summaries
-    and plotting code can consume them unchanged.
+    :func:`evaluate_error_metrics`. Worst-pattern and L1-over-pattern results
+    are returned separately so existing consumers retain their schemas.
     """
 
     if not isinstance(result, Mapping):
@@ -586,6 +621,8 @@ def evaluate_categorical_error_metrics(
     length_rows: list[dict[str, object]] = []
     time_rows: list[dict[str, object]] = []
     pattern_error_rows: list[dict[str, object]] = []
+    l1_length_rows: list[dict[str, object]] = []
+    l1_time_rows: list[dict[str, object]] = []
 
     for ell in requested_ell_values:
         if ell not in true_counts:
@@ -621,6 +658,7 @@ def evaluate_categorical_error_metrics(
         error -= truth
         error /= n_users
         absolute = np.abs(error, out=error)
+        l1_error = absolute.sum(axis=1, dtype=float)
 
         if ell in pattern_error_ell_values:
             pattern_error_rows.extend(
@@ -671,6 +709,20 @@ def evaluate_categorical_error_metrics(
                 )
             length_rows.append(row)
 
+            l1_row: dict[str, object] = {
+                "trial": trial,
+                "algorithm": label,
+                "mode": mode,
+                "mechanism": mode,
+                "estimator": estimator,
+                "ell": ell,
+            }
+            if compute_max_time_max_string:
+                l1_row["max_time_l1_error"] = float(l1_error.max())
+            if compute_average_time_max_string:
+                l1_row["average_time_l1_error"] = float(l1_error.mean())
+            l1_length_rows.append(l1_row)
+
         if ell in time_ell_values:
             max_string_error = absolute.max(axis=1)
             time_rows.extend(
@@ -686,11 +738,26 @@ def evaluate_categorical_error_metrics(
                 }
                 for time, value in enumerate(max_string_error, start=k)
             )
+            l1_time_rows.extend(
+                {
+                    "trial": trial,
+                    "algorithm": label,
+                    "mode": mode,
+                    "mechanism": mode,
+                    "estimator": estimator,
+                    "ell": ell,
+                    "time": time,
+                    "l1_error": float(value),
+                }
+                for time, value in enumerate(l1_error, start=k)
+            )
 
     return EvaluatedErrors(
         by_length=length_rows,
         by_time=time_rows,
         by_pattern_error=pattern_error_rows,
+        l1_by_length=l1_length_rows,
+        l1_by_time=l1_time_rows,
     )
 
 
@@ -1025,6 +1092,41 @@ def summarize_error_by_length(
 ) -> pd.DataFrame:
     """Aggregate enabled error definitions over trials."""
 
+    return _summarize_error_by_length_column(
+        frame,
+        n_users,
+        enabled=enable_average_trials_rest_max,
+        definition=AVERAGE_TRIALS_REST_MAX,
+        value_column="max_time_max_string_error",
+    )
+
+
+def summarize_l1_error_by_length(
+    frame: pd.DataFrame,
+    n_users: int,
+    enable_average_trials_rest_l1: bool,
+) -> pd.DataFrame:
+    """Average each trial's worst-time L1 pattern error over trials."""
+
+    return _summarize_error_by_length_column(
+        frame,
+        n_users,
+        enabled=enable_average_trials_rest_l1,
+        definition=AVERAGE_TRIALS_REST_L1,
+        value_column="max_time_l1_error",
+    )
+
+
+def _summarize_error_by_length_column(
+    frame: pd.DataFrame,
+    n_users: int,
+    *,
+    enabled: bool,
+    definition: str,
+    value_column: str,
+) -> pd.DataFrame:
+    """Build the common per-length summary for one per-trial column."""
+
     rows: list[dict[str, object]] = []
     group_columns = ["algorithm", "mode"]
     if "mechanism" in frame.columns:
@@ -1038,17 +1140,10 @@ def summarize_error_by_length(
         if len(estimators) != 1:
             raise ValueError("Each mode must use exactly one estimator")
         estimator = str(estimators.iloc[0])
-        definitions: list[tuple[str, str]] = []
-        if enable_average_trials_rest_max:
-            definitions.append(
-                (
-                    AVERAGE_TRIALS_REST_MAX,
-                    "max_time_max_string_error",
-                )
+        if enabled:
+            normalized_error = float(
+                group[value_column].astype(float).mean()
             )
-
-        for definition, column in definitions:
-            normalized_error = float(group[column].astype(float).mean())
             rows.append(
                 {
                     "definition": definition,

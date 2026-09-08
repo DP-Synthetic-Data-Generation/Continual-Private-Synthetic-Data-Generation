@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 # "matrix", "demo", "categorical_matrix", and "categorical_demo". For a new
 # source, use a new identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "categorical_demo"
+DATASET_MODE = "london_smartmeter_categorical"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -89,7 +89,7 @@ HORIZON = 200
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 3
+K = 4
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -260,6 +260,29 @@ DATASET_SNAPSHOT_OUTPUT_DIR = DATASET_OUTPUT_DIR / "datasets"
 DEMO_DATASET_OUTPUT_DIR = DATASET_SNAPSHOT_OUTPUT_DIR
 PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "private_synopsis"
 PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "private_synthetic_data"
+
+# L1-error figures live inside the active dataset's output directory and mirror
+# the remaining experiment hierarchy below its L_1 subdirectory. They are
+# derived from the same mechanism releases as the existing worst-pattern
+# (L-infinity) figures.
+L1_DATASET_OUTPUT_DIR = DATASET_OUTPUT_DIR / "L_1"
+L1_EVALUATION_OUTPUT_DIR = (
+    L1_DATASET_OUTPUT_DIR / "multi_dataset"
+    if MULTI_DATASET_MODE
+    else L1_DATASET_OUTPUT_DIR
+)
+L1_OUTPUT_DIR = (
+    L1_EVALUATION_OUTPUT_DIR / "k_sweep"
+    if (
+        isinstance(EXPERIMENT_MODE, str)
+        and EXPERIMENT_MODE.strip().lower() == "k_sweep"
+    )
+    else L1_EVALUATION_OUTPUT_DIR
+)
+L1_PRIVATE_SYNOPSIS_OUTPUT_DIR = L1_OUTPUT_DIR / "private_synopsis"
+L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = (
+    L1_OUTPUT_DIR / "private_synthetic_data"
+)
 PADDING_FIGURE = "padding_size_vs_k.png"
 K_SWEEP_ERROR_FIGURE = "error_average_trials_rest_max_vs_k.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (
@@ -282,6 +305,28 @@ TIME_MAX_STRING_TRIAL_VIOLIN_FIGURE_TEMPLATE = (
 )
 COMBINED_TIME_MAX_STRING_MEAN_FIGURE = (
     "error_average_trials_max_string_combined_vs_time.png"
+)
+L1_K_SWEEP_ERROR_FIGURE = "error_average_trials_max_time_l1_vs_k.png"
+L1_AVERAGE_TRIALS_MAX_TIME_ERROR_FIGURE = (
+    "error_average_trials_max_time_l1_vs_string_length.png"
+)
+L1_MAX_TIME_TRIAL_STRIP_FIGURE = (
+    "error_max_time_l1_trial_strip_vs_string_length.png"
+)
+L1_MAX_TIME_TRIAL_VIOLIN_FIGURE = (
+    "error_max_time_l1_trial_violin_vs_string_length.png"
+)
+L1_AVERAGE_TIME_TRIAL_STRIP_FIGURE = (
+    "error_average_time_l1_trial_strip_vs_string_length.png"
+)
+L1_AVERAGE_TIME_TRIAL_VIOLIN_FIGURE = (
+    "error_average_time_l1_trial_violin_vs_string_length.png"
+)
+L1_TIME_TRIAL_VIOLIN_FIGURE_TEMPLATE = (
+    "error_l1_trial_violin_ell_{ell}_vs_time.png"
+)
+L1_COMBINED_TIME_MEAN_FIGURE = (
+    "error_average_trials_l1_combined_vs_time.png"
 )
 PATTERN_ERROR_DISTRIBUTION_FIGURE_TEMPLATE = (
     "error_pattern_distribution_ell_{ell}.png"

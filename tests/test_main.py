@@ -713,11 +713,19 @@ class OutputConfigurationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / "tmp"
         synopsis_dir = root / "test_private_synopsis_cleanup"
         synthetic_dir = root / "test_private_synthetic_cleanup"
-        synopsis_dir.mkdir(parents=True, exist_ok=True)
-        synthetic_dir.mkdir(parents=True, exist_ok=True)
+        l1_synopsis_dir = root / "test_l1_private_synopsis_cleanup"
+        l1_synthetic_dir = root / "test_l1_private_synthetic_cleanup"
+        output_dirs = (
+            synopsis_dir,
+            synthetic_dir,
+            l1_synopsis_dir,
+            l1_synthetic_dir,
+        )
+        for directory in output_dirs:
+            directory.mkdir(parents=True, exist_ok=True)
 
         def remove_test_directories() -> None:
-            for directory in (synopsis_dir, synthetic_dir):
+            for directory in output_dirs:
                 for output in directory.iterdir():
                     output.unlink()
                 directory.rmdir()
@@ -726,6 +734,8 @@ class OutputConfigurationTests(unittest.TestCase):
         managed_outputs = [
             synopsis_dir / "error_old.png",
             synthetic_dir / "error_old.png",
+            l1_synopsis_dir / "error_old.png",
+            l1_synthetic_dir / "error_old.png",
         ]
         preserved_outputs = [
             synopsis_dir / "notes.png",
@@ -744,6 +754,16 @@ class OutputConfigurationTests(unittest.TestCase):
                 main.config,
                 "PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
                 synthetic_dir,
+            ),
+            patch.object(
+                main.config,
+                "L1_PRIVATE_SYNOPSIS_OUTPUT_DIR",
+                l1_synopsis_dir,
+            ),
+            patch.object(
+                main.config,
+                "L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
+                l1_synthetic_dir,
             ),
         ):
             main.clear_error_figure_outputs()
@@ -1327,10 +1347,13 @@ class MainValidationTests(unittest.TestCase):
 
         save_datasets.assert_called_once_with(datasets)
 
-    def test_get_data_creates_both_figure_directories(self) -> None:
+    def test_get_data_creates_both_norm_figure_directories(self) -> None:
         output_dir = Mock()
         synopsis_dir = Mock()
         synthetic_dir = Mock()
+        l1_output_dir = Mock()
+        l1_synopsis_dir = Mock()
+        l1_synthetic_dir = Mock()
         csv_dir = Mock()
         with (
             patch.object(main.config, "OUTPUT_DIR", output_dir),
@@ -1343,6 +1366,17 @@ class MainValidationTests(unittest.TestCase):
                 main.config,
                 "PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
                 synthetic_dir,
+            ),
+            patch.object(main.config, "L1_OUTPUT_DIR", l1_output_dir),
+            patch.object(
+                main.config,
+                "L1_PRIVATE_SYNOPSIS_OUTPUT_DIR",
+                l1_synopsis_dir,
+            ),
+            patch.object(
+                main.config,
+                "L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
+                l1_synthetic_dir,
             ),
             patch.object(main.config, "CSV_OUTPUT_DIR", csv_dir),
             patch.object(main.config, "SAVE_CSV_RESULTS", True),
@@ -1361,6 +1395,15 @@ class MainValidationTests(unittest.TestCase):
             parents=True, exist_ok=True
         )
         synthetic_dir.mkdir.assert_called_once_with(
+            parents=True, exist_ok=True
+        )
+        l1_output_dir.mkdir.assert_called_once_with(
+            parents=True, exist_ok=True
+        )
+        l1_synopsis_dir.mkdir.assert_called_once_with(
+            parents=True, exist_ok=True
+        )
+        l1_synthetic_dir.mkdir.assert_called_once_with(
             parents=True, exist_ok=True
         )
         csv_dir.mkdir.assert_called_once_with(parents=True, exist_ok=True)
@@ -1386,6 +1429,15 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main.config, "PRIVATE_SYNOPSIS_OUTPUT_DIR", Mock()),
             patch.object(
                 main.config, "PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR", Mock()
+            ),
+            patch.object(main.config, "L1_OUTPUT_DIR", Mock()),
+            patch.object(
+                main.config, "L1_PRIVATE_SYNOPSIS_OUTPUT_DIR", Mock()
+            ),
+            patch.object(
+                main.config,
+                "L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
+                Mock(),
             ),
         ):
             data, n_users, horizon = main.get_data(seed=29)
@@ -3420,7 +3472,20 @@ class CategoricalFlowTests(unittest.TestCase):
         )
         self.assertEqual(set(result.error_by_k_summary["k"]), {1, 2})
         self.assertTrue((result.error_by_k_summary["normalized_error"] == 0).all())
-        self.assertEqual(plot_error.call_count, 1)
+        self.assertEqual(
+            set(result.l1_error_by_k_summary["mode"]),
+            set(main.CATEGORICAL_EVALUATION_MODES),
+        )
+        self.assertEqual(set(result.l1_error_by_k_summary["k"]), {1, 2})
+        self.assertTrue(
+            (result.l1_error_by_k_summary["normalized_error"] == 0).all()
+        )
+        self.assertEqual(plot_error.call_count, 2)
+        self.assertNotIn("output_root", plot_error.call_args_list[0].kwargs)
+        self.assertEqual(
+            plot_error.call_args_list[1].kwargs["output_root"],
+            config.L1_OUTPUT_DIR,
+        )
 
 
 if __name__ == "__main__":

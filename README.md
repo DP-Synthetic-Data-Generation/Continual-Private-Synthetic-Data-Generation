@@ -865,13 +865,103 @@ not be valid proportions, so their errors are not bounded by $1$. Selecting
 $p_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it compares two valid
 proportions.
 
-Let $\mathcal X=\{0,1\}$ for binary data and let $\mathcal X$ be the ordered
-size-$d$ alphabet for categorical data. Let $R$ be the number of successful
-logical trials and let $D$ be the effective dataset count: $D=1$ in
-single-dataset mode and `N_DATASETS` otherwise.
-Every dataset-level metric is computed before the average over $d$; this order
-matters for maxima and absolute errors. Summary curves then average the $R$
-logical trial values, while strip and violin plots retain those $R$ values:
+In the definitions below, let $\mathcal X=\{0,1\}$ for binary data and let
+$\mathcal X$ be the ordered size-$d$ alphabet for categorical data. Let $R$
+be the number of successful logical trials and let $D$ be the effective
+dataset count: $D=1$ in single-dataset mode and `N_DATASETS` otherwise.
+
+### $L_1$-error plot mirror
+
+The same run also writes a plot-only $L_1$ mirror inside the active dataset's
+output directory, under `outputs/<dataset>/L_1/`, where `<dataset>` is the
+normalized `DATASET_MODE` output namespace. The remaining hierarchy matches
+the existing error-figure hierarchy exactly. A fixed-$k$ single-dataset run
+writes to `outputs/<dataset>/L_1/<figure-folder>/`; multi-dataset mode inserts
+`multi_dataset/`, and sweep mode then inserts `k_sweep/`. Thus, for example, a
+multi-dataset sweep writes figures beneath
+`outputs/<dataset>/L_1/multi_dataset/k_sweep/<figure-folder>/`.
+As above, `<figure-folder>` is `private_synopsis` or
+`private_synthetic_data`, and categorical comparisons use the latter with the
+`categorical_private_synthetic_data` filename suffix.
+
+For a fixed pattern length $\ell$, define the per-release $L_1$ error by
+
+$$
+L_{r,d,t,\ell}
+=\sum_{s\in\mathcal X^\ell}|e_{r,d,t,s}|.
+$$
+
+Each coordinate error $e_{r,d,t,s}=\widehat f_{r,d,t,s}-f_{d,t,s}$ already
+uses the normalized, mode-specific estimates defined above. The $L_1$ value
+is therefore the sum of their absolute errors: it is not divided by the
+number of patterns $|\mathcal X|^\ell$, and it is not multiplied by $1/2$.
+In particular, these figures report $L_1$ error rather than total-variation
+distance.
+
+The outer aggregations match their existing worst-pattern counterparts. The
+fixed-length summary plots
+
+$$
+E^{(1)}_\ell
+=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
+L_{r,d,t,\ell},
+$$
+
+the two trial-variability families use
+
+$$
+M^{(1)}_{r,\ell}
+=\frac1D\sum_d\max_{k\le t\le T}L_{r,d,t,\ell}
+$$
+
+and
+
+$$
+A^{(1)}_{r,\ell}
+=\frac1D\sum_d\frac1{T-k+1}\sum_{t=k}^{T}L_{r,d,t,\ell},
+$$
+
+and the time-indexed figures use
+
+$$
+B^{(1)}_{r,t,\ell}=\frac1D\sum_d L_{r,d,t,\ell}.
+$$
+
+The $k$-sweep applies the same definition with $\ell=k$ independently at
+each sweep point. Trial selection, dataset averaging, time ranges, configured
+lengths, comparison families, colors, markers, line styles, and axis-scale
+settings are shared with the corresponding existing figures.
+
+The $L_1$ mirror contains the following figures when their associated
+`EVALUATE_*` settings enable them:
+
+| Experiment | File | Contents |
+|---|---|---|
+| `k_sweep` | `<figure-folder>/error_average_trials_max_time_l1_vs_k_<comparison>.png` | Average-over-trials, maximum-over-time $L_1$ error versus independently run $k$ |
+| `fixed_k` | `<figure-folder>/error_average_trials_max_time_l1_vs_string_length_<comparison>.png` | Average-over-trials, maximum-over-time $L_1$ error versus $\ell$ |
+| `fixed_k` | `<figure-folder>/error_max_time_l1_trial_strip_vs_string_length_<comparison>.png` | Strip plot of $M^{(1)}_{r,\ell}$ |
+| `fixed_k` | `<figure-folder>/error_max_time_l1_trial_violin_vs_string_length_<comparison>.png` | Violin plot of $M^{(1)}_{r,\ell}$ |
+| `fixed_k` | `<figure-folder>/error_average_time_l1_trial_strip_vs_string_length_<comparison>.png` | Strip plot of $A^{(1)}_{r,\ell}$ |
+| `fixed_k` | `<figure-folder>/error_average_time_l1_trial_violin_vs_string_length_<comparison>.png` | Violin plot of $A^{(1)}_{r,\ell}$ |
+| `fixed_k` | `<figure-folder>/error_l1_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial distribution of $B^{(1)}_{r,t,\ell}$ at each selected time |
+| `fixed_k` | `<figure-folder>/error_average_trials_l1_combined_vs_time_<comparison>.png` | Across-trial mean $L_1$ curves for the configured mechanism-length combinations |
+
+The mechanisms are not executed a second time for this mirror. Both error
+families are derived from the same released histograms and the same absolute
+coordinate-error matrices, so their random seeds, successful logical trials,
+and privacy expenditure are identical.
+
+Only the norm-dependent figures above are mirrored. No CSV files are written
+under each dataset's `L_1/` directory. The per-pattern error distributions are
+not copied because they display individual coordinate errors rather than an
+aggregation over patterns. Padding figures, padding results, privacy summaries,
+mechanism tracking, and dataset snapshots likewise remain only in the existing
+`outputs/<dataset>/...` hierarchy.
+
+For the existing worst-pattern plots, every dataset-level metric is computed
+before the average over $d$; this order matters for maxima and absolute
+errors. Summary curves then average the $R$ logical trial values, while strip
+and violin plots retain those $R$ values:
 
 1. **Worst-case length summary**
 
