@@ -33,6 +33,7 @@ from data_loader import (
     DatasetLoaderSpec,
     configured_dataset_loader,
     load_with_dataset_loader,
+    normalize_dataset_identifier,
     resolve_categorical_alphabet,
 )
 from metrics import (
@@ -47,7 +48,6 @@ from metrics import (
     evaluate_categorical_error_metrics,
     evaluate_error_metrics,
     padding_per_bin,
-    padding_table,
     privacy_table,
     summarize_error_by_length,
     summarize_l1_error_by_length,
@@ -55,6 +55,8 @@ from metrics import (
     summarize_trial_variability,
     tracking_record,
 )
+
+from output_paths import family_directory, run_directory
 
 OUR_COLOR = "tab:orange"
 OUR_PRIVATE_SYNOPSIS_COLOR = "tab:green"
@@ -120,7 +122,8 @@ DATASET_SEED_NAMESPACE = 0xD47A5E7
 K_SWEEP_SEED_NAMESPACE = 0x4B535750
 FIXED_K_MODE = "fixed_k"
 K_SWEEP_MODE = "k_sweep"
-VALID_EXPERIMENT_MODES = frozenset({FIXED_K_MODE, K_SWEEP_MODE})
+T_SCALING_MODE = "t_scaling"
+VALID_EXPERIMENT_MODES = frozenset({FIXED_K_MODE, K_SWEEP_MODE, T_SCALING_MODE})
 DEFAULT_K_SWEEP_POINT_COUNT = 10
 _ACTIVE_CATEGORICAL_ALPHABET: tuple[object, ...] | None = None
 
@@ -128,12 +131,21 @@ _ACTIVE_CATEGORICAL_ALPHABET: tuple[object, ...] | None = None
 def configured_experiment_mode() -> str:
     """Return the validated, normalized experiment mode."""
 
+    run_t_scaling = config.RUN_T_SCALING
+    if not isinstance(run_t_scaling, (bool, np.bool_)):
+        raise ValueError("RUN_T_SCALING must be boolean")
+    if run_t_scaling:
+        return T_SCALING_MODE
     value = config.EXPERIMENT_MODE
     if not isinstance(value, str):
-        raise ValueError("EXPERIMENT_MODE must be 'fixed_k' or 'k_sweep'")
+        raise ValueError(
+            "EXPERIMENT_MODE must be 'fixed_k', 'k_sweep', or 't_scaling'"
+        )
     mode = value.strip().lower()
     if mode not in VALID_EXPERIMENT_MODES:
-        raise ValueError("EXPERIMENT_MODE must be 'fixed_k' or 'k_sweep'")
+        raise ValueError(
+            "EXPERIMENT_MODE must be 'fixed_k', 'k_sweep', or 't_scaling'"
+        )
     return mode
 
 
@@ -721,39 +733,83 @@ def comparison_filename(
     )
 
 
+def configure_run_output_paths(
+    k_values: tuple[int, ...], horizon: int, n_users: int
+) -> Path:
+    """Resolve every output alias from the loaded experiment dimensions."""
+
+    dataset_root = (
+        Path(config.OUTPUT_ROOT)
+        / normalize_dataset_identifier(config.DATASET_MODE)
+    )
+    evaluation_root = (
+        dataset_root / "multi_dataset"
+        if config.MULTI_DATASET_MODE
+        else dataset_root
+    )
+    run_root = run_directory(evaluation_root, k_values, (horizon,), n_users)
+    config.DATASET_OUTPUT_DIR = dataset_root
+    config.EVALUATION_OUTPUT_DIR = evaluation_root
+    config.OUTPUT_DIR = run_root
+    config.CSV_OUTPUT_DIR = run_root / "csv"
+    config.DATASET_SNAPSHOT_OUTPUT_DIR = run_root / "datasets"
+    config.DEMO_DATASET_OUTPUT_DIR = config.DATASET_SNAPSHOT_OUTPUT_DIR
+    config.PRIVATE_SYNOPSIS_OUTPUT_DIR = family_directory(
+        run_root, private_synopsis=True
+    )
+    config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = family_directory(run_root)
+    config.L1_DATASET_OUTPUT_DIR = dataset_root
+    config.L1_EVALUATION_OUTPUT_DIR = evaluation_root
+    config.L1_OUTPUT_DIR = run_root
+    config.L1_PRIVATE_SYNOPSIS_OUTPUT_DIR = family_directory(
+        run_root, private_synopsis=True, l1=True
+    )
+    config.L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = family_directory(
+        run_root, l1=True
+    )
+    return run_root
+
+
 def comparison_output_dir(
     comparison: PairwiseComparison,
     *,
     output_root: Path | None = None,
+    l1: bool = False,
 ) -> Path:
-    """Return the dedicated image directory for one plot family."""
-
-    if output_root is not None:
-        if comparison.key == "ours_vs_private_synopsis":
-            return output_root / "private_synopsis"
-        if comparison.key in {
-            "ours_vs_private_synthetic_data",
-            CATEGORICAL_COMPARISON_KEY,
-        }:
-            return output_root / "private_synthetic_data"
-        raise ValueError(f"Unknown comparison key: {comparison.key}")
+    """Return one norm/family directory without creating an empty folder."""
 
     if comparison.key == "ours_vs_private_synopsis":
-        return config.PRIVATE_SYNOPSIS_OUTPUT_DIR
-    if comparison.key == "ours_vs_private_synthetic_data":
-        return config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
-    if comparison.key == CATEGORICAL_COMPARISON_KEY:
-        return config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
-    raise ValueError(f"Unknown comparison key: {comparison.key}")
+        private_synopsis = True
+    elif comparison.key in {
+        "ours_vs_private_synthetic_data", CATEGORICAL_COMPARISON_KEY
+    }:
+        private_synopsis = False
+    else:
+        raise ValueError(f"Unknown comparison key: {comparison.key}")
+    if output_root is not None:
+        return family_directory(
+            output_root, private_synopsis=private_synopsis, l1=l1
+        )
+    if l1:
+        return (
+            config.L1_PRIVATE_SYNOPSIS_OUTPUT_DIR
+            if private_synopsis
+            else config.L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
+        )
+    return (
+        config.PRIVATE_SYNOPSIS_OUTPUT_DIR
+        if private_synopsis
+        else config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
+    )
 
 
 def clear_error_figure_outputs() -> None:
-    """Remove error figures managed by the current dataset-mode run.
+    """Remove error figures managed by the current parameter run.
 
     Filenames can depend on configured query lengths, so overwriting only the
     figures generated by the next run would leave obsolete images behind.
     Restrict cleanup to ``error_*.png`` in the active L-infinity and L1 figure
-    folders; padding figures, CSV results, and unrelated files are preserved.
+    folders; CSV results and unrelated files are preserved.
     """
 
     for output_dir in (
@@ -765,6 +821,8 @@ def clear_error_figure_outputs() -> None:
         for output in output_dir.glob("error_*.png"):
             if output.is_file():
                 output.unlink()
+        if output_dir.is_dir() and not any(output_dir.iterdir()):
+            output_dir.rmdir()
 
 
 def save_dataset_snapshots(
@@ -1090,39 +1148,6 @@ def add_k_sweep_parameters(
     return result
 
 
-def plot_padding(frame: pd.DataFrame, k: int, horizon: int, n_users: int) -> None:
-    fig, ax = plt.subplots(figsize=(7.2, 4.6))
-    for algorithm, group in frame.groupby("algorithm", sort=False):
-        ax.plot(
-            group["k"],
-            group["total_padding"],
-            marker="o",
-            color=algorithm_color(algorithm),
-            label=algorithm,
-        )
-    ax.set_yscale("symlog", linthresh=1)
-    ax.set_xlabel(r"Window size $k$")
-    ax.set_ylabel("Total artificial padding records")
-    ax.set_title(
-        "Artificial Records Required by the Bun Fixed-Window Mechanism\n"
-        r"Total padding across $2^k$ bins as window size $k$ increases"
-    )
-    fig.text(
-        0.5,
-        0.01,
-        parameter_text(k, horizon, n_users),
-        ha="center",
-        fontsize=9,
-    )
-    ax.grid(True, which="both", linewidth=0.5, alpha=0.35)
-    ax.legend(frameon=False)
-    fig.tight_layout(rect=(0, 0.04, 1, 1))
-    output = config.OUTPUT_DIR / config.PADDING_FIGURE
-    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
-    plt.close(fig)
-    print(f"Saved {output}")
-
-
 def plot_error_by_length(
     summary: pd.DataFrame,
     k: int,
@@ -1134,6 +1159,7 @@ def plot_error_by_length(
     comparison: PairwiseComparison,
     *,
     output_root: Path | None = None,
+    l1: bool = False,
     primary_y_label: str = "Normalized error",
     raw_y_label: str | None = None,
 ) -> None:
@@ -1148,6 +1174,7 @@ def plot_error_by_length(
         footer=parameter_text(k, horizon, n_users),
         vertical_reference=k,
         output_root=output_root,
+        l1=l1,
         primary_y_label=primary_y_label,
         raw_y_label=raw_y_label,
     )
@@ -1164,6 +1191,7 @@ def plot_error_by_k(
     comparison: PairwiseComparison,
     *,
     output_root: Path | None = None,
+    l1: bool = False,
     primary_y_label: str = "Normalized error",
     raw_y_label: str | None = None,
 ) -> None:
@@ -1179,6 +1207,7 @@ def plot_error_by_k(
         x_label=r"Window and pattern length $k$",
         footer=k_sweep_parameter_text(k_values, horizon, n_users),
         output_root=output_root,
+        l1=l1,
         primary_y_label=primary_y_label,
         raw_y_label=raw_y_label,
     )
@@ -1196,6 +1225,7 @@ def _plot_error_curve(
     footer: str,
     vertical_reference: int | None = None,
     output_root: Path | None = None,
+    l1: bool = False,
     primary_y_label: str = "Normalized error",
     raw_y_label: str | None = None,
 ) -> None:
@@ -1281,8 +1311,9 @@ def _plot_error_curve(
     ax.legend(handles, labels, frameon=False)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = comparison_output_dir(
-        comparison, output_root=output_root
+        comparison, output_root=output_root, l1=l1
     ) / filename
+    output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -1826,6 +1857,7 @@ def plot_pattern_error_distribution(
     output = comparison_output_dir(comparison) / comparison_filename(
         filename, comparison
     )
+    output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -2096,6 +2128,7 @@ def plot_trial_strip_chart(
     comparison: PairwiseComparison,
     *,
     output_root: Path | None = None,
+    l1: bool = False,
 ) -> None:
     """Plot every trial as a point around its exact integer length."""
 
@@ -2178,8 +2211,9 @@ def plot_trial_strip_chart(
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = comparison_output_dir(
-        comparison, output_root=output_root
+        comparison, output_root=output_root, l1=l1
     ) / spec.strip_filename
+    output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -2388,6 +2422,7 @@ def plot_trial_violin(
     comparison: PairwiseComparison,
     max_x_ticks: int | None = None,
     output_root: Path | None = None,
+    l1: bool = False,
 ) -> None:
     """Plot trial densities over a chosen x variable."""
 
@@ -2413,8 +2448,9 @@ def plot_trial_violin(
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     output = comparison_output_dir(
-        comparison, output_root=output_root
+        comparison, output_root=output_root, l1=l1
     ) / filename
+    output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -2477,6 +2513,7 @@ def plot_time_l1_violin(
         comparison=comparison,
         max_x_ticks=MAX_TIME_X_TICKS,
         output_root=config.L1_OUTPUT_DIR,
+        l1=True,
     )
 
 
@@ -2569,6 +2606,7 @@ def plot_combined_time_max_string_means(
     title: str | None = None,
     filename: str | None = None,
     output_root: Path | None = None,
+    l1: bool = False,
 ) -> None:
     """Plot the across-trial mean for every mechanism-length experiment."""
 
@@ -2666,8 +2704,9 @@ def plot_combined_time_max_string_means(
         comparison,
     )
     output = comparison_output_dir(
-        comparison, output_root=output_root
+        comparison, output_root=output_root, l1=l1
     ) / output_filename
+    output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
@@ -2695,6 +2734,7 @@ def plot_combined_time_l1_means(
         title=combined_time_l1_formula(ell_values),
         filename=config.L1_COMBINED_TIME_MEAN_FIGURE,
         output_root=config.L1_OUTPUT_DIR,
+        l1=True,
     )
 
 
@@ -2787,6 +2827,11 @@ def _validate_plot_options(
 
 def validate_config() -> None:
     experiment_mode = configured_experiment_mode()
+    if experiment_mode == T_SCALING_MODE:
+        from t_scaling import validate_settings
+
+        validate_settings(config)
+        return
     dataset_loader = get_dataset_loader()
     categorical = dataset_loader.data_kind == CATEGORICAL_DATA_KIND
     if experiment_mode == K_SWEEP_MODE:
@@ -3153,6 +3198,7 @@ def _present_fixed_l1_error_plots(
                 n_users,
                 comparison,
                 output_root=config.L1_OUTPUT_DIR,
+                l1=True,
                 primary_y_label=r"$L_1$ error",
                 raw_y_label=r"Raw-proportion $L_1$ error",
             )
@@ -3174,6 +3220,7 @@ def _present_fixed_l1_error_plots(
                     pair_spec,
                     comparison,
                     output_root=config.L1_OUTPUT_DIR,
+                    l1=True,
                 )
                 plot_trial_violin(
                     comparison_trials,
@@ -3188,6 +3235,7 @@ def _present_fixed_l1_error_plots(
                     filename=pair_spec.violin_filename,
                     comparison=comparison,
                     output_root=config.L1_OUTPUT_DIR,
+                    l1=True,
                 )
 
     if (
@@ -4022,6 +4070,7 @@ def csv_error_experiment_results(
     privacy,
 ):
     if config.SAVE_CSV_RESULTS:
+        config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         if not error_by_length_trials.empty:
             add_parameters(
                 error_by_length_trials, config.K, horizon, n_users
@@ -4070,6 +4119,7 @@ def csv_pattern_error_distribution(
     """Save the numeric bins underlying all pattern-error figures."""
 
     if config.SAVE_CSV_RESULTS and not binned.empty:
+        config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         add_parameters(binned, config.K, horizon, n_users).to_csv(
             config.CSV_OUTPUT_DIR / "error_pattern_distribution.csv",
             index=False,
@@ -4119,6 +4169,7 @@ def csv_k_sweep_results(
 
     if not config.SAVE_CSV_RESULTS:
         return
+    config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     add_k_sweep_parameters(
         result.error_by_k_trials, horizon, n_users
     ).to_csv(
@@ -4279,6 +4330,7 @@ def run_k_sweep_experiment(
                 n_users,
                 comparison,
                 output_root=config.L1_OUTPUT_DIR,
+                l1=True,
                 primary_y_label=r"$L_1$ error",
                 raw_y_label=r"Raw-proportion $L_1$ error",
             )
@@ -4299,29 +4351,6 @@ def run_k_sweep_experiment(
     print("\nPer-k privacy accounting:")
     print(result.privacy.to_string(index=False))
     return result
-
-
-def run_padding_experiment(n_users, horizon):
-    padding_ks = [k for k in config.PADDING_K_VALUES if 1 <= k <= horizon]
-    if not padding_ks:
-        raise ValueError(
-            f"PADDING_K_VALUES must contain a value in [1, {horizon}]"
-        )
-    padding_frame = padding_table(
-        padding_ks,
-        horizon,
-        config.RHO,
-        config.BETA,
-        n_users,
-        config.PADDING_RULE,
-        config.FIXED_PADDING_PER_BIN,
-    )
-    plot_padding(padding_frame, config.K, horizon, n_users)
-
-    if config.SAVE_CSV_RESULTS:
-        add_parameters(padding_frame, config.K, horizon, n_users).to_csv(
-            config.CSV_OUTPUT_DIR / "padding_results.csv", index=False
-        )
 
 
 def get_experiment_modes() -> ExperimentModes:
@@ -4399,20 +4428,6 @@ def get_experiment_modes() -> ExperimentModes:
 def get_data(*, seed: int | None = None):
     """Load or generate one configured dataset."""
 
-    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    config.PRIVATE_SYNOPSIS_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR.mkdir(
-        parents=True, exist_ok=True
-    )
-    config.L1_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    config.L1_PRIVATE_SYNOPSIS_OUTPUT_DIR.mkdir(
-        parents=True, exist_ok=True
-    )
-    config.L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR.mkdir(
-        parents=True, exist_ok=True
-    )
-    if config.SAVE_CSV_RESULTS:
-        config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     if seed is None:
         seed = config.RANDOM_SEED
     data = load_with_dataset_loader(
@@ -4464,6 +4479,13 @@ def main() -> None:
     validate_config()
     experiment_mode = configured_experiment_mode()
 
+    if experiment_mode == T_SCALING_MODE:
+        from t_scaling import run_t_scaling_experiment
+
+        run_t_scaling_experiment(config)
+        print("\nDone.")
+        return
+
     datasets, n_users, horizon = get_datasets()
 
     if experiment_mode == FIXED_K_MODE:
@@ -4481,6 +4503,11 @@ def main() -> None:
             resolved_k_values = configured_k_sweep_values(horizon, n_users)
         assert resolved_k_values is not None
         k_values = resolved_k_values
+    configure_run_output_paths(
+        (config.K,) if experiment_mode == FIXED_K_MODE else k_values,
+        horizon,
+        n_users,
+    )
     save_dataset_snapshots(datasets)
     clear_error_figure_outputs()
 
@@ -4508,8 +4535,6 @@ def main() -> None:
                 "Pattern-error distributions: ell="
                 + str(modes.pattern_error_ell_values)
             )
-        if not is_categorical_experiment():
-            run_padding_experiment(n_users, horizon)
         run_error_experiment(datasets, n_users, horizon, modes)
     else:
         print(

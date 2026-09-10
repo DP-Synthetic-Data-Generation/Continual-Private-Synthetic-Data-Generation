@@ -133,45 +133,6 @@ def categorical_padding_per_bin(
     return int(math.ceil(value))
 
 
-def padding_table(
-    k_values: Iterable[int],
-    horizon: int,
-    rho: float,
-    beta: float,
-    n_users: int,
-    rule: str,
-    fixed_padding: int | None,
-) -> pd.DataFrame:
-    """Compute total padding; the Bun baseline uses 2^k padded bins."""
-
-    rows: list[dict[str, float | int | str]] = []
-    for k in k_values:
-        k = int(k)
-        n_pad = padding_per_bin(k, horizon, rho, beta, rule, fixed_padding)
-        total = (1 << k) * n_pad
-        rows.extend(
-            [
-                {
-                    "algorithm": "Algorithm 1 (ours)",
-                    "k": k,
-                    "padding_per_bin": 0,
-                    "number_of_bins": 1 << k,
-                    "total_padding": 0,
-                    "padding_ratio": 0.0,
-                },
-                {
-                    "algorithm": "Bun et al. fixed-window mechanism",
-                    "k": k,
-                    "padding_per_bin": n_pad,
-                    "number_of_bins": 1 << k,
-                    "total_padding": total,
-                    "padding_ratio": total / n_users,
-                },
-            ]
-        )
-    return pd.DataFrame(rows)
-
-
 AVERAGE_TRIALS_REST_MAX = "average_trials_rest_max"
 AVERAGE_TRIALS_REST_L1 = "average_trials_rest_l1"
 TRIAL_VARIABILITY = "trial_variability"

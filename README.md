@@ -26,12 +26,9 @@ protects each user's complete trajectory.
 | Query lengths | All suffix lengths $1,\ldots,k$ | $1,2,4,\ldots,L$, and $k$ when $k>L$ | Length $k$; shorter counts are aggregated |
 | Privacy accounting | $\rho$-zCDP through exponential-mechanism composition | $\rho$-zCDP through discrete Gaussian composition | $\rho$-zCDP through discrete Gaussian composition |
 
-The comparison focuses on two questions:
-
-1. **How much artificial padding does the Bun et al. construction require as
-   $k$ grows?**
-2. **How does the error change when trial results are averaged
-   under different aggregations over times, strings, and query lengths?**
+The comparison studies how normalized error changes across window lengths,
+horizons, and populations, using configurable aggregations over trials,
+times, strings, and query lengths.
 
 The implementation also records runtime, mechanism-specific operation counts,
 privacy parameters, failures caused by insufficient padding, and length-based
@@ -174,7 +171,7 @@ bits. The privacy summary records expanded $bk$ and $bT$ parameters for the two
 reductions and native categorical parameters for the direct extension.
 
 Categorical dataset modes run all three mechanisms and do not run Sparse
-private synopsis. They do not produce a separate padding figure. The black-box
+private synopsis. The black-box
 Bun reduction uses the configured padding rule with $K=bk$ and $H=bT$; the
 direct extension applies the corresponding rule over $d^k$ native cells at
 horizon $T$. For `bun-original`, this replaces $2^k$ by $d^k$. For
@@ -331,6 +328,167 @@ points do not retain their large mechanism arrays while the next point runs.
 Long runs can be expensive, particularly for Algorithm 1 because the
 exponential mechanism enumerates feasible integer counts.
 
+### Running all datasets and experiment modes from Bash
+
+Edit `batch_config.py`, then run:
+
+```bash
+bash run_all.sh --dry-run  # Preview effective settings without loading data.
+bash run_all.sh
+```
+
+The batch defaults to all seven built-in dataset modes and all three experiment
+modes. Edit `DATASETS` and `EXPERIMENT_MODES` to choose the jobs. Each job starts
+in a fresh Python process using `config.py`; the launcher does not edit that file.
+`COMMON_OVERRIDES`, then `DATASET_OVERRIDES`, then `DATASET_MODE_OVERRIDES` apply
+in that order. The job's dataset and experiment mode override the single-run
+selection in `config.py`, including `RUN_T_SCALING`. Built-in jobs reset an
+inherited `DATASET_LOADER`; explicitly set it in the batch overrides for a custom
+adapter. Set `T_SCALING_OUTPUT_DIR` in the batch overrides to customize its usual
+dataset-specific location.
+
+SIPP's explicit batch defaults use `HORIZON=12`, `K=4`, and a T-scaling grid of
+`T=4,...,12` with `k=[1,2,4]`, because SIPP only has 12 months. Other datasets
+inherit the grids in `config.py`. Set the `matrix` and `categorical_matrix`
+input paths in `DATASET_OVERRIDES` to your users-by-time matrix files. Review
+per-dataset population sizes and categorical window lengths before launching;
+the batch does not automatically shrink invalid or oversized experiments.
+Preview prints settings only and does not verify source dimensions or memory use.
+
+Jobs run sequentially. Failures are recorded and the remaining jobs continue;
+the final exit status is nonzero if any job fails. Each invocation writes separate
+job logs and a checkpointed `summary.csv` under `outputs/batch_logs/<batch>/`.
+Figures, datasets, and result tables keep the existing dataset/parameter layout.
+Use `tail -f <printed-log-path>` to follow a running job, or press Ctrl+C to stop
+the batch. The launcher uses the active environment's `python`; it also works
+from another directory and accepts an explicit interpreter or batch config:
+
+```bash
+PYTHON=/path/to/venv/bin/python bash run_all.sh --config /path/to/batch_config.py
+```
+
+### Sweeping the horizon
+
+The T-scaling experiment runs a configurable grid of population sizes, window
+lengths, and horizons. Enable it in `config.py` and run the usual entry point:
+
+```python
+RUN_T_SCALING = True
+DATASET_MODE = "demo"
+
+T_SCALING_T_VALUES = list(range(50, 550, 10))  # Exactly 50: 50, 60, ..., 540.
+T_SCALING_K_VALUES = [4, 8, 16]
+T_SCALING_N_VALUES = [2000, 20000]
+T_SCALING_N_TRIALS = 50
+T_SCALING_OUTPUT_DIR = EVALUATION_OUTPUT_DIR / "T_scaling"
+T_SCALING_Y_SCALE = "linear"
+```
+
+```bash
+python main.py
+```
+
+`RUN_T_SCALING = True` runs only this experiment and takes precedence over
+`EXPERIMENT_MODE`. Set it back to `False` to use your existing `"fixed_k"` or
+`"k_sweep"` setting again. Alternatively, select `EXPERIMENT_MODE = "t_scaling"`
+directly; in that case, change the mode back when you finish. The old modes keep
+their existing settings and use the parameter-based output folders below.
+
+The lists above are defaults, not constraints on the implementation. You can
+supply any nonempty lists of distinct positive integers. Every window length
+must fit every requested horizon. T-scaling uses its own lists and trial count,
+independently of `HORIZON`, `K`, `K_SWEEP_VALUES`, `ELL_VALUES`, `N_TRIALS`,
+`MAX_USERS`, and the two demo population-size settings. It continues to use
+`DATASET_MODE`, the dataset's paths and generator parameters, `RHO`, `BETA`,
+the padding settings, `RANDOM_SEED`, and the existing multi-dataset settings.
+For binary data, the existing `private_synopsis_plot_options` and
+`synthetic_dataset_plot_options` select the comparison families and their
+mechanisms. Categorical data uses the three existing categorical mechanisms.
+
+Each dataset is loaded or generated once at the largest requested horizon.
+Demo populations are generated at the largest requested size. Fixed data is
+sampled reproducibly without replacement, and smaller populations use nested
+subsets of the same selected users. Every horizon uses a time prefix of that
+master panel. The categorical alphabet is resolved once for the complete
+master collection so that missing categories in smaller slices do not change
+the encoding. An undersized source produces a clear error rather than silently
+changing the requested population or horizon.
+
+At every `(n, k, T)`, each selected mechanism is run from scratch using its
+actual horizon and the same configured total `RHO`. Mechanism randomness is
+reproducible and indexed by the parameter values, dataset, trial, and mechanism.
+Adding or reordering sweep points therefore does not change the randomness at
+existing points. Both binary Bun estimators share one underlying mechanism run.
+
+Only query length `ell = k` is evaluated. For a single dataset the plotted
+statistic is
+
+$$
+\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}\max_{s,\,|s|=k}|e_{r,s}^{t}|\right].
+$$
+
+For each trial, this takes the largest normalized absolute error among all
+length-`k` patterns and all release times from `k` through `T`; the plotted
+point averages those trial maxima. Only trials in which that mechanism
+completed contribute to the average. A failure does not contribute a zero.
+In multi-dataset mode, the maximum is computed separately on each dataset,
+then averaged across datasets within the trial before averaging trials. A
+logical trial contributes only if the mechanism completes on every dataset.
+Failures remain recorded in the CSV files without special plot annotations.
+
+All denominators are the original input population `n`, including the
+padding-included Bun estimator. `RAW_BASELINE_ESTIMAND` remains a setting for
+the old experiments; T-scaling always uses normalized count error. The
+padding-subtracted Bun curve, when selected, uses its existing potentially
+negative count estimator. T-scaling does not evaluate other query lengths or
+save average-over-time or L1 error statistics.
+
+Each `(n, k)` and comparison family gets a separate figure under
+`outputs/<dataset>/T_scaling/<run>/`, where `<run>` records `k`, the complete
+horizon grid, and `n`; for example,
+`k=8_T=50-540_step=10_n=2000`. Multi-dataset runs insert `multi_dataset/`
+before `T_scaling/`. `T_SCALING_OUTPUT_DIR` can override that base directory.
+Synthetic-data figures use `L_inf/`, and an enabled private-synopsis comparison
+uses `L_inf_private_synopsis/`. No empty plot-family directories are created.
+
+The title is **Error across horizons**, followed by the aggregation formula
+above. The y-axis is **Normalized error**, and the footer gives the run's
+parameters in the same style as the other experiments. Legend names and colors
+match the existing plots. The x-axis is always linear;
+`T_SCALING_Y_SCALE` controls only the y-axis (`"linear"` or `"log"`). Curves show
+the across-trial means with point markers, without shaded bands or theoretical
+reference curves. Individual trial values remain in the CSV outputs. A horizon
+with no completed trials has no numeric mean and remains a gap.
+
+Each parameter run has its own configuration JSON recording the grids,
+alphabet, privacy settings, seed, dataset source settings, padding settings,
+and estimator definition. When `SAVE_CSV_RESULTS = True`, compact trial
+results, summaries, and mechanism tracking are saved incrementally in that
+run's `csv/` folder. When the dataset adapter requests snapshots, the run's
+`datasets/` folder stores its selected users through the largest horizon.
+These files preserve completed work if a later point fails; automatic
+resumption of an interrupted run is not implemented.
+
+After validating and loading a run's input, managed outputs from an earlier
+run with the same parameters are archived together under that run's
+`previous_runs/` directory. Different parameter runs and unrelated files are
+preserved.
+
+There is no preliminary trial stage. `T_SCALING_N_TRIALS` is the number of
+repetitions at every point. Configurations run sequentially, and completed
+points retain only compact results. The algorithms still use their existing
+per-run arrays, so large windows can consume substantial memory and runtime.
+
+Choose compatible grids when changing datasets. The current SIPP adapter
+supports at most 12 time steps, so the default horizon list cannot be used with
+SIPP. Matrix and London sources must contain enough eligible users and time
+steps. For categorical data, the binary reductions use internal window
+`ceil(log2(d)) * k`; the direct extension has `d**k` bins. With four categories
+and `k=16`, a single native `int64` histogram row already requires 32 GiB,
+before the time history or padded synthetic rows. Use smaller categorical
+windows for such alphabets.
+
 ## Datasets
 
 Seven input modes are built in: four binary modes and three categorical modes.
@@ -350,7 +508,7 @@ remaining `DEMO_*` transition-probability settings. Demo horizons are not
 limited to 12; that limit applies only to the 2021 SIPP data.
 
 The exact panel used by the run is saved as
-`outputs/demo/datasets/dataset_1.csv`. In multi-dataset mode, the directory
+`outputs/demo/<run>/datasets/dataset_1.csv`. In multi-dataset mode, the directory
 contains one users-by-time binary matrix per panel, named `dataset_1.csv`
 through `dataset_<N_DATASETS>.csv`. At the next valid demo run, all prior
 managed `dataset_*.csv` files in this shared directory are deleted before the
@@ -395,7 +553,7 @@ to a different category. The alphabet must contain at least two categories,
 and the stay probability must lie in `[0, 1]`.
 
 `HORIZON` and `MAX_USERS` have the same meanings as in binary modes. The exact
-generated panels are saved under `outputs/categorical_demo/datasets/`, and
+generated panels are saved under `outputs/categorical_demo/<run>/datasets/`, and
 `MULTI_DATASET_MODE = True` requests `N_DATASETS` independent panels that are
 then averaged within each logical trial.
 
@@ -673,7 +831,7 @@ using a random stream separated from source generation. Binary matrices are
 converted to `uint8`; categorical values retain their category labels. Set
 `supports_independent_draws=True` only when repeated seeds produce genuinely
 independent panels with the same shape. Set `snapshot_loaded_data=True` to save
-the translated panels under `outputs/<DATASET_MODE>/datasets/`. A bare
+the translated panels under `outputs/<DATASET_MODE>/<run>/datasets/`. A bare
 translation callable is also accepted and remains a binary loader with both
 capability flags set to `False`; use `DatasetLoaderSpec` for categorical data
 or to enable either capability.
@@ -697,7 +855,14 @@ or to enable either capability.
 | `CATEGORICAL_ALPHABET_SIZE` | Number of integer categories generated by `categorical_demo`; require at least 2 |
 | `CATEGORICAL_DEMO_STAY_PROBABILITY` | Probability that a categorical-demo user retains its preceding category; a change is uniform over the other categories |
 | `CATEGORICAL_ALPHABET` | Optional ordered alphabet for `categorical_matrix`; `None` infers stable first-seen order from the postprocessed panel |
-| `EXPERIMENT_MODE` | `fixed_k` for the existing query-length experiment or `k_sweep` for a from-scratch run at every configured $k$ |
+| `EXPERIMENT_MODE` | `fixed_k` for the query-length experiment, `k_sweep` for a fresh run at every configured $k$, or `t_scaling` for the horizon/population/window grid |
+| `RUN_T_SCALING` | `True` runs only T scaling; `False` uses `EXPERIMENT_MODE` |
+| `T_SCALING_T_VALUES` | Editable horizon list; default `list(range(50, 550, 10))` contains exactly 50 values |
+| `T_SCALING_K_VALUES` | Editable window list for T scaling; default `[4, 8, 16]` |
+| `T_SCALING_N_VALUES` | Editable population list for T scaling; default `[2000, 20000]` |
+| `T_SCALING_N_TRIALS` | Repetitions per T-scaling configuration; default 50 |
+| `T_SCALING_OUTPUT_DIR` | T-scaling base directory; default `outputs/<dataset>/T_scaling` (inside `multi_dataset/` when enabled) |
+| `T_SCALING_Y_SCALE` | `linear` (default) or `log`; the horizon x-axis stays linear |
 | `HORIZON` | Original data time steps to generate/use; one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
 | `K` | Maximum suffix length in original data steps (30-minute steps for London); also the Bun et al. window size for binary `fixed_k` runs |
 | `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` selects up to ten values near the $\log_2 n$ boundary (scaled by categorical bit width), or provide values in $1,\ldots,T$ |
@@ -752,49 +917,57 @@ symmetric-log is used and identified if the plotted errors include zero.
 
 Running `main.py` produces:
 
-In `fixed_k` mode, private-synopsis figures are saved under
-`outputs/<mode>/<evaluation>/private_synopsis/`, while private-synthetic-data
-figures are saved under
-`outputs/<mode>/<evaluation>/private_synthetic_data/`. Here `<evaluation>` is
-empty in single-dataset mode and `multi_dataset/` in multi-dataset mode, so all
-existing fixed-mode paths are unchanged. In `k_sweep` mode, `k_sweep/` is
-inserted after that evaluation folder; for example, a single-dataset demo run
-uses `outputs/demo/k_sweep/`, and a multi-dataset demo run uses
-`outputs/demo/multi_dataset/k_sweep/`. Its `csv/`, `private_synopsis/`, and
-`private_synthetic_data/` directories live beneath that dedicated subtree.
+Every experiment uses a folder named from its actual window length(s),
+horizon(s), and population. For example, a fixed run with `k=8`, `T=30`, and
+`n=2000` writes:
 
-Categorical figures reuse the `private_synthetic_data/` directory and have the
-`categorical_private_synthetic_data` filename suffix. They contain the
-categorical Algorithm 1 series, `Bun et al. through binary reduction`, and
-`Direct categorical extension of Bun et al.` rather than one of the
-configurable binary comparison families.
+```text
+outputs/categorical_demo/k=8_T=30_n=2000/
+    L_inf/
+    L_1/
+    L_inf_private_synopsis/  # Only when this comparison is plotted.
+    L_1_private_synopsis/    # Only when this comparison is plotted.
+    csv/                    # When CSV saving is enabled.
+    datasets/               # When the loader requests snapshots.
+```
 
-For binary runs, the fixed-mode padding figure remains directly under the
-evaluation folder. Categorical runs omit that figure and its padding CSV. All
-other CSV files remain in the run's `csv/` folder. Every multi-dataset figure
-footer reports the number of datasets averaged per trial in addition to $k$,
-$T$, $n$, the number of trials, and $\rho$. Every figure reports $\beta$;
-categorical figures additionally report the alphabet size $d$.
-At the start of a valid run, old `error_*.png` files in the active mode's two
-figure folders are removed so query-length-dependent filenames cannot
-accumulate across configurations. Padding figures, CSVs, and unrelated files
-are not removed. Dataset snapshots are the exception when the configured
-loader enables them: old
-`outputs/<mode>/datasets/dataset_*.csv` files are replaced as described above.
-For binary runs, every error metric produces up to two separate figures. In the
-filenames below, `<figure-folder>` is `private_synopsis` or
-`private_synthetic_data`, and `<comparison>` is respectively
-`ours_vs_private_synopsis` or `ours_vs_private_synthetic_data`. Each binary
-figure contains the algorithms selected in its corresponding configuration
-list, so a figure may contain three modes. Categorical runs substitute the
-categorical filename suffix and their three categorical mechanisms.
+`L_inf/` and `L_1/` contain private synthetic-data comparisons, using the
+worst-pattern and sum-over-pattern error respectively. Private-synopsis
+comparisons use their corresponding `*_private_synopsis/` folders. All figure
+folders are created only when a plot is saved. Categorical runs use the
+synthetic-data folders and the `categorical_private_synthetic_data` filename
+suffix, with the three existing categorical mechanisms.
+
+A k sweep uses its selected window values in the run name, for example
+`outputs/demo/k=4,8,16_T=200_n=2000/`. A T sweep lives under
+`outputs/<dataset>/T_scaling/`, with one parameter folder per `(n,k)` and its
+horizon grid. Short grids are written explicitly; longer equally spaced grids
+use `first-last_step=step`. Multi-dataset runs insert `multi_dataset/` after
+the dataset name. Actual loaded population and horizon determine the run name,
+so loader truncation or subsampling is reflected in the saved paths.
+
+Every figure footer reports the experiment's parameters, including the number
+of datasets averaged per trial when applicable. At the start of a valid fixed
+or k-sweep run, managed `error_*.png` files in that parameter run's four figure
+folders are removed, and folders that become empty are removed. This prevents
+obsolete plots when a comparison or query length is disabled. Other parameter
+runs, nonempty historical result folders, CSVs, and unrelated files are
+preserved. Dataset snapshots, when enabled by the loader, replace only the
+current run's `datasets/dataset_*.csv` files.
+
+For binary runs, each error metric produces up to two comparison figures.
+In the filenames below, `<figure-folder>` is `L_inf_private_synopsis` or
+`L_inf`, and `<comparison>` is respectively `ours_vs_private_synopsis` or
+`ours_vs_private_synthetic_data`. Each figure contains the algorithms selected
+in that family's configuration list. Categorical runs substitute their
+categorical filename suffix and three mechanisms.
 For fixed-mode plots, the title gives the aggregation formula and the y-axis
 gives a short verbal description. The worst-case length-summary title includes
 its outer average over trials, while trial-level strip and violin titles retain
 their per-trial formulas. The sweep title likewise shows the complete $E_k$
 formula, including its average over trials.
 
-The dedicated `k_sweep/` subtree contains these sweep-specific outputs:
+Each k-sweep parameter folder contains these sweep-specific outputs:
 
 | File | Contents |
 |---|---|
@@ -804,15 +977,13 @@ The dedicated `k_sweep/` subtree contains these sweep-specific outputs:
 | `csv/mechanism_tracking.csv` | Per-$k$, per-dataset runtime, success status, padding, and operation counters |
 | `csv/privacy_summary.csv` | Per-run privacy parameters for each mechanism and $k$; categorical reduction rows include internal $bk$ and $bT$, while the direct extension records native $k$, $T$, and $d^k$ |
 
-These filenames are separate from the fixed-mode length CSVs, and the
-dedicated subtree prevents the identically named tracking and privacy files
-from overwriting fixed-mode results. The following files belong to the
-existing `fixed_k` experiment:
+The sweep filenames are separate from the fixed-mode length CSVs, and run
+folders distinguish the selected parameter grids. The following files belong
+to the `fixed_k` experiment:
 
 | File | Contents |
 |---|---|
 | `datasets/dataset_<number>.csv` | Exact translated panel when the loader enables snapshots |
-| `padding_size_vs_k.png` | Total artificial records across the $2^k$ padded bins (binary runs only) |
 | `<figure-folder>/error_average_trials_rest_max_vs_string_length_<comparison>.png` | Mean across trials after maximizing within each trial over times and strings |
 | `<figure-folder>/error_trial_strip_vs_string_length_<comparison>.png` | Strip plot of each trial's maximum over times and strings |
 | `<figure-folder>/error_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's maximum over times and strings |
@@ -821,7 +992,6 @@ existing `fixed_k` experiment:
 | `<figure-folder>/error_max_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin of the worst-string error at every time for one selected string length |
 | `<figure-folder>/error_average_trials_max_string_combined_vs_time_<comparison>.png` | Across-trial mean curve for every mechanism-length combination in `COMBINED_TIME_VARIABILITY_ELL_VALUES` |
 | `<figure-folder>/error_pattern_distribution_ell_<ell>_<comparison>.png` | Mean true population count carried by length-$\ell$ patterns in each shared normalized-error interval |
-| `csv/padding_results.csv` | Per-bin and total padding calculations (binary runs only) |
 | `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
@@ -872,17 +1042,12 @@ dataset count: $D=1$ in single-dataset mode and `N_DATASETS` otherwise.
 
 ### $L_1$-error plot mirror
 
-The same run also writes a plot-only $L_1$ mirror inside the active dataset's
-output directory, under `outputs/<dataset>/L_1/`, where `<dataset>` is the
-normalized `DATASET_MODE` output namespace. The remaining hierarchy matches
-the existing error-figure hierarchy exactly. A fixed-$k$ single-dataset run
-writes to `outputs/<dataset>/L_1/<figure-folder>/`; multi-dataset mode inserts
-`multi_dataset/`, and sweep mode then inserts `k_sweep/`. Thus, for example, a
-multi-dataset sweep writes figures beneath
-`outputs/<dataset>/L_1/multi_dataset/k_sweep/<figure-folder>/`.
-As above, `<figure-folder>` is `private_synopsis` or
-`private_synthetic_data`, and categorical comparisons use the latter with the
-`categorical_private_synthetic_data` filename suffix.
+The same fixed or k-sweep run also writes a plot-only $L_1$ mirror in the
+same parameter folder. Here `<figure-folder>` is `L_1_private_synopsis` or
+`L_1`, with categorical comparisons using `L_1` and their usual
+`categorical_private_synthetic_data` filename suffix. These folders are
+siblings of the corresponding `L_inf` folders. T-scaling evaluates only the
+worst-pattern error and does not add an $L_1$ mirror.
 
 For a fixed pattern length $\ell$, define the per-release $L_1$ error by
 
@@ -952,11 +1117,10 @@ coordinate-error matrices, so their random seeds, successful logical trials,
 and privacy expenditure are identical.
 
 Only the norm-dependent figures above are mirrored. No CSV files are written
-under each dataset's `L_1/` directory. The per-pattern error distributions are
-not copied because they display individual coordinate errors rather than an
-aggregation over patterns. Padding figures, padding results, privacy summaries,
-mechanism tracking, and dataset snapshots likewise remain only in the existing
-`outputs/<dataset>/...` hierarchy.
+under the `L_1` figure folders. The per-pattern error distributions are not
+copied because they display individual coordinate errors rather than an
+aggregation over patterns. Privacy summaries and mechanism tracking use the
+shared run's `csv/` folder, and dataset snapshots use its `datasets/` folder.
 
 For the existing worst-pattern plots, every dataset-level metric is computed
 before the average over $d$; this order matters for maxima and absolute

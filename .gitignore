@@ -16,6 +16,7 @@ env/
 
 # Generated experiment outputs
 outputs/
+outputs_old/
 tmp/
 
 # Large local input data

@@ -1,4 +1,5 @@
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch
 
@@ -7,6 +8,13 @@ import main
 
 
 class L1OutputIntegrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        settings = patch.multiple(
+            main.config, RUN_T_SCALING=False, EXPERIMENT_MODE="fixed_k"
+        )
+        settings.start()
+        self.addCleanup(settings.stop)
+
     @staticmethod
     def comparison(key: str) -> main.PairwiseComparison:
         return main.PairwiseComparison(
@@ -68,30 +76,17 @@ class L1OutputIntegrationTests(unittest.TestCase):
             l1_error_by_length_summary=l1_summary,
         )
 
-    def test_config_places_l1_inside_the_dataset_directory(self) -> None:
-        self.assertEqual(
-            config.L1_DATASET_OUTPUT_DIR,
-            config.DATASET_OUTPUT_DIR / "L_1",
-        )
-        expected_evaluation_dir = (
-            config.L1_DATASET_OUTPUT_DIR / "multi_dataset"
-            if config.MULTI_DATASET_MODE
-            else config.L1_DATASET_OUTPUT_DIR
-        )
-        expected_output_dir = (
-            expected_evaluation_dir / "k_sweep"
-            if config.EXPERIMENT_MODE.strip().lower() == "k_sweep"
-            else expected_evaluation_dir
-        )
-        self.assertEqual(config.L1_EVALUATION_OUTPUT_DIR, expected_evaluation_dir)
-        self.assertEqual(config.L1_OUTPUT_DIR, expected_output_dir)
+    def test_config_places_l1_families_inside_the_same_run(self) -> None:
+        self.assertEqual(config.L1_DATASET_OUTPUT_DIR, config.DATASET_OUTPUT_DIR)
+        self.assertEqual(config.L1_EVALUATION_OUTPUT_DIR, config.EVALUATION_OUTPUT_DIR)
+        self.assertEqual(config.L1_OUTPUT_DIR, config.OUTPUT_DIR)
         self.assertEqual(
             config.L1_PRIVATE_SYNOPSIS_OUTPUT_DIR,
-            config.L1_OUTPUT_DIR / "private_synopsis",
+            config.OUTPUT_DIR / "L_1_private_synopsis",
         )
         self.assertEqual(
             config.L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR,
-            config.L1_OUTPUT_DIR / "private_synthetic_data",
+            config.OUTPUT_DIR / "L_1",
         )
 
     def test_comparison_output_routing_honors_a_supplied_l1_root(self) -> None:
@@ -101,16 +96,16 @@ class L1OutputIntegrationTests(unittest.TestCase):
         categorical = self.comparison(main.CATEGORICAL_COMPARISON_KEY)
 
         self.assertEqual(
-            main.comparison_output_dir(synopsis, output_root=root),
-            root / "private_synopsis",
+            main.comparison_output_dir(synopsis, output_root=root, l1=True),
+            root / "L_1_private_synopsis",
         )
         for comparison in (synthetic, categorical):
             with self.subTest(comparison=comparison.key):
                 self.assertEqual(
                     main.comparison_output_dir(
-                        comparison, output_root=root
+                        comparison, output_root=root, l1=True
                     ),
-                    root / "private_synthetic_data",
+                    root / "L_1",
                 )
 
         # Supplying a second output namespace must not alter legacy routing.
@@ -199,6 +194,7 @@ class L1OutputIntegrationTests(unittest.TestCase):
         self.assertIs(l1_call.args[0], l1_summary)
         self.assertEqual(l1_call.args[2], main.AVERAGE_TRIALS_REST_L1)
         self.assertEqual(l1_call.kwargs["output_root"], config.L1_OUTPUT_DIR)
+        self.assertTrue(l1_call.kwargs["l1"])
 
     def test_k_sweep_carries_and_plots_l1_from_each_existing_point_run(
         self,
@@ -259,6 +255,7 @@ class L1OutputIntegrationTests(unittest.TestCase):
         self.assertIs(l1_call.args[0], result.l1_error_by_k_summary)
         self.assertEqual(l1_call.args[2], main.AVERAGE_TRIALS_REST_L1)
         self.assertEqual(l1_call.kwargs["output_root"], config.L1_OUTPUT_DIR)
+        self.assertTrue(l1_call.kwargs["l1"])
 
     def test_complete_fixed_l1_plot_suite_renders_in_the_l1_tree(self) -> None:
         comparison = self.comparison("ours_vs_private_synthetic_data")
@@ -328,24 +325,11 @@ class L1OutputIntegrationTests(unittest.TestCase):
             combined_time_variability_ell_values=[1, 2],
         )
 
-        workspace_tmp = Path(__file__).resolve().parents[1] / "tmp"
-        output_root = workspace_tmp / "test_l1_render" / "demo" / "L_1"
-        figure_dir = output_root / "private_synthetic_data"
-
-        def remove_outputs() -> None:
-            for output in figure_dir.glob("*.png"):
-                output.unlink()
-            for directory in (
-                figure_dir,
-                output_root,
-                output_root.parent,
-                output_root.parent.parent,
-            ):
-                if directory.exists():
-                    directory.rmdir()
-
-        self.addCleanup(remove_outputs)
-        figure_dir.mkdir(parents=True, exist_ok=True)
+        directory = TemporaryDirectory(prefix="l1_render_")
+        self.addCleanup(directory.cleanup)
+        output_root = Path(directory.name) / "demo" / "k=2_T=4_n=10"
+        figure_dir = output_root / "L_1"
+        self.assertFalse(figure_dir.exists())
         with (
             patch.object(main.config, "L1_OUTPUT_DIR", output_root),
             patch.object(main.config, "FIGURE_DPI", 30),
@@ -370,6 +354,7 @@ class L1OutputIntegrationTests(unittest.TestCase):
         outputs = list(figure_dir.glob("error_*.png"))
         self.assertEqual(len(outputs), 8)
         self.assertTrue(all(output.stat().st_size > 0 for output in outputs))
+        self.assertEqual({path.name for path in output_root.iterdir()}, {"L_1"})
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -6,8 +7,43 @@ import config
 import main
 
 
+OUTPUT_ALIASES = (
+    "DATASET_OUTPUT_DIR", "EVALUATION_OUTPUT_DIR", "OUTPUT_DIR",
+    "CSV_OUTPUT_DIR", "DATASET_SNAPSHOT_OUTPUT_DIR", "DEMO_DATASET_OUTPUT_DIR",
+    "PRIVATE_SYNOPSIS_OUTPUT_DIR", "PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
+    "L1_DATASET_OUTPUT_DIR", "L1_EVALUATION_OUTPUT_DIR", "L1_OUTPUT_DIR",
+    "L1_PRIVATE_SYNOPSIS_OUTPUT_DIR", "L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR",
+)
+
+
+def isolate_legacy_mode(test):
+    settings = patch.multiple(
+        main.config, RUN_T_SCALING=False, EXPERIMENT_MODE="fixed_k"
+    )
+    settings.start()
+    test.addCleanup(settings.stop)
+
+
+def isolate_output_paths(test):
+    directory = TemporaryDirectory(prefix="legacy_output_layout_")
+    test.addCleanup(directory.cleanup)
+    settings = patch.multiple(
+        main.config,
+        **{name: getattr(main.config, name) for name in OUTPUT_ALIASES},
+        OUTPUT_ROOT=Path(directory.name),
+        DATASET_MODE="demo",
+        MULTI_DATASET_MODE=False,
+    )
+    settings.start()
+    test.addCleanup(settings.stop)
+    test.output_root = Path(directory.name)
+    main.configure_run_output_paths((8,), 30, 2000)
+
+
 class OutputConfigurationTests(unittest.TestCase):
     def setUp(self) -> None:
+        isolate_legacy_mode(self)
+        isolate_output_paths(self)
         # These legacy figure-contract tests exercise the binary plot families
         # regardless of the dataset selected for an actual local run.
         binary_mode = patch.object(
@@ -28,11 +64,7 @@ class OutputConfigurationTests(unittest.TestCase):
             if config.MULTI_DATASET_MODE
             else config.DATASET_OUTPUT_DIR
         )
-        expected_output = (
-            expected_evaluation_output / "k_sweep"
-            if config.EXPERIMENT_MODE.strip().lower() == "k_sweep"
-            else expected_evaluation_output
-        )
+        expected_output = expected_evaluation_output / "k=8_T=30_n=2000"
         self.assertEqual(
             config.EVALUATION_OUTPUT_DIR, expected_evaluation_output
         )
@@ -43,7 +75,7 @@ class OutputConfigurationTests(unittest.TestCase):
         )
         self.assertEqual(
             config.DATASET_SNAPSHOT_OUTPUT_DIR,
-            config.DATASET_OUTPUT_DIR / "datasets",
+            config.OUTPUT_DIR / "datasets",
         )
         self.assertEqual(
             config.DEMO_DATASET_OUTPUT_DIR,
@@ -51,11 +83,11 @@ class OutputConfigurationTests(unittest.TestCase):
         )
         self.assertEqual(
             config.PRIVATE_SYNOPSIS_OUTPUT_DIR,
-            config.OUTPUT_DIR / "private_synopsis",
+            config.OUTPUT_DIR / "L_inf_private_synopsis",
         )
         self.assertEqual(
             config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR,
-            config.OUTPUT_DIR / "private_synthetic_data",
+            config.OUTPUT_DIR / "L_inf",
         )
 
     def test_pattern_error_bins_are_shared_and_preserve_mass(self) -> None:
@@ -350,7 +382,7 @@ class OutputConfigurationTests(unittest.TestCase):
 
         with (
             patch.object(
-                main, "comparison_output_dir", return_value=Path("unused")
+                main, "comparison_output_dir", return_value=self.output_root / "unused"
             ),
             patch.object(main.plt.Figure, "savefig"),
             patch.object(main.plt, "close"),
@@ -726,6 +758,8 @@ class OutputConfigurationTests(unittest.TestCase):
 
         def remove_test_directories() -> None:
             for directory in output_dirs:
+                if not directory.exists():
+                    continue
                 for output in directory.iterdir():
                     output.unlink()
                 directory.rmdir()
@@ -891,7 +925,7 @@ class OutputConfigurationTests(unittest.TestCase):
             patch.object(
                 main,
                 "comparison_output_dir",
-                return_value=Path("time-test-output"),
+                return_value=self.output_root / "time-test-output",
             ),
             patch.object(main.plt, "close"),
         ):
@@ -962,7 +996,7 @@ class OutputConfigurationTests(unittest.TestCase):
             patch.object(
                 main,
                 "comparison_output_dir",
-                return_value=Path("combined-test-output"),
+                return_value=self.output_root / "combined-test-output",
             ),
             patch.object(main.config, "COMBINED_TIME_Y_SCALE", "log"),
             patch.object(main.plt, "close"),
@@ -1196,8 +1230,88 @@ class OutputConfigurationTests(unittest.TestCase):
         )
 
 
+class ParameterRunOutputTests(unittest.TestCase):
+    def setUp(self) -> None:
+        isolate_legacy_mode(self)
+        isolate_output_paths(self)
+
+    def test_paths_use_loaded_dimensions_without_creating_folders(self) -> None:
+        with patch.multiple(main.config, K=99, HORIZON=999, MAX_USERS=9999):
+            run_root = main.configure_run_output_paths((4,), 7, 11)
+            self.assertEqual((config.K, config.HORIZON, config.MAX_USERS), (99, 999, 9999))
+        self.assertEqual(run_root, self.output_root / "demo" / "k=4_T=7_n=11")
+        self.assertFalse(run_root.exists())
+        self.assertEqual(config.CSV_OUTPUT_DIR, run_root / "csv")
+        self.assertEqual(config.DATASET_SNAPSHOT_OUTPUT_DIR, run_root / "datasets")
+        self.assertEqual(config.L1_OUTPUT_DIR, run_root)
+
+    def test_sweep_parameters_and_multi_dataset_grouping_are_preserved(self) -> None:
+        with patch.object(main.config, "MULTI_DATASET_MODE", True):
+            run_root = main.configure_run_output_paths((4, 8, 16), 200, 2000)
+        self.assertEqual(
+            run_root,
+            self.output_root / "demo" / "multi_dataset" / "k=4,8,16_T=200_n=2000",
+        )
+        self.assertFalse(run_root.exists())
+
+    def test_cleanup_removes_empty_families_only_in_current_run(self) -> None:
+        previous_run = main.configure_run_output_paths((4,), 30, 2000)
+        previous_figure = previous_run / "L_inf_private_synopsis" / "error_previous.png"
+        previous_figure.parent.mkdir(parents=True)
+        previous_figure.write_bytes(b"previous")
+        active_run = main.configure_run_output_paths((8,), 30, 2000)
+        for family in ("L_inf", "L_1", "L_inf_private_synopsis", "L_1_private_synopsis"):
+            (active_run / family).mkdir(parents=True)
+        (active_run / "L_inf_private_synopsis" / "error_obsolete.png").write_bytes(b"old")
+        notes = active_run / "L_1" / "notes.txt"
+        notes.write_text("preserve", encoding="utf-8")
+        main.clear_error_figure_outputs()
+        self.assertEqual({path.name for path in active_run.iterdir()}, {"L_1"})
+        self.assertEqual(notes.read_text(encoding="utf-8"), "preserve")
+        self.assertEqual(previous_figure.read_bytes(), b"previous")
+
+    def test_fixed_and_k_sweep_keep_snapshots_in_actual_parameter_run(self) -> None:
+        data = main.np.zeros((2, 3), dtype=main.np.uint8)
+        loader = main.DatasetLoaderSpec(load=Mock(), snapshot_loaded_data=True)
+        modes = main.ExperimentModes(
+            ell_values=[1], time_variability_ell_values=[], enabled_definitions={},
+            compute_max_time_max_string=True, compute_average_time_max_string=False,
+        )
+        for mode, k_values, run_name in (
+            ("fixed_k", (1,), "k=1_T=3_n=2"),
+            ("k_sweep", (1, 2), "k=1,2_T=3_n=2"),
+        ):
+            with (
+                self.subTest(mode=mode),
+                patch.multiple(config, EXPERIMENT_MODE=mode, K=1, HORIZON=300, MAX_USERS=2000),
+                patch.object(main, "validate_config"),
+                patch.object(main, "get_datasets", return_value=([data], 2, 3)),
+                patch.object(main, "get_dataset_loader", return_value=loader),
+                patch.object(main, "get_experiment_modes", return_value=modes),
+                patch.object(main, "configured_k_sweep_values", return_value=k_values),
+                patch.object(main, "is_categorical_experiment", return_value=False),
+                patch.object(main, "run_error_experiment") as run_fixed,
+                patch.object(main, "run_k_sweep_experiment") as run_sweep,
+                patch("builtins.print"),
+            ):
+                main.main()
+                run_root = self.output_root / "demo" / run_name
+                self.assertEqual(config.OUTPUT_DIR, run_root)
+                self.assertEqual({path.name for path in run_root.iterdir()}, {"datasets"})
+                main.np.testing.assert_array_equal(
+                    main.pd.read_csv(run_root / "datasets" / "dataset_1.csv").to_numpy(), data,
+                )
+                if mode == "fixed_k":
+                    run_fixed.assert_called_once_with([data], 2, 3, modes)
+                    run_sweep.assert_not_called()
+                else:
+                    run_sweep.assert_called_once_with([data], 2, 3, k_values=k_values)
+                    run_fixed.assert_not_called()
+
+
 class MainValidationTests(unittest.TestCase):
     def setUp(self) -> None:
+        isolate_legacy_mode(self)
         # Runtime config is intentionally user-editable. Keep binary validation
         # tests independent from a locally selected categorical dataset.
         binary_config = patch.multiple(
@@ -1340,14 +1454,14 @@ class MainValidationTests(unittest.TestCase):
             patch.object(main, "get_experiment_modes", return_value=modes),
             patch.object(main, "save_dataset_snapshots") as save_datasets,
             patch.object(main, "clear_error_figure_outputs"),
-            patch.object(main, "run_padding_experiment"),
+            patch.object(main, "configure_run_output_paths"),
             patch.object(main, "run_error_experiment"),
         ):
             main.main()
 
         save_datasets.assert_called_once_with(datasets)
 
-    def test_get_data_creates_both_norm_figure_directories(self) -> None:
+    def test_get_data_does_not_create_output_directories(self) -> None:
         output_dir = Mock()
         synopsis_dir = Mock()
         synthetic_dir = Mock()
@@ -1390,23 +1504,11 @@ class MainValidationTests(unittest.TestCase):
         ):
             main.get_data()
 
-        output_dir.mkdir.assert_called_once_with(parents=True, exist_ok=True)
-        synopsis_dir.mkdir.assert_called_once_with(
-            parents=True, exist_ok=True
-        )
-        synthetic_dir.mkdir.assert_called_once_with(
-            parents=True, exist_ok=True
-        )
-        l1_output_dir.mkdir.assert_called_once_with(
-            parents=True, exist_ok=True
-        )
-        l1_synopsis_dir.mkdir.assert_called_once_with(
-            parents=True, exist_ok=True
-        )
-        l1_synthetic_dir.mkdir.assert_called_once_with(
-            parents=True, exist_ok=True
-        )
-        csv_dir.mkdir.assert_called_once_with(parents=True, exist_ok=True)
+        for directory in (
+            output_dir, synopsis_dir, synthetic_dir, l1_output_dir,
+            l1_synopsis_dir, l1_synthetic_dir, csv_dir,
+        ):
+            directory.mkdir.assert_not_called()
 
     def test_get_data_accepts_a_custom_translation_layer(self) -> None:
         calls: list[tuple[int, int | None]] = []
@@ -2421,6 +2523,7 @@ class MainValidationTests(unittest.TestCase):
 
 class KSweepTests(unittest.TestCase):
     def setUp(self) -> None:
+        isolate_legacy_mode(self)
         # K-sweep tests in this class cover the binary orchestration path; the
         # categorical path has its own explicit test class below.
         binary_config = patch.multiple(
@@ -2884,14 +2987,14 @@ class KSweepTests(unittest.TestCase):
             patch.object(main, "get_experiment_modes", return_value=modes),
             patch.object(main, "save_dataset_snapshots"),
             patch.object(main, "clear_error_figure_outputs"),
-            patch.object(main, "run_padding_experiment") as run_padding,
+            patch.object(main, "configure_run_output_paths") as configure_paths,
             patch.object(main, "run_error_experiment") as run_error,
             patch.object(main, "run_k_sweep_experiment") as run_sweep,
             patch("builtins.print"),
         ):
             main.main()
 
-        run_padding.assert_called_once_with(2, 3)
+        configure_paths.assert_called_once_with((config.K,), 3, 2)
         run_error.assert_called_once_with(datasets, 2, 3, modes)
         run_sweep.assert_not_called()
 
@@ -2911,7 +3014,7 @@ class KSweepTests(unittest.TestCase):
             patch.object(main, "get_experiment_modes") as fixed_modes,
             patch.object(main, "save_dataset_snapshots"),
             patch.object(main, "clear_error_figure_outputs"),
-            patch.object(main, "run_padding_experiment") as run_padding,
+            patch.object(main, "configure_run_output_paths") as configure_paths,
             patch.object(main, "run_error_experiment") as run_error,
             patch.object(main, "run_k_sweep_experiment") as run_sweep,
             patch("builtins.print"),
@@ -2920,7 +3023,7 @@ class KSweepTests(unittest.TestCase):
 
         configured_values.assert_called_once_with(5, 2)
         fixed_modes.assert_not_called()
-        run_padding.assert_not_called()
+        configure_paths.assert_called_once_with((2, 4), 5, 2)
         run_error.assert_not_called()
         run_sweep.assert_called_once_with(
             datasets, 2, 5, k_values=(2, 4)
@@ -2928,6 +3031,9 @@ class KSweepTests(unittest.TestCase):
 
 
 class CategoricalFlowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        isolate_legacy_mode(self)
+
     @staticmethod
     def loader(data):
         return main.DatasetLoaderSpec(
@@ -3224,7 +3330,7 @@ class CategoricalFlowTests(unittest.TestCase):
             self.assertFalse(main.np.array_equal(actual_ours, actual_bun))
             self.assertFalse(main.np.array_equal(actual_bun, actual_direct))
 
-    def test_main_skips_binary_padding_for_categorical_fixed_k(self) -> None:
+    def test_main_runs_categorical_fixed_k(self) -> None:
         data = main.np.array([["a", "b"], ["c", "a"]], dtype=object)
         datasets = [data]
         loader = self.loader(data)
@@ -3238,13 +3344,12 @@ class CategoricalFlowTests(unittest.TestCase):
             patch.object(main, "get_experiment_modes", return_value=modes),
             patch.object(main, "save_dataset_snapshots"),
             patch.object(main, "clear_error_figure_outputs"),
-            patch.object(main, "run_padding_experiment") as padding,
+            patch.object(main, "configure_run_output_paths"),
             patch.object(main, "run_error_experiment") as run_error,
             patch("builtins.print"),
         ):
             main.main()
 
-        padding.assert_not_called()
         run_error.assert_called_once_with(datasets, 2, 2, modes)
 
     def test_direct_categorical_failure_excludes_only_its_logical_trial(

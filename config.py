@@ -75,8 +75,32 @@ CATEGORICAL_ALPHABET = None
 # ---------------------------------------------------------------------------
 # "fixed_k": run the existing experiment once with K and ELL_VALUES.
 # "k_sweep": run each K_SWEEP_VALUES entry from scratch with ell = k and use
-#             k as the x-axis. Valid choices: "fixed_k" and "k_sweep".
+#             k as the x-axis.
+# "t_scaling": run the configurable population/window/horizon sweep below.
 EXPERIMENT_MODE = "fixed_k"
+
+# True runs only the T-scaling experiment, without changing EXPERIMENT_MODE.
+# False uses EXPERIMENT_MODE as usual. Leave EXPERIMENT_MODE at "fixed_k" or
+# "k_sweep" to enable/disable T scaling using this switch alone.
+RUN_T_SCALING = True
+
+# T-scaling settings are independent of HORIZON, K, K_SWEEP_VALUES, ELL_VALUES,
+# N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
+# These are editable defaults; any nonempty unique positive integer lists are
+# supported, provided each k <= every T and the selected dataset is large enough.
+T_SCALING_T_VALUES = list(range(50, 550, 10))  # 50 values: 50, 60, ..., 540.
+T_SCALING_K_VALUES = [4, 8, 16]
+T_SCALING_N_VALUES = [2000, 20000]
+T_SCALING_N_TRIALS = 50
+T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
+# Uses DATASET_MODE and its existing source settings, privacy/padding settings,
+# random seed, and multi-dataset settings. Binary algorithm selections use the
+# existing plot-option lists below; categorical modes use all three mechanisms.
+# Only ell=k is evaluated: average over trials of maximum normalized absolute
+# count error over patterns and times k,...,T. Every denominator is the original
+# n, including Bun's padded output; RAW_BASELINE_ESTIMAND applies to other modes.
+# SIPP needs T <= 12. Categorical alphabets larger than binary generally require
+# much smaller k than these binary defaults because their domains grow as d**k.
 
 # Demo modes generate this many steps; matrix and London modes use this many
 # leading columns. Each London column is one half-hour, so HORIZON = 100 means
@@ -129,11 +153,6 @@ N_DATASETS = 5  # Used only when MULTI_DATASET_MODE is True.
 # "fixed": the manually specified FIXED_PADDING_PER_BIN value.
 PADDING_RULE = "corrected"
 FIXED_PADDING_PER_BIN = None
-
-# Original binary window sizes included in the padding plot; values above
-# HORIZON are skipped. No separate transformed categorical padding plot is
-# produced.
-PADDING_K_VALUES = list(range(1, 17))
 
 # Padding-inclusive Bun counts can be included in the error plots.
 # This uses |released padded count - true count| / n, so every plotted
@@ -236,8 +255,10 @@ COMBINED_TIME_VARIABILITY_ELL_VALUES = None
 COMBINED_TIME_Y_SCALE = "log"  # Valid: linear or log.
 
 # ---------------------------------------------------------------------------
-# Results are separated by dataset, evaluation, and experiment mode under
-# OUTPUT_ROOT. fixed_k retains the original paths; k_sweep adds one subtree.
+# Results are grouped by dataset and actual experiment parameters. main.py
+# resolves OUTPUT_DIR after loading the data and resolving the k sweep, e.g.
+# outputs/categorical_demo/k=8_T=30_n=2000/. These derived aliases are updated
+# together before any snapshots, CSVs, or figures are saved.
 # ---------------------------------------------------------------------------
 OUTPUT_ROOT = ROOT / "outputs"
 DATASET_OUTPUT_DIR = OUTPUT_ROOT / normalize_dataset_identifier(DATASET_MODE)
@@ -246,44 +267,22 @@ EVALUATION_OUTPUT_DIR = (
     if MULTI_DATASET_MODE
     else DATASET_OUTPUT_DIR
 )
-OUTPUT_DIR = (
-    EVALUATION_OUTPUT_DIR / "k_sweep"
-    if (
-        isinstance(EXPERIMENT_MODE, str)
-        and EXPERIMENT_MODE.strip().lower() == "k_sweep"
-    )
-    else EVALUATION_OUTPUT_DIR
-)
+T_SCALING_OUTPUT_DIR = EVALUATION_OUTPUT_DIR / "T_scaling"
+OUTPUT_DIR = EVALUATION_OUTPUT_DIR
 CSV_OUTPUT_DIR = OUTPUT_DIR / "csv"
-DATASET_SNAPSHOT_OUTPUT_DIR = DATASET_OUTPUT_DIR / "datasets"
+DATASET_SNAPSHOT_OUTPUT_DIR = OUTPUT_DIR / "datasets"
 # Backward-compatible alias for existing scripts.
 DEMO_DATASET_OUTPUT_DIR = DATASET_SNAPSHOT_OUTPUT_DIR
-PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "private_synopsis"
-PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "private_synthetic_data"
+PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "L_inf_private_synopsis"
+PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "L_inf"
 
-# L1-error figures live inside the active dataset's output directory and mirror
-# the remaining experiment hierarchy below its L_1 subdirectory. They are
-# derived from the same mechanism releases as the existing worst-pattern
-# (L-infinity) figures.
-L1_DATASET_OUTPUT_DIR = DATASET_OUTPUT_DIR / "L_1"
-L1_EVALUATION_OUTPUT_DIR = (
-    L1_DATASET_OUTPUT_DIR / "multi_dataset"
-    if MULTI_DATASET_MODE
-    else L1_DATASET_OUTPUT_DIR
-)
-L1_OUTPUT_DIR = (
-    L1_EVALUATION_OUTPUT_DIR / "k_sweep"
-    if (
-        isinstance(EXPERIMENT_MODE, str)
-        and EXPERIMENT_MODE.strip().lower() == "k_sweep"
-    )
-    else L1_EVALUATION_OUTPUT_DIR
-)
-L1_PRIVATE_SYNOPSIS_OUTPUT_DIR = L1_OUTPUT_DIR / "private_synopsis"
-L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = (
-    L1_OUTPUT_DIR / "private_synthetic_data"
-)
-PADDING_FIGURE = "padding_size_vs_k.png"
+# Both error norms share the same parameter run; plot families have distinct
+# sibling directories, created only when a figure is actually saved.
+L1_DATASET_OUTPUT_DIR = DATASET_OUTPUT_DIR
+L1_EVALUATION_OUTPUT_DIR = EVALUATION_OUTPUT_DIR
+L1_OUTPUT_DIR = OUTPUT_DIR
+L1_PRIVATE_SYNOPSIS_OUTPUT_DIR = OUTPUT_DIR / "L_1_private_synopsis"
+L1_PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR = OUTPUT_DIR / "L_1"
 K_SWEEP_ERROR_FIGURE = "error_average_trials_rest_max_vs_k.png"
 AVERAGE_TRIALS_REST_MAX_ERROR_FIGURE = (
     "error_average_trials_rest_max_vs_string_length.png"
