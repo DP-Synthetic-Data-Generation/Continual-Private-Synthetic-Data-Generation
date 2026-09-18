@@ -154,6 +154,53 @@ class TScalingArtifactAuditTests(unittest.TestCase):
         self.assertEqual(settings.HORIZON, 999)
         self.assertEqual(settings.DEMO_N_USERS, 999)
 
+    def test_interrupted_sweep_keeps_figures_even_when_csv_output_is_disabled(self):
+        for dataset_mode in ("demo", "categorical_demo"):
+            with self.subTest(dataset_mode=dataset_mode):
+                settings = self.settings(
+                    DATASET_MODE=dataset_mode,
+                    CATEGORICAL_ALPHABET_SIZE=3,
+                    SAVE_CSV_RESULTS=False,
+                )
+                categorical = dataset_mode == "categorical_demo"
+                family = "categorical" if categorical else "synthetic"
+                destination = (
+                    self.run_root() / "L_inf"
+                    / f"{dataset_mode}_n4_k1_{family}_error_vs_T.png"
+                )
+                point_rows = t_scaling._point_rows
+
+                def interrupt_next_horizon(*args, **kwargs):
+                    if args[5] == 3:
+                        self.assertEqual(destination.read_bytes(), b"test figure")
+                        raise KeyboardInterrupt("stop after first checkpoint")
+                    return point_rows(*args, **kwargs)
+
+                with patch.object(t_scaling, "_point_rows", side_effect=interrupt_next_horizon):
+                    with self.assertRaises(KeyboardInterrupt):
+                        t_scaling.run_t_scaling_experiment(settings)
+                self.assertEqual(destination.read_bytes(), b"test figure")
+                self.assertFalse((self.run_root() / "csv").exists())
+
+    def test_failed_image_update_preserves_previous_png(self):
+        settings = self.settings()
+        result = t_scaling.run_t_scaling_experiment(settings)
+        root = self.run_root()
+        destination = root / "L_inf" / "demo_n4_k1_synthetic_error_vs_T.png"
+        previous = destination.read_bytes()
+
+        def interrupted_write(figure, filename, **kwargs):
+            Path(filename).write_bytes(b"incomplete image")
+            raise OSError("interrupted image write")
+
+        with patch.object(t_scaling.plt.Figure, "savefig", interrupted_write):
+            with self.assertRaisesRegex(OSError, "interrupted image write"):
+                t_scaling._plot_pair(
+                    result, settings, root, "demo", 4, 1, {"synthetic": ("ours",)},
+                )
+        self.assertEqual(destination.read_bytes(), previous)
+        self.assertFalse(list(root.rglob("*.png.tmp")))
+
 
 if __name__ == "__main__":
     unittest.main()

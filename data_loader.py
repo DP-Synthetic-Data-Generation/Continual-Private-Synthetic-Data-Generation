@@ -527,7 +527,9 @@ def _load_matrix_file(
             key = "data" if "data" in archive else archive.files[0]
             matrix = archive[key]
     elif suffix in {".csv", ".txt", ".tsv"}:
-        sep = "\t" if suffix == ".tsv" else None
+        # Delimiter sniffing can mistake a single-column CSV header for a
+        # separator. CSV and TSV delimiters are known; infer only for TXT.
+        sep = {".csv": ",", ".tsv": "\t"}.get(suffix)
         text_options = (
             {
                 "dtype": str,

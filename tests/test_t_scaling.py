@@ -75,7 +75,10 @@ class TScalingTests(unittest.TestCase):
 
     @contextmanager
     def no_render(self):
-        with patch.object(t_scaling.plt.Figure, "savefig"):
+        with patch.object(
+            t_scaling.plt.Figure, "savefig",
+            lambda figure, filename, **kwargs: Path(filename).write_bytes(b"test figure"),
+        ):
             yield
 
     def test_custom_grid_is_valid_and_invalid_settings_fail_early(self):
@@ -365,6 +368,13 @@ class TScalingTests(unittest.TestCase):
                 def bun_result(data, k, rho, n_pad, rng, true_counts=None):
                     calls.append(data.shape[1])
                     if data.shape[1] == 4:
+                        figure = (
+                            run_directory(self.output, [2], [3, 4, 5], 6)
+                            / "L_inf" / "demo_n6_k2_synthetic_error_vs_T.png"
+                        )
+                        # The prior horizon must already have a real PNG
+                        # before this later horizon can fail.
+                        self.assertTrue(figure.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
                         if wrapped:
                             try:
                                 raise MemoryError("allocation failed")
@@ -382,7 +392,6 @@ class TScalingTests(unittest.TestCase):
 
                 expected = RuntimeError if wrapped else MemoryError
                 with (
-                    self.no_render(),
                     patch.object(t_scaling, "run_algorithm_2", side_effect=bun_result),
                     patch("builtins.print"),
                     self.assertRaisesRegex(expected, "allocation failed"),
@@ -425,7 +434,8 @@ class TScalingTests(unittest.TestCase):
         self.assertEqual(set(result.trials["mode"]), {"ours", "bun-raw", "bun-debiased"})
         self.assertTrue(np.isfinite(result.summary["mean_error"]).all())
         self.assertTrue(figures)
-        for figure in figures:
+        self.assertEqual(len(figures), 4)
+        for index, figure in enumerate(figures):
             self.assertEqual(len(figure.axes), 1)
             axis = figure.axes[0]
             self.assertEqual(axis.get_xscale(), "linear")
@@ -439,7 +449,7 @@ class TScalingTests(unittest.TestCase):
             self.assertFalse(any("successful" in text.get_text() for text in axis.texts))
             self.assertFalse(any("ci95" in column for column in result.summary))
             for line in axis.lines:
-                np.testing.assert_array_equal(line.get_xdata(), [3, 4])
+                np.testing.assert_array_equal(line.get_xdata(), [3, 4][:index // 2 + 1])
         self.assertTrue(list(self.output.rglob("*.png")))
         self.assertTrue(list(self.output.rglob("*.csv")))
         metadata = json.loads(

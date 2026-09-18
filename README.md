@@ -124,7 +124,8 @@ $|p/n^*-C/n|$. That is a valid but different estimand: it measures query
 accuracy after normalizing the padded synthetic data by its own released size
 $n^*$. Set `RAW_BASELINE_ESTIMAND = "paper-proportion"` to select it instead;
 only one raw estimand is plotted at a time, so the two are never presented as
-the same metric.
+the same metric. Pattern-error distributions and T-scaling always use count
+errors divided by the original $n$, independently of this setting.
 
 ### Categorical mechanisms
 
@@ -214,13 +215,13 @@ python -m pip install -r requirements.txt
 
 ## Quick start
 
-The default configuration uses the London smart-meter binary dataset. Download
+The default configuration uses the London smart-meter dataset. Download
 one or more CSV partition files as described under
-[London smart-meter data](#london-smart-meter-data), place them beside
-`config.py`, and validate the preprocessing:
+[London smart-meter data](#london-smart-meter-data), place them in
+`data/london_smartmeter/`, and validate the preprocessing:
 
 ```bash
-python london_smartmeter.py --data-dir .
+python london_smartmeter.py --data-dir data/london_smartmeter
 ```
 
 Then run the shared experiment pipeline:
@@ -295,7 +296,7 @@ $\ell=k$. The plotted value is
 $$
 E_k=\frac1R\sum_r\frac1D\sum_d
 \max_{k\le t\le T}\max_{s\in\mathcal X^k}
-|e_{r,d,t,s}|.
+\frac1n|e_{r,d,t,s}|.
 $$
 
 Here $\mathcal X=\{0,1\}$ for binary data and is the ordered alphabet for
@@ -327,45 +328,6 @@ points do not retain their large mechanism arrays while the next point runs.
 
 Long runs can be expensive, particularly for Algorithm 1 because the
 exponential mechanism enumerates feasible integer counts.
-
-### Running all datasets and experiment modes from Bash
-
-Edit `batch_config.py`, then run:
-
-```bash
-bash run_all.sh --dry-run  # Preview effective settings without loading data.
-bash run_all.sh
-```
-
-The batch defaults to all seven built-in dataset modes and all three experiment
-modes. Edit `DATASETS` and `EXPERIMENT_MODES` to choose the jobs. Each job starts
-in a fresh Python process using `config.py`; the launcher does not edit that file.
-`COMMON_OVERRIDES`, then `DATASET_OVERRIDES`, then `DATASET_MODE_OVERRIDES` apply
-in that order. The job's dataset and experiment mode override the single-run
-selection in `config.py`, including `RUN_T_SCALING`. Built-in jobs reset an
-inherited `DATASET_LOADER`; explicitly set it in the batch overrides for a custom
-adapter. Set `T_SCALING_OUTPUT_DIR` in the batch overrides to customize its usual
-dataset-specific location.
-
-SIPP's explicit batch defaults use `HORIZON=12`, `K=4`, and a T-scaling grid of
-`T=4,...,12` with `k=[1,2,4]`, because SIPP only has 12 months. Other datasets
-inherit the grids in `config.py`. Set the `matrix` and `categorical_matrix`
-input paths in `DATASET_OVERRIDES` to your users-by-time matrix files. Review
-per-dataset population sizes and categorical window lengths before launching;
-the batch does not automatically shrink invalid or oversized experiments.
-Preview prints settings only and does not verify source dimensions or memory use.
-
-Jobs run sequentially. Failures are recorded and the remaining jobs continue;
-the final exit status is nonzero if any job fails. Each invocation writes separate
-job logs and a checkpointed `summary.csv` under `outputs/batch_logs/<batch>/`.
-Figures, datasets, and result tables keep the existing dataset/parameter layout.
-Use `tail -f <printed-log-path>` to follow a running job, or press Ctrl+C to stop
-the batch. The launcher uses the active environment's `python`; it also works
-from another directory and accepts an explicit interpreter or batch config:
-
-```bash
-PYTHON=/path/to/venv/bin/python bash run_all.sh --config /path/to/batch_config.py
-```
 
 ### Sweeping the horizon
 
@@ -425,7 +387,7 @@ statistic is
 
 $$
 \operatorname{avg}_{\mathrm{trials}}
-\left[\max_{k\le t\le T}\max_{s,\,|s|=k}|e_{r,s}^{t}|\right].
+\left[\max_{k\le t\le T}\max_{s,\,|s|=k}\frac1n|e_{r,s}^{t}|\right].
 $$
 
 For each trial, this takes the largest normalized absolute error among all
@@ -451,6 +413,9 @@ horizon grid, and `n`; for example,
 before `T_scaling/`. `T_SCALING_OUTPUT_DIR` can override that base directory.
 Synthetic-data figures use `L_inf/`, and an enabled private-synopsis comparison
 uses `L_inf_private_synopsis/`. No empty plot-family directories are created.
+Each figure is saved after the first completed horizon and updated after every
+later horizon. It shows the completed horizon values, so a partial sweep also
+has images. Updates replace the PNG only after the new image has been written.
 
 The title is **Error across horizons**, followed by the aggregation formula
 above. The y-axis is **Normalized error**, and the footer gives the run's
@@ -591,13 +556,13 @@ described as an across-the-board SIPP improvement.
 
 Download the **SmartMeter Energy Consumption Data in London Households** from
 the [London Datastore dataset page](https://data.london.gov.uk/dataset/smartmeter-energy-consumption-data-in-london-households-vqm0d).
-Extract the archive and place the desired CSV partition files in the repository
-root, the same folder as `config.py`. With the default configuration, files
-such as `LCL-June2015v2_99.csv` are selected by:
+Extract the archive and place the desired CSV partition files in
+`data/london_smartmeter/` inside the repository. With the default configuration,
+files such as `LCL-June2015v2_99.csv` are selected by:
 
 ```python
 DATASET_MODE = "london_smartmeter_binary"
-LONDON_SMARTMETER_DATA_DIR = ROOT
+LONDON_SMARTMETER_DATA_DIR = ROOT / "data" / "london_smartmeter"
 LONDON_SMARTMETER_FILE_PATTERN = "LCL-June2015v2_*.csv"
 ```
 
@@ -672,7 +637,7 @@ whereas `K=16` would require more than four billion bins per time step.
 Run the preprocessing and validation pass independently with:
 
 ```bash
-python london_smartmeter.py --data-dir .
+python london_smartmeter.py --data-dir data/london_smartmeter
 ```
 
 This reads all matching files, builds the matrix in memory, and reports the
@@ -842,7 +807,7 @@ or to enable either capability.
 |---|---|
 | `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `london_smartmeter_categorical`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
 | `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` with domain metadata |
-| `LONDON_SMARTMETER_DATA_DIR` | Directory containing the London partition CSVs; matching is nonrecursive |
+| `LONDON_SMARTMETER_DATA_DIR` | Directory containing the London partition CSVs; defaults to `ROOT / "data" / "london_smartmeter"`; matching is nonrecursive |
 | `LONDON_SMARTMETER_FILE_PATTERN` | Filename or glob for the partition CSVs to combine, such as `LCL-June2015v2_*.csv` |
 | `LONDON_SMARTMETER_CALIBRATION_START` | First calibration day, inclusive |
 | `LONDON_SMARTMETER_CALIBRATION_END` | Last calibration day, inclusive |
@@ -874,7 +839,7 @@ or to enable either capability.
 | `MULTI_DATASET_MODE` | `False` uses one fixed dataset; `True` averages each trial over independent panels from a capable loader |
 | `N_DATASETS` | Number of panels averaged inside each trial when multi-dataset mode is enabled |
 | `PADDING_RULE` | `corrected`, `bun-original`, or `fixed`; used by the direct binary Bun baseline, the categorical Bun reduction at transformed $K=bk$, $H=bT$, and the experimental direct categorical extension over $d^K$ native cells |
-| `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric |
+| `RAW_BASELINE_ESTIMAND` | `normalized-count` for the shared denominator or `paper-proportion` for Bun et al.'s $p/n^*$ metric; pattern-error distributions and T-scaling always use the original-$n$ count error |
 | `private_synopsis_plot_options` | Ordered algorithms for binary private-synopsis figures: `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), `algorithm_1_ours`, and/or `our_private_synopsis` (Sparse private synopsis (ours)) |
 | `synthetic_dataset_plot_options` | Ordered algorithms for binary synthetic-dataset figures: `bun_et_al_padding_included`, `bun_et_al_debiased` (Bun fixed-window private synopsis (potentially negative)), and/or `algorithm_1_ours`; the padding-included estimator follows `RAW_BASELINE_ESTIMAND` |
 | `MAX_USERS` | Optional reproducible user subsample |
@@ -889,7 +854,7 @@ or to enable either capability.
 | `COMBINED_TIME_Y_SCALE` | Scale used only by the combined mean-curve figure: `linear` or `log` (default); log mode uses tight data-driven limits and decimal $1$-$2$-$5$ ticks |
 | `EVALUATE_PATTERN_ERROR_DISTRIBUTION` | Enable fixed-mode histograms of absolute per-pattern error |
 | `PATTERN_ERROR_DISTRIBUTION_ELL_VALUES` | Histogram lengths; `None` chooses distinct available lengths closest to $K/4$ and $K/2$, plus $K$; $\ell=1$ is used only when $K=1$. An explicit list creates one figure per length |
-| `PATTERN_ERROR_DISTRIBUTION_BINS` | Number of equal-width error intervals; defaults to 100 and requires an integer from 1 through 500. Edges and limits are selected separately for each $\ell$, shared by that length's comparisons, and rounded upward to a two-significant-digit upper bound |
+| `PATTERN_ERROR_DISTRIBUTION_BINS` | Positive number of equal-width error intervals; defaults to 100. Edges and limits are selected separately for each comparison and $\ell$, shared by the mechanisms in that figure, and rounded upward to a two-significant-digit upper bound |
 
 For binary runs, list order determines legend order. An empty list disables
 that figure family, but at least one of the two algorithm lists must be
@@ -950,10 +915,13 @@ Every figure footer reports the experiment's parameters, including the number
 of datasets averaged per trial when applicable. At the start of a valid fixed
 or k-sweep run, managed `error_*.png` files in that parameter run's four figure
 folders are removed, and folders that become empty are removed. This prevents
-obsolete plots when a comparison or query length is disabled. Other parameter
-runs, nonempty historical result folders, CSVs, and unrelated files are
-preserved. Dataset snapshots, when enabled by the loader, replace only the
-current run's `datasets/dataset_*.csv` files.
+obsolete plots when a comparison or query length is disabled. Managed CSV
+tables in the current run's `csv/` folder are also removed before computation,
+including when `SAVE_CSV_RESULTS = False`. A disabled metric or interrupted
+rerun therefore cannot leave an old table alongside the new results. Other
+parameter runs, historical result folders, and unrelated files (including
+custom CSVs) are preserved. Dataset snapshots, when enabled by the loader,
+replace only the current run's `datasets/dataset_*.csv` files.
 
 For binary runs, each error metric produces up to two comparison figures.
 In the filenames below, `<figure-folder>` is `L_inf_private_synopsis` or
@@ -991,24 +959,29 @@ to the `fixed_k` experiment:
 | `<figure-folder>/error_average_time_max_string_trial_violin_vs_string_length_<comparison>.png` | Violin plot of each trial's time-average after maximizing over strings |
 | `<figure-folder>/error_max_string_trial_violin_ell_<ell>_vs_time_<comparison>.png` | Across-trial violin of the worst-string error at every time for one selected string length |
 | `<figure-folder>/error_average_trials_max_string_combined_vs_time_<comparison>.png` | Across-trial mean curve for every mechanism-length combination in `COMBINED_TIME_VARIABILITY_ELL_VALUES` |
-| `<figure-folder>/error_pattern_distribution_ell_<ell>_<comparison>.png` | Mean true population count carried by length-$\ell$ patterns in each shared normalized-error interval |
+| `<figure-folder>/error_pattern_distribution_ell_<ell>_<comparison>.png` | Mean number of length-$\ell$ patterns in each shared interval of worst-time normalized error, averaged over trials and datasets |
 | `csv/error_by_length_trials.csv` | Per-trial statistics required by enabled length-based definitions |
 | `csv/error_by_length_summary.csv` | Combined data for enabled length-based figures |
 | `csv/error_trial_variability_summary.csv` | Mean, variance, standard deviation, and quantiles for both trial statistics by mechanism and length |
 | `csv/error_max_string_by_time_trials.csv` | Per-trial worst-string error at each time for all individual and combined-figure lengths |
-| `csv/error_pattern_distribution.csv` | Numeric interval edges, mean true counts, true-count fractions, and supporting distinct-pattern/release diagnostics for the pattern-error figures |
+| `csv/error_pattern_distribution.csv` | Numeric interval edges, mean pattern counts, observation totals, and explicit `time_aggregation=max` metadata |
 | `csv/mechanism_tracking.csv` | Per-dataset runtime, failures, whole-trial validity, padding, and operation counters |
 | `csv/privacy_summary.csv` | zCDP and converted $(\epsilon,\delta)$-DP parameters; categorical reduction rows include internal $bk$ and $bT$, while the direct extension records native categorical parameters |
 
-Let
+Following the paper, let the signed, unnormalized count error be
 
 $$
-e_{r,d,t,s}=\widehat f_{r,d,t,s}-f_{d,t,s}.
+e_{r,d,t,s}=C_{d,t,s}-p_{r,d,t,s}.
 $$
 
-The dataset index $d$ is omitted in single-dataset mode.
+Here $C$ is the true count and $p$ denotes the selected method's count
+estimate. For synthetic-data methods, $p$ is the released synthetic count;
+for the padding-subtracted synopsis, it is the debiased count estimate.
+The dataset index $d$ is omitted in single-dataset mode. Plot formulas show
+$|e|/n$ explicitly; their numeric inputs already include this division.
 
-The estimate $\widehat f$ depends on the reported mode:
+Equivalently, the normalized estimate $\widehat f=p/n$ depends on the
+reported mode as follows, writing $p^{\mathrm{pad}}$ for Bun's padded count:
 
 $$
 \widehat f_{r,d,t,s} =
@@ -1019,21 +992,28 @@ $$
   & \text{any categorical mechanism},\\
 \widetilde C_{r,d,t,s}/n,
   & \text{Sparse private synopsis (ours)},\\
-p_{r,d,t,s}/n,
+p^{\mathrm{pad}}_{r,d,t,s}/n,
   & \text{padding-included baseline},\\
-(p_{r,d,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
+(p^{\mathrm{pad}}_{r,d,t,s}-2^{k-\ell}n_{\mathrm{pad}})/n,
   & \text{Bun fixed-window private synopsis (potentially negative)}.
 \end{cases}
 $$
 
-Thus every curve in these figures uses the same original-population
+Under the default `RAW_BASELINE_ESTIMAND = "normalized-count"`, every curve
+in these figures uses the same original-population
 denominator. The categorical count ranges over the $d^\ell$ native categorical
 patterns in the released synthetic panel. Padding-included and
 padding-subtracted estimates need
 not be valid proportions, so their errors are not bounded by $1$. Selecting
 `RAW_BASELINE_ESTIMAND = "paper-proportion"` instead uses
-$p_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it compares two valid
-proportions.
+$p^{\mathrm{pad}}_{r,d,t,s}/n_{r,d}^*$ and is bounded by $1$, because it
+compares two valid proportions. For comparisons containing this optional
+estimator, plot formulas use a separate normalized residual $\delta$:
+$\delta=e/n$ for count estimators and
+$\delta=C/n-p^{\mathrm{pad}}/n^*$ for Bun's raw proportions, with $n^*$ the
+synthetic population. Replace $|e|/n$ by $|\delta|$ in the definitions below
+for those comparisons. Pattern-error distributions and T-scaling always
+retain the original-$n$ count-error definition.
 
 In the definitions below, let $\mathcal X=\{0,1\}$ for binary data and let
 $\mathcal X$ be the ordered size-$d$ alphabet for categorical data. Let $R$
@@ -1053,12 +1033,12 @@ For a fixed pattern length $\ell$, define the per-release $L_1$ error by
 
 $$
 L_{r,d,t,\ell}
-=\sum_{s\in\mathcal X^\ell}|e_{r,d,t,s}|.
+=\frac1n\sum_{s\in\mathcal X^\ell}|e_{r,d,t,s}|.
 $$
 
-Each coordinate error $e_{r,d,t,s}=\widehat f_{r,d,t,s}-f_{d,t,s}$ already
-uses the normalized, mode-specific estimates defined above. The $L_1$ value
-is therefore the sum of their absolute errors: it is not divided by the
+Each signed coordinate error $e=C-p$ is a count. The factor $1/n$ converts
+its absolute value to the normalized count error. The $L_1$ value is the sum
+of these normalized absolute errors: it is not divided by the
 number of patterns $|\mathcal X|^\ell$, and it is not multiplied by $1/2$.
 In particular, these figures report $L_1$ error rather than total-variation
 distance.
@@ -1131,7 +1111,7 @@ and violin plots retain those $R$ values:
 
    $$
    E_\ell=\frac1R\sum_r\frac1D\sum_d\max_{k\le t\le T}
-   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
+   \max_{s\in\mathcal X^{\ell}}\frac1n|e_{r,d,t,s}|.
    $$
 
    The summary curve averages these per-trial worst-case values, and its plot
@@ -1141,14 +1121,14 @@ and violin plots retain those $R$ values:
 
    $$
    M_{r,\ell}=\frac1D\sum_d\max_{k\le t\le T}
-   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|
+   \max_{s\in\mathcal X^{\ell}}\frac1n|e_{r,d,t,s}|
    $$
 
    and
 
    $$
    A_{r,\ell}=\frac1D\sum_d\frac1{T-k+1}\sum_{t=k}^{T}
-   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
+   \max_{s\in\mathcal X^{\ell}}\frac1n|e_{r,d,t,s}|.
    $$
 
    The single dataset or generated collection of $D$ datasets is fixed across
@@ -1186,7 +1166,7 @@ and violin plots retain those $R$ values:
 
    $$
    B_{r,t,\ell}=\frac1D\sum_d
-   \max_{s\in\mathcal X^{\ell}}|e_{r,d,t,s}|.
+   \max_{s\in\mathcal X^{\ell}}\frac1n|e_{r,d,t,s}|.
    $$
 
    The x-axis is $t$, and each violin is the across-trial distribution of
@@ -1234,51 +1214,62 @@ and violin plots retain those $R$ values:
 4. **Per-pattern error distribution**
 
    For every configured length and shared error interval $I_j$, the histogram
-   height for mechanism $m$ is the true count carried by the patterns whose
-   errors fall in that interval:
+   height counts each pattern once according to its maximum error over all
+   release times, then averages the counts over trials:
 
    $$
-   H_{m,\ell,j}=\frac{1}{R_mD(T-k+1)}
-   \sum_{r,d,t}\sum_{s\in\mathcal X^\ell}
-   C^t_{d,s}\,\mathbf 1\!\left\{
-   |e^t_{r,d,s}|\in I_j\right\}.
+   \operatorname{avg}_{\mathrm{trials}}
+   \left|\left\{s,\ |s|=\ell:\ \max_{k\le t\le T}\frac1n|e^t_{r,s}|\in I_j\right\}\right|.
    $$
 
-   Here $R_m$ is the number of successful trials retained for mechanism $m$.
-   The shorter phrase "Bin counts averaged over trials" is printed below each
-   figure; only successful trials are used. Thus the y-axis is in original-data
-   count units rather than proportions.
-   Every bin lies in $[0,n]$, and the heights sum to exactly $n$ for every
-   mechanism. Averaging per release prevents the scale from growing with
-   `N_TRIALS` or `HORIZON`. Patterns absent from the real data have
-   $C^t_{d,s}=0$ and therefore do not add y-axis mass; their distinct-pattern
-   frequencies remain available as supporting columns in the CSV. Every
-   length plot uses the same linear y-axis with limits $[0,n]$.
+   This expression appears above the plot. In multi-dataset mode it also
+   includes the dataset average and uses $e^t_{r,d,s}$. Only complete trials
+   are retained for each mechanism. Each length-$\ell$ pattern contributes
+   once per dataset/trial, including patterns absent from the real data and
+   patterns whose error is zero at every time. The maximum is computed for
+   each pattern before binning; the code does not maximize histogram heights.
+   Heights sum to $2^\ell$ for binary
+   data or $d^\ell$ for categorical data, and can be fractional because of
+   averaging. Their total does not grow with `N_TRIALS` or `HORIZON`, although
+   longer horizons can move patterns into larger-error intervals. The y-axis
+   says "Mean number of patterns $s$" and uses a linear scale with enough
+   space to show every bin.
 
-   The x-axis displays the exact error definition
+   The x-axis says "Worst-time normalized count error intervals $I_j$". Every mechanism's absolute count
+   error is divided by the original population $n$, including Bun's padded
+   output, even if `RAW_BASELINE_ESTIMAND = "paper-proportion"` is selected
+   for other plots. Errors are not clipped to $[0,1]$ or filtered by a
+   threshold. Each comparison and length uses 100 equal-width intervals by
+   default, shared by all mechanisms within that figure. All errors fit
+   within the displayed range, starting at zero and rounding the maximum
+   upward to two significant digits (for example, $438$ becomes $440$).
+   An all-zero distribution uses an upper endpoint of $1/n$ solely to give
+   the bins positive width. Automatic ticks avoid overlapping labels at
+   zero and one and use consistent numeric formatting. Intervals are closed
+   on the left and open on the right, except the final interval, which
+   includes its right endpoint.
 
-   $$
-   |e^t_{r,d,s}|=
-   |\widehat f^t_{r,d,s}-f^t_{d,s}|,
-   $$
+   The CSV records `time_aggregation=max`, `pattern_observations`,
+   `evaluated_dataset_trials`, and `mean_patterns_per_dataset`; the last is
+   the first divided by the second. `evaluated_releases` records how many
+   time steps were examined and is not the averaging denominator. Earlier
+   release-average CSVs cannot reconstruct this statistic because they lost
+   pattern identity across time. They must be recomputed from the releases
+   or by replaying the mechanism. Legacy true-count weighting columns are
+   omitted from this new schema. The plotting helper can replot archived
+   release-average CSVs only with an explicit `time_aggregation="mean"`;
+   those replots keep the old formula and labels.
 
-   with the dataset subscript omitted in single-dataset mode. Each configured
-   length gets its own 100 equal-width intervals by default. The mechanisms
-   and comparison figures for that same length share those edges and limits,
-   but different lengths can use different ranges. Every range starts at $0$,
-   extends to at least normalized error $1$, and explicitly labels both $0$
-   and $1$. Its upper endpoint is rounded upward to two significant digits
-   (for example, $438$ becomes $440$), producing cleaner interval boundaries;
-   other visible tick labels remain limited. `None` selects three
+   `None` selects three
    distinct representative lengths: the available lengths closest to $K/4$
    and $K/2$, followed by $K$. The default avoids $\ell=1$ unless $K=1$;
    fewer plots are emitted when there are not enough distinct non-unit
    lengths. They get separate figures because Bun padding is aggregated
-   differently at shorter lengths and its peak moves. With
-   `RAW_BASELINE_ESTIMAND = "normalized-count"`, the padding-included binary
-   Bun peak at $\ell=K$ is expected near $n_{\mathrm{pad}}/n$. The
-   `paper-proportion` estimand uses a different error definition and therefore
-   is not expected to show that same padding peak. The configured trial count
+   differently at shorter lengths and its peak moves. The padding-included
+   binary Bun peak is expected near $2^{K-\ell}n_{\mathrm{pad}}/n$. This can
+   place Bun's distribution far from ours; a full-range linear comparison
+   preserves that separation, even when it makes individual distributions
+   look narrow. The configured trial count
    is reported once in the figure footer rather than repeated in the legend.
 
 All binary comparisons use the common range $t=k,\ldots,T$, because the Bun et

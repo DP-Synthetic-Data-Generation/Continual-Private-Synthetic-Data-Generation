@@ -94,6 +94,8 @@ class TScalingPlotEdgeTests(unittest.TestCase):
         self.assertIn("datasets", title)
         self.assertIn("r,d,s", title)
         self.assertIn(r"\max_{s,\,|s|=k}", title)
+        self.assertIn(r"\frac{1}{n}|e_{r,d,s}^{t}|", title)
+        self.assertEqual(title.count(r"\frac{1}{n}"), 1)
         self.assertNotIn("successful", title)
         self.assertNotIn(r"\widehat", title)
         footer = " ".join(text.get_text() for text in axis.figure.texts)

@@ -34,7 +34,7 @@ SIPP_CHUNK_ROWS = 250_000
 # London smart-meter partition files. Matching CSV files are combined without
 # recursively scanning subdirectories, so this can select one partition or a
 # collection without changing the shared experiment pipeline.
-LONDON_SMARTMETER_DATA_DIR = ROOT
+LONDON_SMARTMETER_DATA_DIR = ROOT / "data" / "london_smartmeter"
 LONDON_SMARTMETER_FILE_PATTERN = "LCL-June2015v2_*.csv"
 LONDON_SMARTMETER_CALIBRATION_START = "2013-01-01"
 LONDON_SMARTMETER_CALIBRATION_END = "2013-01-31"
@@ -88,10 +88,10 @@ RUN_T_SCALING = True
 # N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
 # These are editable defaults; any nonempty unique positive integer lists are
 # supported, provided each k <= every T and the selected dataset is large enough.
-T_SCALING_T_VALUES = list(range(50, 550, 10))  # 50 values: 50, 60, ..., 540.
-T_SCALING_K_VALUES = [4, 8, 16]
-T_SCALING_N_VALUES = [2000, 20000]
-T_SCALING_N_TRIALS = 50
+T_SCALING_T_VALUES = list(range(50, 550, 50))  # 50, 100, ..., 500
+T_SCALING_K_VALUES = [2, 3]
+T_SCALING_N_VALUES = [946]
+T_SCALING_N_TRIALS = 5
 T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Uses DATASET_MODE and its existing source settings, privacy/padding settings,
 # random seed, and multi-dataset settings. Binary algorithm selections use the
@@ -106,14 +106,14 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # leading columns. Each London column is one half-hour, so HORIZON = 100 means
 # the first 100 evaluation half-hours. SIPP requires 1 <= HORIZON <= 12; None
 # uses the full translated horizon.
-HORIZON = 200
+HORIZON = 500
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 4
+K = 16
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -158,13 +158,18 @@ FIXED_PADDING_PER_BIN = None
 # This uses |released padded count - true count| / n, so every plotted
 # mechanism has the same original-population denominator. Bun et al.'s
 # paper instead studies |p/n* - C/n| for the raw synthetic-data proportions;
-# select "paper-proportion" below to evaluate that distinct estimand instead.
+# select "paper-proportion" below to evaluate that distinct estimand instead
+# in the other error plots. Pattern-error distributions always divide count
+# errors by the original n, as do T-scaling plots.
 RAW_BASELINE_ESTIMAND = "normalized-count"
 # Valid choices: "normalized-count" or "paper-proportion".
 
 # Each switch controls related error outputs over times t = K,...,T.
 # For a successful trial r, dataset d, time t, and length-ell string s, let
-#   e[r,d,t,s] = |estimated_count[r,d,t,s] - true_count[d,t,s]| / n.
+#   e[r,d,t,s] = true_count[d,t,s] - estimated_count[r,d,t,s],
+#   a[r,d,t,s] = |e[r,d,t,s]| / n.
+# Thus e is the paper's signed, unnormalized count error; plot equations
+# show 1/n explicitly, and a denotes the normalized absolute metric below.
 # estimated_count is the released count for Algorithm 1 or the sparse private
 # synopsis, the padded count for the raw baseline, or the padding-subtracted
 # count for the potentially negative baseline.
@@ -174,19 +179,19 @@ RAW_BASELINE_ESTIMAND = "normalized-count"
 # separately on every dataset, then averaged over d. A trial is kept only when
 # that mechanism succeeds on all N_DATASETS panels.
 # Let D be N_DATASETS in multi-dataset mode and 1 otherwise. For the
-# paper-proportion raw baseline only, e[r,d,t,s] is instead
+# paper-proportion raw baseline only, a[r,d,t,s] is instead
 #   |released_padded_count[r,d,t,s] / n_star - true_count[d,t,s] / n|.
 
 # E_ell = (1/R) sum_r (1/D) sum_d max_{K<=t<=T}
-#         max_{s in domain^ell} e[r,d,t,s].
+#         max_{s in domain^ell} a[r,d,t,s].
 EVALUATE_AVERAGE_TRIALS_REST_MAX = True
 
 # The strip and violin plots show the across-trial distributions of
 #   M[r,ell] = (1/D) sum_d max_{K<=t<=T}
-#              max_{s in domain^ell} e[r,d,t,s]
+#              max_{s in domain^ell} a[r,d,t,s]
 # and
 #   A[r,ell] = (1/(D*(T-K+1))) sum_d sum_{t=K}^T
-#              max_{s in domain^ell} e[r,d,t,s].
+#              max_{s in domain^ell} a[r,d,t,s].
 EVALUATE_TRIAL_VARIABILITY = True
 
 # Vertical scales for error figures. False uses the default linear axis. True
@@ -232,17 +237,23 @@ synthetic_dataset_plot_options = [
 EVALUATE_TIME_VARIABILITY = True
 TIME_VARIABILITY_ELL_VALUES = None
 
-# Plot the distribution of absolute per-pattern errors.  For each error
-# interval, the height is the mean true population count carried by patterns
-# in that interval per release, averaged over t=K,...,T, successful trials,
-# and datasets. Heights therefore sum to n. None chooses distinct available
+# Plot the distribution of absolute per-pattern count errors divided by the
+# original n for every mechanism, regardless of RAW_BASELINE_ESTIMAND.
+# First take max_{K<=t<=T} |e[r,d,t,s]|/n separately for every pattern s.
+# For each error interval, count patterns whose worst-time error lies in it,
+# then average over trials (and datasets in multi-dataset mode).
+# All patterns count equally, including
+# those absent from the data. Heights sum to 2**ell for binary data or d**ell
+# for a categorical alphabet of size d. None chooses distinct available
 # lengths near K/4 and K/2, plus K; ell=1 is used only when K=1. Provide a
 # list to create one separate figure for each requested ell.
 EVALUATE_PATTERN_ERROR_DISTRIBUTION = True
 PATTERN_ERROR_DISTRIBUTION_ELL_VALUES = None
-# Equal-width intervals and x-limits are chosen separately for each ell and
-# shared by its mechanisms/comparisons. Every x-axis includes both 0 and 1;
-# its upper limit is rounded upward to two significant digits (e.g. 438->440).
+# Positive number of equal-width intervals. Edges and linear x-limits cover
+# all errors and are shared by the mechanisms within each comparison figure.
+# The upper limit is rounded upward to two significant digits (e.g. 438->440);
+# an all-zero distribution uses a width of 1/n. Tick labels use automatic
+# spacing, without forcing a tick at error 1 or a minimum error range of 1.
 PATTERN_ERROR_DISTRIBUTION_BINS = 100
 
 # Two string lengths compared using across-trial mean curves on one time axis.

@@ -552,7 +552,7 @@ def t_scaling_error_formula(multi_dataset: bool) -> str:
         r"$\operatorname{avg}_{\mathrm{trials}}\left["
         + dataset_average
         + r"\max_{k\leq t\leq T}\max_{s,\,|s|=k}"
-        + rf"|e_{{{subscript}}}^{{t}}|\right]$"
+        + rf"\frac{{1}}{{n}}|e_{{{subscript}}}^{{t}}|\right]$"
     )
 
 
@@ -633,10 +633,16 @@ def _plot_pair(result, settings, output, dataset_mode, n, k, families, alphabet=
             )
             directory.mkdir(parents=True, exist_ok=True)
             destination = directory / f"{dataset_mode}_n{n}_k{k}_{family}_error_vs_T.png"
-            figure.savefig(
-                destination, dpi=getattr(settings, "FIGURE_DPI", 300),
-                bbox_inches="tight",
-            )
+            temporary = destination.with_suffix(".png.tmp")
+            try:
+                figure.savefig(
+                    temporary, format="png",
+                    dpi=getattr(settings, "FIGURE_DPI", 300),
+                    bbox_inches="tight",
+                )
+                temporary.replace(destination)
+            finally:
+                temporary.unlink(missing_ok=True)
             print(f"Saved {destination}", flush=True)
         finally:
             plt.close(figure)
@@ -677,8 +683,11 @@ def run_t_scaling_experiment(settings: object) -> TScalingResult:
                 pair_result = _assemble(pair_rows, pair_tracking, len(masters))
                 if getattr(settings, "SAVE_CSV_RESULTS", True):
                     _save_csv(pair_result, output, dataset_mode)
-            _plot_pair(
-                pair_result, settings, output, dataset_mode, n, k, families,
-                alphabet=alphabet,
-            )
+                # Save the completed prefix before starting another horizon.
+                # A long or interrupted sweep must still have usable figures,
+                # including when CSV output is disabled.
+                _plot_pair(
+                    pair_result, settings, output, dataset_mode, n, k, families,
+                    alphabet=alphabet,
+                )
     return _assemble(dataset_rows, tracking_rows, len(masters))

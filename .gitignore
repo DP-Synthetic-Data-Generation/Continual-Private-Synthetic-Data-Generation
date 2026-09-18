@@ -18,6 +18,9 @@ env/
 outputs/
 outputs_old/
 tmp/
+sanity_check/
+experiment_draft.tex
+experiment_review.md
 
 # Large local input data
 pu2021.csv
@@ -33,3 +36,4 @@ Thumbs.db
 # Logs and scratch files
 *.log
 *.tmp
+

@@ -1,0 +1,575 @@
+\section{Experiments}
+
+In this section, we compare our algorithms with the fixed window synthetic
+data mechanism of \cite{bun2024continual}. We use artificial and real world
+longitudinal datasets with binary and categorical alphabets. We measure
+normalized $\ell_\infty$ and $\ell_1$ errors across pattern lengths, release
+times, and horizons.
+
+\subsection{Mechanisms}
+
+\paragraph{Binary data mechanisms.}
+On binary datasets, we compare Algorithm \ref{alg:continual} with the fixed
+window mechanism of \cite{bun2024continual}. Algorithm \ref{alg:continual}
+generates a synthetic update at every time step. It maintains $n$ synthetic
+users and consistent counts for pattern lengths
+$1\le\ell\le\min(k,t)$.
+
+The fixed window mechanism of \cite{bun2024continual} adds independent
+discrete Gaussian noise and
+nonnegative padding to the histogram of length-$k$ patterns. It uses
+randomized rounding to connect consecutive releases. Its first release
+is at time $t=k$. For a shorter pattern $s$, we obtain its count by summing
+the counts of length-$k$ patterns with suffix $s$:
+\[
+p_s^t=\sum_{u\in\{0,1\}^{k-|s|}}p_{us}^t.
+\]
+We evaluate the released synthetic dataset with padding included. Its
+population size can therefore exceed $n$.
+
+\paragraph{Categorical data mechanisms.}
+Let $\Sigma$ be an alphabet of size $\alphabetsize>2$, and let
+$\codebits=\lceil\log_2\alphabetsize\rceil$. We compare three mechanisms.
+
+First, Algorithm \ref{alg:categorical} encodes each category as $\codebits$
+bits and runs one instance of Algorithm \ref{alg:continual} with binary
+window length $\codebits k$, binary horizon $\codebits T$, and privacy
+budget $\rho$. After the $\codebits$ binary time steps corresponding to
+one categorical time step, it decodes the synthetic bits and releases
+the categorical update. These binary time steps belong to one run with
+total budget $\rho$.
+
+Second, we apply the same reduction with the binary fixed window mechanism
+of \cite{bun2024continual} as the subroutine. Its binary window length,
+horizon, and privacy budget are also $\codebits k$, $\codebits T$, and
+$\rho$. We decode the synthetic rows using the mapping in
+\Cref{sec:categorical}.
+
+Third, we implement a direct categorical extension of the fixed window
+mechanism of \cite{bun2024continual}. At each release $t=k,\ldots,T$, it forms
+\[
+q_s^t=C_s^t+n_{\mathrm{pad}}+Z_s^t,
+\qquad
+Z_s^t\sim\mathcal N_{\mathbb Z}
+\left(0,\frac{T-k+1}{\rho}\right),
+\qquad s\in\Sigma^k,
+\]
+with independent noise variables. At $t=k$, it constructs the initial
+synthetic rows from these counts. At each later time, it adjusts the counts
+within each group of patterns with a common length-$(k-1)$ prefix. A common
+correction followed by balanced randomized rounding ensures that
+\[
+\sum_{a\in\Sigma}p_{ua}^t
+=\sum_{a\in\Sigma}p_{au}^{t-1}
+\qquad\text{for every }u\in\Sigma^{k-1}.
+\]
+It then assigns the new categories to synthetic rows with the required
+overlap. For $s\in\Sigma^\ell$ with $\ell<k$, we use
+\[
+p_s^t=\sum_{u\in\Sigma^{k-\ell}}p_{us}^t.
+\]
+All categorical errors are evaluated on the categorical output datasets.
+
+\paragraph{Privacy and padding parameters.}
+We use $\rho=0.05$ and $\beta=0.05$. Privacy is measured under the user
+neighborhood relation in the preliminaries. A histogram has squared
+$\ell_2$-sensitivity $2$ under this replace-one relation. For our
+implementation of the binary fixed window mechanism of
+\cite{bun2024continual}, with window length $K$ and horizon $H$, we
+therefore use discrete Gaussian parameter $(H-K+1)/\rho$. Each of the
+$H-K+1$ noisy histograms uses budget $\rho/(H-K+1)$. We use the following
+modified padding rule in this implementation:
+\[
+n_{\mathrm{pad}}^{\mathrm{bin}}(K,H)
+=\left\lceil
+2\sqrt{\left(\frac{2H}{\rho}+9\right)
+\left(K+\ln H+\ln\frac4\beta\right)}
+\right\rceil
+\]
+per length-$K$ pattern. Thus, the binary experiment uses $(K,H)=(k,T)$,
+and the categorical reduction uses $(K,H)=(\codebits k,\codebits T)$.
+For our direct categorical extension of the mechanism of
+\cite{bun2024continual}, we use
+\[
+n_{\mathrm{pad}}^{\mathrm{cat}}(k,T)
+=\left\lceil
+2\sqrt{\left(\frac{2T}{\rho}+9\right)
+\left(k\ln\alphabetsize+\ln T+\ln\frac4\beta\right)}
+\right\rceil.
+\]
+The latter is an experimental extension of the binary padding rule;
+we do not claim a failure bound for this categorical rule.
+
+\subsection{Datasets}
+
+For each dataset, one row represents one user or household. We generate
+each artificial dataset once and keep it fixed across mechanism trials.
+The real world datasets are also fixed across trials.
+
+\subsubsection{Artificial datasets}
+
+\paragraph{Binary data.}
+We generate independent user trajectories with
+\begin{align*}
+\Pr[x_i^1=1]&=\frac12,\\
+\Pr[x_i^t=1\mid x_i^{t-1}=0]
+&=\Pr[x_i^t=1\mid x_i^{t-1}=1]=\frac12.
+\end{align*}
+Thus, the entries are independent Bernoulli$(1/2)$ variables. The fixed
+horizon experiment uses $n=10{,}000$, $T=500$, and $k=16$.
+
+\paragraph{Categorical data.}
+We generate independent user trajectories over
+$\Sigma=\{0,\ldots,\alphabetsize-1\}$ with $\alphabetsize=4$. For
+$a,b\in\Sigma$, the initial and transition probabilities are
+\begin{align*}
+\Pr[x_i^1=a]&=\frac1{\alphabetsize},\\
+\Pr[x_i^t=b\mid x_i^{t-1}=a]
+&=\begin{cases}
+0.9,&b=a,\\
+0.1/(\alphabetsize-1),&b\ne a.
+\end{cases}
+\end{align*}
+The fixed horizon experiment uses $n=2{,}000$, $T=500$, and $k=4$.
+
+\subsubsection{Real world datasets}
+
+\paragraph{Survey of Income and Program Participation.}
+We use the 2021 Survey of Income and Program Participation (SIPP) release.
+\nb{todo: cite the dataset}
+Its reference period is January--December 2020. We select one household
+reference person's monthly series per household and use the household
+income-to-poverty ratio, \texttt{THINCPOVT2}. For month $t$, define
+\[
+x_i^t=\mathbbm{1}\{
+\text{household $i$'s income-to-poverty ratio in month $t$}<1
+\}.
+\]
+Thus, $x_i^t=1$ indicates that the household's monthly income is below
+its poverty threshold. We treat negative missing-value codes as missing
+and remove households without valid observations in all selected months.
+The resulting dataset has $n=24{,}038$ households. We use $T=12$ and
+$k=4$. The counting statistics give each household weight one.
+
+\paragraph{SmartMeter Energy Consumption Data in London Households.}
+We use half-hour electricity consumption readings from the Low Carbon
+London project. \nb{todo: cite the dataset}
+We combine the available CSV partitions numbered 94--99 and retain
+households on the standard tariff. Each time step represents one
+half-hour.
+
+We use January 1--31, 2013, for calibration. The evaluation data consist
+of the first $T=500$ half-hour intervals beginning on February 1, 2013,
+covering $250$ hours. We retain households with complete finite readings
+in all $1{,}488$ calibration intervals and all $500$ selected evaluation
+intervals. Identical duplicate readings are collapsed. Missing, invalid,
+or conflicting required readings cause a household to be excluded.
+
+Let $y_i^t$ denote household $i$'s consumption during evaluation interval
+$t$, and let $Q_i(u)$ denote the empirical $u$-quantile of its calibration
+readings. Quantiles are computed separately for each household, using
+linear interpolation between ordered observations.
+
+For the binary version, define
+\[
+x_i^t=\mathbbm{1}\{y_i^t>Q_i(1/2)\}.
+\]
+The resulting dataset has $n=155$ households. We use $k=16$, which
+corresponds to an eight-hour window.
+
+For the categorical version, set $\alphabetsize=4$ and define
+\[
+x_i^t=\sum_{j=1}^{\alphabetsize-1}
+\mathbbm{1}\{y_i^t>Q_i(j/\alphabetsize)\}.
+\]
+An observation equal to a threshold is assigned to the lower category.
+We use $k=4$, corresponding to a two-hour window. The input files and
+household selection rule are the same as in the binary version, giving
+$n=155$ households.
+
+\subsection{Evaluation Metrics}
+
+We run each mechanism for $50$ trials on each fixed dataset, using
+independent mechanism randomness. For a mechanism $\mathcal M$ and trial
+$r$, we add the subscripts $\mathcal M,r$ to the counting statistics and
+errors from the preliminaries. In particular,
+\[
+e_{\mathcal M,r,s}^t=C_s^t-p_{\mathcal M,r,s}^t.
+\]
+This is the signed count error from the preliminaries. When the mechanism
+is clear from the context, we write $e_{r,s}^t$. For a mechanism that
+returns more than $n$ synthetic users, $p_{r,s}^t$ counts matches among
+all of its synthetic users.
+
+We normalize every error measure by the original population size $n$.
+For each release time $t$ and pattern length $\ell$, define
+\begin{align*}
+E_{r,\infty}^t(\ell)
+&:=\frac1n\max_{s,\,|s|=\ell}|e_{r,s}^t|,\\
+E_{r,1}^t(\ell)
+&:=\frac1n\sum_{s,\,|s|=\ell}|e_{r,s}^t|.
+\end{align*}
+Patterns range over $\{0,1\}^{\ell}$ for binary data and $\Sigma^\ell$
+for categorical data. The $\ell_1$ error sums absolute errors over all
+patterns; it is not divided by the number of patterns.
+
+The counts released by the mechanism of \cite{bun2024continual} and its
+categorical variants include padding. Their errors can therefore exceed
+one after normalization by $n$. This measures count error relative to
+the original population. It differs from the comparison of synthetic
+and true proportions in \cite{bun2024continual},
+$|p_{r,s}^t/n_r^*-C_s^t/n|$, where $n_r^*$ is the released synthetic
+population size.
+
+All comparisons use $t=k,\ldots,T$. We evaluate each dataset separately.
+For each mechanism, averages include the trials in which it returns
+an output. Our implementations of the fixed window mechanism of
+\cite{bun2024continual} and its categorical variants stop a trial if a
+released count would be negative, or if the initial synthetic population
+is nonpositive. At later releases $t>k$, a negative noisy count before
+reconciliation need not cause failure. We exclude trials that do not return an output;
+we do not exclude a trial for having large error. All computed errors
+are retained, including values above one.
+
+\paragraph{Error across pattern lengths.}
+For each $\ell=1,\ldots,k$, we plot
+\begin{align*}
+\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}E_{r,\infty}^t(\ell)\right]
+&=\frac1n\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}\max_{s,\,|s|=\ell}|e_{r,s}^t|\right],\\
+\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}E_{r,1}^t(\ell)\right]
+&=\frac1n\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}\sum_{s,\,|s|=\ell}|e_{r,s}^t|\right].
+\end{align*}
+The horizontal axis is $\ell$. We take the maximum over release times
+within each trial before averaging over trials. The two norms are shown
+in separate figures.
+
+\paragraph{Error across release times.}
+For each fixed $\ell\in\{k/2,k\}$, we plot
+\begin{align*}
+\operatorname{avg}_{\mathrm{trials}}E_{r,\infty}^t(\ell)
+&=\frac1n\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{s,\,|s|=\ell}|e_{r,s}^t|\right],\\
+\operatorname{avg}_{\mathrm{trials}}E_{r,1}^t(\ell)
+&=\frac1n\operatorname{avg}_{\mathrm{trials}}
+\left[\sum_{s,\,|s|=\ell}|e_{r,s}^t|\right].
+\end{align*}
+The horizontal axis is $t$. Each norm has a separate figure, with curves
+for both lengths. We use $\ell\in\{8,16\}$ when $k=16$ and
+$\ell\in\{2,4\}$ when $k=4$. These plots average over trials at each
+release time, without averaging over time.
+
+\subsection{Dependence on the Horizon}
+
+To study how error changes with $T$, we compare Algorithm
+\ref{alg:continual} with the fixed window mechanism of
+\cite{bun2024continual}. We use artificial binary data with the same
+distribution as above and the parameter grids
+\[
+T\in\{50+10j:j=0,\ldots,49\},
+\qquad k\in\{4,8,16\},
+\qquad n\in\{2{,}000,20{,}000\}.
+\]
+These population sizes belong to the horizon experiment; the fixed
+horizon artificial binary experiment uses $n=10{,}000$. We use $50$
+trials for each configuration, with $\rho=\beta=0.05$.
+
+We generate a binary dataset with $20{,}000$ users and $540$ time steps
+and apply one random permutation to its rows. For each $(n,T)$, we use
+the first $n$ rows and the first $T$ columns. This keeps the input
+prefixes fixed across window lengths and mechanism trials.
+
+For every $(n,k,T)$, we run each mechanism anew with horizon $T$ and
+total privacy budget $\rho$. Noise, exponential-mechanism parameters,
+and padding are calibrated to that horizon. In particular, the release
+at a smaller horizon is not obtained by truncating a private run
+calibrated to $T=540$.
+
+We evaluate patterns of length $\ell=k$. For each horizon, the
+$\ell_\infty$ statistic is
+\[
+\frac1n\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}\max_{s,\,|s|=k}|e_{r,s}^t|\right].
+\]
+The corresponding $\ell_1$ statistic is
+\[
+\frac1n\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}\sum_{s,\,|s|=k}|e_{r,s}^t|\right].
+\]
+Here $e_{r,s}^t$ is evaluated in the run with the displayed horizon $T$.
+We use a linear horizontal axis for $T$ and separate figures for each
+$(n,k)$ and each norm. These statistics measure horizon dependence;
+the release-time plots instead keep the horizon and its privacy
+calibration fixed.
+
+% Implementation note: the horizon runner currently saves only the
+% ell_infinity statistic. Retain and save its ell_1 statistic before
+% producing the corresponding figures. The protocol above specifies
+% the intended experiment; the completed measurements are listed below.
+
+\subsection{Results}
+
+% Draft status: the SIPP and binary London statements below use completed
+% runs at the stated settings. The qualitative artificial and categorical
+% comparisons use outputs_old, as agreed with the author. Keep the
+% distinction in the next paragraph until the T=500 results are checked.
+The SIPP and binary London comparisons use the completed runs at the
+settings above. For the artificial datasets and categorical London
+data, earlier runs with $T=200$ provide the qualitative comparisons
+expected in the $T=500$ experiments. The earlier categorical London
+run contains $n=162$ households. We distinguish these comparisons from
+the completed runs below.
+
+\paragraph{Effect of the synthetic population size.}
+The mechanism of \cite{bun2024continual} and its categorical variants
+retain padding in the released dataset. At every release time and
+pattern length, their counts satisfy
+\[
+\sum_{s,\,|s|=\ell}C_s^t=n,
+\qquad
+\sum_{s,\,|s|=\ell}p_{r,s}^t=n_r^*.
+\]
+Consequently,
+\[
+E_{r,1}^t(\ell)
+=\frac1n\sum_{s,\,|s|=\ell}|C_s^t-p_{r,s}^t|
+\ge\frac{|n-n_r^*|}{n}.
+\]
+This lower bound applies to every pattern length and release time.
+For Algorithm \ref{alg:continual} and Algorithm \ref{alg:categorical},
+both count vectors sum to $n$, so
+\[
+0\le E_{r,\infty}^t(\ell)\le1,
+\qquad
+0\le E_{r,1}^t(\ell)\le2.
+\]
+These inequalities follow from the output population sizes; they are
+not thresholds applied during evaluation. The comparisons below concern
+the count errors defined above, including the effect of padding for the
+mechanism of \cite{bun2024continual}.
+
+\paragraph{Binary error across pattern lengths.}
+Figures \ref{fig:experiments-length-infinity} and
+\ref{fig:experiments-length-one} compare the mean across trials of the
+maximum error over release times. On SIPP, Algorithm
+\ref{alg:continual} has smaller $\ell_\infty$ error than the fixed window
+mechanism of \cite{bun2024continual} at lengths $1,2,3$. At $\ell=2$,
+the errors are $0.00975$ and $0.02650$, respectively. At $\ell=k=4$,
+the ordering changes: the errors are $0.00958$ and $0.00753$.
+For the $\ell_1$ norm, Algorithm \ref{alg:continual} has smaller error
+at all four lengths. Thus, a smaller maximum error for one pattern does
+not imply a smaller sum of errors over all patterns.
+
+On binary London data, Algorithm \ref{alg:continual} has smaller error
+than the fixed window mechanism of \cite{bun2024continual} at every
+evaluated length, under both norms. At $\ell=k=16$, their
+$\ell_\infty$ errors are $0.35574$ and $12.89510$, respectively.
+The fixed window mechanism of \cite{bun2024continual} uses padding
+$1{,}460$ per length-$16$ pattern. Aggregating to a pattern of length
+$\ell$ includes a padding contribution of
+$2^{16-\ell}\cdot1{,}460$. This explains the large scale of the
+short-pattern count errors relative to $n=155$.
+
+The earlier artificial binary experiment has the same ordering as
+binary London: Algorithm \ref{alg:continual} has smaller error than
+the fixed window mechanism of \cite{bun2024continual} at every evaluated
+length, for both norms. Across these binary experiments, the
+$\ell_1$ error of Algorithm \ref{alg:continual} increases with pattern
+length, even where its $\ell_\infty$ error decreases. This behavior
+is consistent with suffix aggregation. At each fixed release time,
+for either alphabet,
+\[
+e_{r,s}^t=\sum_{a\in\Sigma}e_{r,as}^t,
+\qquad
+\sum_{s,\,|s|=\ell}|e_{r,s}^t|
+\le\sum_{v,\,|v|=\ell+1}|e_{r,v}^t|.
+\]
+Here $\Sigma=\{0,1\}$ in the binary case and $\ell<k$. Summing shorter
+patterns can cancel signed errors; the maximum absolute error of one
+pattern has no corresponding monotonicity requirement.
+
+\paragraph{Categorical error across pattern lengths.}
+In the earlier artificial categorical and categorical London runs,
+Algorithm \ref{alg:categorical} has the smallest error under both
+norms, at every evaluated length. Our direct categorical extension of
+the mechanism of \cite{bun2024continual} has smaller error than the
+binary reduction using the mechanism of \cite{bun2024continual}.
+This ordering also appears at each release time for the two evaluated
+lengths, $\ell=2$ and $\ell=4$.
+
+The two categorical versions of the mechanism of
+\cite{bun2024continual} use different internal horizons and padding.
+For $\alphabetsize=4$, both use $4^k=2^{2k}$ full-length patterns,
+but the direct extension uses horizon $T$, whereas the binary reduction
+uses horizon $2T$. Their noise parameters are
+$(T-k+1)/\rho$ and $(2T-2k+1)/\rho$, respectively. With the padding
+rules above, the direct extension also uses less padding per bin.
+These differences help explain its smaller count error in these runs;
+they do not establish an ordering for every dataset or parameter choice.
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox[c][3cm][c]{0.9\linewidth}{\centering
+Image placeholder: $\ell_\infty$ error across pattern lengths,
+with each dataset shown separately.}}
+\caption{Normalized $\ell_\infty$ error across pattern lengths.
+For each $\ell$, we plot
+$\operatorname{avg}_{\mathrm{trials}}[\max_{k\le t\le T}
+E_{r,\infty}^t(\ell)]$.
+Counts for the mechanism of \cite{bun2024continual} and its categorical
+variants include padding. Each dataset uses the parameters stated above.}
+\label{fig:experiments-length-infinity}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox[c][3cm][c]{0.9\linewidth}{\centering
+Image placeholder: $\ell_1$ error across pattern lengths,
+with each dataset shown separately.}}
+\caption{Normalized $\ell_1$ error across pattern lengths.
+For each $\ell$, we plot
+$\operatorname{avg}_{\mathrm{trials}}[\max_{k\le t\le T}
+E_{r,1}^t(\ell)]$.
+The error is summed over patterns and divided by the original population
+size $n$. Counts for the mechanism of \cite{bun2024continual} and its
+categorical variants include padding.}
+\label{fig:experiments-length-one}
+\end{figure}
+
+\paragraph{Error across release times.}
+Figures \ref{fig:experiments-time-infinity} and
+\ref{fig:experiments-time-one} compare the mean error at each release
+time. On SIPP, Algorithm \ref{alg:continual} has smaller mean error
+than the fixed window mechanism of \cite{bun2024continual} at every
+release time for $\ell=2$ and $\ell=4$, under both norms.
+For $\ell=4$, its mean $\ell_\infty$ error at each time lies between
+$0.00565$ and $0.00651$, while the corresponding values for the
+mechanism of \cite{bun2024continual} lie between $0.00703$ and $0.00715$.
+This differs from the ordering of the worst-time errors at $\ell=4$.
+There is no contradiction, since
+\[
+\max_{k\le t\le T}\operatorname{avg}_{\mathrm{trials}}
+E_{r,\infty}^t(\ell)
+\le
+\operatorname{avg}_{\mathrm{trials}}
+\left[\max_{k\le t\le T}E_{r,\infty}^t(\ell)\right].
+\]
+The largest error in each trial need not occur at the same release time.
+
+On binary London data and in the earlier artificial binary run,
+Algorithm \ref{alg:continual} has smaller mean error than the fixed
+window mechanism of \cite{bun2024continual} throughout the evaluated
+release times for $\ell=8$ and $\ell=16$, under both norms. The
+earlier categorical runs retain the ordering described above at each
+release time. The $\ell_1$ curves for the padded mechanisms of
+\cite{bun2024continual} vary little over time. Their constant synthetic
+population sizes give the same population-based lower bound at every
+release. In binary London, the $\ell_1$ error of Algorithm
+\ref{alg:continual} at $\ell=16$ is close to its upper bound of two.
+Its smaller error relative to the padded comparison therefore does
+not imply a small absolute $\ell_1$ error.
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox[c][3cm][c]{0.9\linewidth}{\centering
+Image placeholder: $\ell_\infty$ error across release times,
+with curves for $\ell=k/2$ and $\ell=k$ for each dataset.}}
+\caption{Normalized $\ell_\infty$ error across release times.
+At each $t=k,\ldots,T$, we plot
+$\operatorname{avg}_{\mathrm{trials}}E_{r,\infty}^t(\ell)$ for
+$\ell\in\{k/2,k\}$. The horizon and privacy calibration remain fixed.
+Counts for the mechanism of \cite{bun2024continual} and its categorical
+variants include padding.}
+\label{fig:experiments-time-infinity}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox[c][3cm][c]{0.9\linewidth}{\centering
+Image placeholder: $\ell_1$ error across release times,
+with curves for $\ell=k/2$ and $\ell=k$ for each dataset.}}
+\caption{Normalized $\ell_1$ error across release times.
+At each $t=k,\ldots,T$, we plot
+$\operatorname{avg}_{\mathrm{trials}}E_{r,1}^t(\ell)$ for
+$\ell\in\{k/2,k\}$. We sum absolute count errors over patterns and divide
+by the original population size $n$. Counts for the mechanism of
+\cite{bun2024continual} and its categorical variants include padding.}
+\label{fig:experiments-time-one}
+\end{figure}
+
+\paragraph{Error across horizons.}
+Figure \ref{fig:experiments-horizon-infinity} compares the
+$\ell_\infty$ error at $\ell=k$ as the horizon changes. The completed
+sweeps at $n=2{,}000$ cover all $50$ horizons for $k=4$ and $k=8$.
+For $k=4$, the error of Algorithm \ref{alg:continual} increases from
+$0.26739$ at $T=50$ to $0.62635$ at $T=540$. The corresponding values
+for the mechanism of \cite{bun2024continual} are $0.20402$ and $0.75144$.
+The mechanism of \cite{bun2024continual} has smaller error at all
+sampled horizons through $T=190$; Algorithm \ref{alg:continual} has
+smaller error at all sampled horizons from $T=200$ onward.
+
+For $k=8$, Algorithm \ref{alg:continual} has smaller error than the
+mechanism of \cite{bun2024continual} at every sampled horizon.
+Its error increases from $0.19401$ to $0.43108$ between $T=50$ and
+$T=540$, while the corresponding error of the mechanism of
+\cite{bun2024continual} increases from $0.23756$ to $0.86603$.
+The completed $k=16$ runs cover $T=50,60,70,80,90$ and have the same
+ordering. They do not yet cover the full horizon range.
+
+The corresponding $\ell_1$ comparison in
+Figure \ref{fig:experiments-horizon-one} measures the total error over
+all length-$k$ patterns. Although these curves still require saved
+$\ell_1$ measurements, the recorded population sizes already determine
+their ordering at the completed configurations. For every recorded
+trial at $n=2{,}000$, the mechanism of \cite{bun2024continual} has
+$n_r^*/n\ge3.386$. Hence its normalized $\ell_1$ error is at least
+$2.386$ at every release, whereas Algorithm \ref{alg:continual} has
+error at most two. This deduction gives the $\ell_1$ ordering without
+determining the values or shapes of the curves. In particular, at
+$k=4$ and the shorter sampled horizons, the mechanism of
+\cite{bun2024continual} has smaller $\ell_\infty$ error but larger
+$\ell_1$ error.
+
+The completed sweeps show increasing error with the horizon. They do
+not establish a growth rate proportional to $\sqrt T$: an upper bound
+with this dependence need not describe the observed error at every
+horizon. The comparison with $n=20{,}000$ also requires the remaining
+runs. Since the plotted errors include a factor $1/n$, a decrease in
+normalized error with $n$ would not by itself identify a $\log n$
+dependence in the unnormalized error bound. For that comparison, the
+count error is recovered by multiplying each plotted value by its
+population size. Two population sizes provide a comparison of scale,
+but do not establish a logarithmic growth law.
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox[c][3cm][c]{0.9\linewidth}{\centering
+Image placeholder: $\ell_\infty$ error across horizons,
+with separate plots for each $(n,k)$.}}
+\caption{Normalized $\ell_\infty$ error across horizons.
+At each $T$, we plot
+$n^{-1}\operatorname{avg}_{\mathrm{trials}}
+[\max_{k\le t\le T}\max_{s,\,|s|=k}|e_{r,s}^t|]$.
+Each horizon uses a new run calibrated to that $T$ with
+$\rho=\beta=0.05$ and $50$ trials. The horizontal axis is linear.
+Counts for the mechanism of \cite{bun2024continual} include padding.}
+\label{fig:experiments-horizon-infinity}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox[c][3cm][c]{0.9\linewidth}{\centering
+Image placeholder: $\ell_1$ error across horizons,
+with separate plots for each $(n,k)$.}}
+\caption{Normalized $\ell_1$ error across horizons.
+At each $T$, we plot
+$n^{-1}\operatorname{avg}_{\mathrm{trials}}
+[\max_{k\le t\le T}\sum_{s,\,|s|=k}|e_{r,s}^t|]$.
+The parameter grid and trial averaging are the same as in
+Figure \ref{fig:experiments-horizon-infinity}.
+Counts for the mechanism of \cite{bun2024continual} include padding.}
+\label{fig:experiments-horizon-one}
+\end{figure}

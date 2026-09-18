@@ -182,6 +182,20 @@ class SippPreprocessingTests(unittest.TestCase):
 
         np.testing.assert_array_equal(matrix, expected)
 
+    def test_binary_csv_preserves_a_single_time_column(self) -> None:
+        path = self._fixture_path("test_binary_single_column.csv")
+        for header in (0, "time_1"):
+            for values in ([0], [1], [0, 1, 0]):
+                with self.subTest(header=header, values=values):
+                    expected = np.array(values, dtype=np.uint8)[:, None]
+                    pd.DataFrame(expected, columns=[header]).to_csv(
+                        path, index=False
+                    )
+
+                    matrix = load_binary_matrix(path)
+
+                    np.testing.assert_array_equal(matrix, expected)
+
     def test_matrix_mode_rejects_nonbinary_source_data(self) -> None:
         path = self._fixture_path("test_raw_sipp_in_matrix_mode.csv")
         pd.DataFrame(
@@ -292,6 +306,20 @@ class CategoricalDataLoaderTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "missing value"):
             load_categorical_matrix(path)
+
+    def test_categorical_csv_preserves_a_single_time_column(self) -> None:
+        path = self._fixture_path("test_categorical_single_column.csv")
+        for header in (0, "time_1"):
+            for values in (["red"], ["NA", "001", "red,blue"]):
+                with self.subTest(header=header, values=values):
+                    expected = np.array(values, dtype=object)[:, None]
+                    pd.DataFrame(expected, columns=[header]).to_csv(
+                        path, index=False
+                    )
+
+                    matrix = load_categorical_matrix(path)
+
+                    np.testing.assert_array_equal(matrix, expected)
 
     def test_alphabet_validation_is_ordered_and_strict(self) -> None:
         self.assertEqual(
@@ -603,6 +631,16 @@ class DatasetLoaderInterfaceTests(unittest.TestCase):
         self.assertEqual(data.shape, (12, 5))
         self.assertEqual(
             resolve_categorical_alphabet(loader, [data]),
+            (0, 1, 2, 3),
+        )
+
+        # A single observed value must not shrink the demo's configured domain.
+        single_value = load_with_dataset_loader(
+            loader, seed=42, horizon=1, max_users=1
+        )
+        self.assertEqual(single_value.shape, (1, 1))
+        self.assertEqual(
+            resolve_categorical_alphabet(loader, [single_value]),
             (0, 1, 2, 3),
         )
 

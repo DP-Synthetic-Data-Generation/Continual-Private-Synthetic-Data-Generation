@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_CEILING
 from numbers import Integral, Real
 from pathlib import Path
@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.ticker import MaxNLocator, ScalarFormatter
 
 import config
 from algorithms import (
@@ -90,7 +91,6 @@ ERROR_PLOT_TITLE_PAD = 16
 # especially once t has three or more digits.  Twenty keeps them readable.
 MAX_TIME_X_TICKS = 20
 MAX_COMBINED_TIME_X_TICKS = 10
-MAX_PATTERN_ERROR_X_TICKS = 10
 RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
     "paper-proportion": "bun-raw-proportion",
@@ -370,57 +370,59 @@ DATASET_AVERAGE_FORMULA = (
 ERROR_FORMULA_SUBSCRIPT = (
     "r,d,s" if config.MULTI_DATASET_MODE else "r,s"
 )
+# The paper's signed error e=C-p is a count. Metrics divide its absolute
+# value by the original population n before any norm or averaging.
 AVERAGE_TRIALS_REST_MAX_FORMULA = (
     "$"
     + r"\operatorname{avg}_{r\in\mathrm{trials}}\left["
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right]$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right]$"
 )
 K_SWEEP_ERROR_FORMULA = (
     r"$\text{avg}_{r\in\text{trials}}\,"
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\max_{s,\,|s|=k}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 MAX_TIME_MAX_STRING_FORMULA = (
     r"$M_{r,\ell}="
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\max_{s,\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 AVERAGE_TIME_MAX_STRING_FORMULA = (
     r"$A_{r,\ell}="
     + DATASET_AVERAGE_FORMULA
     + r"\text{avg}_{k\leq t\leq T}\,"
     + r"\max_{s,\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 AVERAGE_TRIALS_MAX_TIME_L1_FORMULA = (
     "$"
     + r"\operatorname{avg}_{r\in\mathrm{trials}}\left["
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\sum_{s:\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right]$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right]$"
 )
 K_SWEEP_L1_ERROR_FORMULA = (
     r"$\text{avg}_{r\in\text{trials}}\,"
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\sum_{s:\,|s|=k}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 MAX_TIME_L1_FORMULA = (
     r"$L^{\max}_{r,\ell}="
     + DATASET_AVERAGE_FORMULA
     + r"\max_{k\leq t\leq T}\sum_{s:\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 AVERAGE_TIME_L1_FORMULA = (
     r"$L^{\mathrm{avg}}_{r,\ell}="
     + DATASET_AVERAGE_FORMULA
     + r"\text{avg}_{k\leq t\leq T}\,"
     + r"\sum_{s:\,|s|=\ell}"
-    + rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
+    + rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|$"
 )
 
 
@@ -669,7 +671,7 @@ def time_max_string_formula(ell: int) -> str:
     return (
         rf"$B_{{r,t,\ell}}={DATASET_AVERAGE_FORMULA}"
         rf"\max_{{s,\,|s|=\ell}}"
-        rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|,\quad \ell={ell}$"
+        rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|,\quad \ell={ell}$"
     )
 
 
@@ -682,7 +684,7 @@ def combined_time_max_string_formula(ell_values: list[int]) -> str:
         r"\operatorname{avg}_{r\in\mathrm{trials}}\left["
         rf"{DATASET_AVERAGE_FORMULA}"
         rf"\max_{{s,\,|s|=\ell}}"
-        rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right],\quad "
+        rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right],\quad "
         rf"\ell\in\{{{values}\}}$"
     )
 
@@ -693,7 +695,7 @@ def time_l1_formula(ell: int) -> str:
     return (
         rf"$L_{{r,t,\ell}}={DATASET_AVERAGE_FORMULA}"
         rf"\sum_{{s:\,|s|=\ell}}"
-        rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|,\quad \ell={ell}$"
+        rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|,\quad \ell={ell}$"
     )
 
 
@@ -706,20 +708,35 @@ def combined_time_l1_formula(ell_values: list[int]) -> str:
         r"\operatorname{avg}_{r\in\mathrm{trials}}\left["
         rf"{DATASET_AVERAGE_FORMULA}"
         rf"\sum_{{s:\,|s|=\ell}}"
-        rf"|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right],\quad "
+        rf"\frac{{1}}{{n}}|e_{{{ERROR_FORMULA_SUBSCRIPT}}}^{{t}}|\right],\quad "
         rf"\ell\in\{{{values}\}}$"
     )
 
 
-def pattern_error_formula() -> str:
-    """Return the exact normalized error shown on histogram x-axes."""
+def pattern_error_formula(time_aggregation: str = "max") -> str:
+    """Count patterns by their worst-time error; allow explicit legacy replots."""
 
-    estimate_subscript = "r,d,s" if config.MULTI_DATASET_MODE else "r,s"
-    truth_subscript = "d,s" if config.MULTI_DATASET_MODE else "s"
+    if time_aggregation not in {"max", "mean"}:
+        raise ValueError("time_aggregation must be 'max' or 'mean'")
+
+    error_subscript = "r,d,s" if config.MULTI_DATASET_MODE else "r,s"
+    dataset_average = (
+        r"\operatorname{avg}_{d\in\mathrm{datasets}}\,"
+        if config.MULTI_DATASET_MODE
+        else ""
+    )
+    time_average = (
+        r"\operatorname{avg}_{k\leq t\leq T}\," if time_aggregation == "mean" else ""
+    )
+    time_maximum = r"\max_{k\leq t\leq T}" if time_aggregation == "max" else ""
     return (
-        rf"$|e_{{{estimate_subscript}}}^{{t}}|="
-        rf"|\widehat f_{{{estimate_subscript}}}^{{t}}"
-        rf"-f_{{{truth_subscript}}}^{{t}}|$"
+        r"$\operatorname{avg}_{\mathrm{trials}}\,"
+        rf"{dataset_average}"
+        rf"{time_average}"
+        r"\left|\left\{s,\ |s|=\ell:\ "
+        rf"{time_maximum}"
+        rf"\frac{{1}}{{n}}|e_{{{error_subscript}}}^{{t}}|\in I_j"
+        r"\right\}\right|$"
     )
 
 
@@ -801,6 +818,33 @@ def comparison_output_dir(
         if private_synopsis
         else config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR
     )
+
+
+def clear_csv_outputs() -> None:
+    """Invalidate fixed/k-sweep tables in the active parameter directory.
+
+    A rerun may disable exports or stop before producing replacements. Remove
+    all managed tables so none can be mistaken for results of the new run.
+    Use exact filenames to preserve unrelated CSVs and other parameter runs.
+    """
+
+    output_dir = config.CSV_OUTPUT_DIR
+    for filename in (
+        "error_by_length_trials.csv",
+        "error_by_length_summary.csv",
+        "error_trial_variability_summary.csv",
+        "error_max_string_by_time_trials.csv",
+        "error_pattern_distribution.csv",
+        "error_by_k_trials.csv",
+        "error_by_k_summary.csv",
+        "mechanism_tracking.csv",
+        "privacy_summary.csv",
+    ):
+        output = output_dir / filename
+        if output.is_file():
+            output.unlink()
+    if output_dir.is_dir() and not any(output_dir.iterdir()):
+        output_dir.rmdir()
 
 
 def clear_error_figure_outputs() -> None:
@@ -1031,9 +1075,38 @@ def apply_combined_time_axis_scale(
     return scale
 
 
-def set_error_plot_title(ax: plt.Axes, title: str) -> None:
+def comparison_error_formula(
+    formula: str, comparison: PairwiseComparison | None
+) -> str:
+    """Describe count and optional proportion errors without renormalizing e.
+
+    Here p is the selected count estimate, including padding subtraction for
+    a debiased synopsis. The optional raw-proportion metric has a different
+    denominator for synthetic counts, so it cannot be denoted by e/n.
+    Pattern histograms always use count errors and bypass this adaptation.
+    """
+
+    if comparison is None or "bun-raw-proportion" not in comparison.modes:
+        return formula
+    adapted = formula.replace(r"\frac{1}{n}|e_", r"|\delta_")
+    if adapted == formula:
+        return formula
+    return (
+        adapted
+        + "\n"
+        + r"$\delta=e/n$; Bun raw proportions: $\delta=C/n-p/n^\star$"
+        + "\n"
+        + r"$n^\star$: synthetic population"
+    )
+
+
+def set_error_plot_title(
+    ax: plt.Axes, title: str, comparison: PairwiseComparison | None = None
+) -> None:
     """Set a formula title with consistent separation from the axes."""
-    ax.set_title(title, pad=ERROR_PLOT_TITLE_PAD)
+    ax.set_title(
+        comparison_error_formula(title, comparison), pad=ERROR_PLOT_TITLE_PAD
+    )
 
 
 def configured_legend_handles(
@@ -1297,7 +1370,7 @@ def _plot_error_curve(
         )
         raw_ax.tick_params(axis="y", colors=BUN_RAW_COLOR)
         raw_ax.spines["right"].set_color(BUN_RAW_COLOR)
-    set_error_plot_title(ax, title)
+    set_error_plot_title(ax, title, comparison)
     fig.text(
         0.5,
         0.01,
@@ -1326,11 +1399,10 @@ def bin_pattern_error_distribution(
     zero_range_width: float = 1.0,
     upper_edge: float | None = None,
 ) -> pd.DataFrame:
-    """Bin exact error frequencies using one shared interval grid.
+    """Bin per-pattern worst-time errors on a shared interval grid.
 
-    ``frequency`` contains one compressed distribution per mechanism.  The
-    common grid is derived from the maximum error across the complete frame
-    unless ``upper_edge`` supplies a shared limit for several lengths.
+    Each pattern contributes once per dataset/trial. Counts are averaged
+    over dataset/trial runs, never over the evaluated release times.
     """
 
     if (
@@ -1346,58 +1418,35 @@ def bin_pattern_error_distribution(
         or zero_range_width <= 0
     ):
         raise ValueError("zero_range_width must be positive and finite")
+    identity_columns = ["algorithm", "mode", "estimator", "ell"]
+    if "mechanism" in frequency.columns:
+        identity_columns.insert(2, "mechanism")
+    metadata_columns = [
+        "evaluated_dataset_trials", "evaluated_releases",
+        "patterns_per_dataset", "population_size",
+        "successful_trials", "datasets_per_trial",
+    ]
     required = {
-        "algorithm",
-        "mode",
-        "estimator",
-        "ell",
-        "error",
-        "pattern_time_observations",
-        "true_count_time_observations",
-        "evaluated_releases",
-        "mean_patterns_per_release",
-        "mean_true_count_per_release",
-        "patterns_per_release",
-        "population_per_release",
-        "successful_trials",
-        "datasets_per_trial",
+        *identity_columns, *metadata_columns, "error", "time_aggregation",
+        "pattern_observations", "mean_patterns_per_dataset",
     }
     missing = required.difference(frequency.columns)
     if missing:
         raise ValueError(
-            "Pattern-error distribution is missing columns: "
+            "Worst-time pattern-error distribution is missing columns: "
             + ", ".join(sorted(missing))
+            + ". Legacy release-average CSVs require recomputation."
         )
     if frequency.empty:
         raise ValueError("Pattern-error distribution has no observations")
-    ell_values = frequency["ell"].unique()
-    if len(ell_values) != 1:
-        raise ValueError(
-            "Pattern-error binning requires exactly one string length"
-        )
+    if not frequency["time_aggregation"].eq("max").all():
+        raise ValueError("Pattern-error binning requires time_aggregation='max'")
+    if frequency["ell"].nunique() != 1:
+        raise ValueError("Pattern-error binning requires exactly one string length")
 
-    errors = pd.to_numeric(frequency["error"], errors="raise").to_numpy(
-        dtype=float
-    )
-    pattern_weights = pd.to_numeric(
-        frequency["mean_patterns_per_release"], errors="raise"
-    ).to_numpy(dtype=float)
-    true_count_weights = pd.to_numeric(
-        frequency["mean_true_count_per_release"], errors="raise"
-    ).to_numpy(dtype=float)
+    errors = pd.to_numeric(frequency["error"], errors="raise").to_numpy(dtype=float)
     if not np.all(np.isfinite(errors)) or np.any(errors < 0):
         raise ValueError("Pattern errors must be finite and nonnegative")
-    if not np.all(np.isfinite(pattern_weights)) or np.any(
-        pattern_weights < 0
-    ):
-        raise ValueError(
-            "Mean pattern frequencies must be finite and nonnegative"
-        )
-    if not np.all(np.isfinite(true_count_weights)) or np.any(
-        true_count_weights < 0
-    ):
-        raise ValueError("Mean true counts must be finite and nonnegative")
-
     maximum_error = float(errors.max())
     if upper_edge is None:
         resolved_upper_edge = (
@@ -1418,197 +1467,70 @@ def bin_pattern_error_distribution(
     if not np.all(np.diff(edges) > 0):
         raise ValueError("Error-bin edges must be strictly increasing")
 
-    identity_columns = ["algorithm", "mode", "estimator", "ell"]
-    if "mechanism" in frequency.columns:
-        identity_columns.insert(2, "mechanism")
-    metadata_columns = [
-        "evaluated_releases",
-        "patterns_per_release",
-        "population_per_release",
-        "successful_trials",
-        "datasets_per_trial",
-    ]
     rows: list[dict[str, object]] = []
     for group_key, group in frequency.groupby(
         identity_columns, sort=False, dropna=False
     ):
-        if not isinstance(group_key, tuple):
-            group_key = (group_key,)
         identity = dict(zip(identity_columns, group_key))
         metadata: dict[str, int] = {}
         for column in metadata_columns:
             values = pd.to_numeric(group[column], errors="raise").unique()
             if len(values) != 1 or not np.isfinite(values[0]):
-                raise ValueError(
-                    f"{column} must be constant within each mechanism"
-                )
+                raise ValueError(f"{column} must be constant within each mechanism")
             value = float(values[0])
             if value <= 0 or value != math.floor(value):
                 raise ValueError(f"{column} must be a positive integer")
             metadata[column] = int(value)
-
-        group_errors = group["error"].to_numpy(dtype=float)
-        pattern_observation_values = pd.to_numeric(
-            group["pattern_time_observations"], errors="raise"
+        runs = metadata["evaluated_dataset_trials"]
+        if runs != metadata["successful_trials"] * metadata["datasets_per_trial"]:
+            raise ValueError("Evaluated dataset trials must cover every complete trial")
+        if metadata["evaluated_releases"] < runs:
+            raise ValueError("Each dataset trial must evaluate at least one release")
+        observations = pd.to_numeric(
+            group["pattern_observations"], errors="raise"
         ).to_numpy(dtype=float)
         if (
-            not np.all(np.isfinite(pattern_observation_values))
-            or np.any(pattern_observation_values < 0)
-            or not np.all(
-                pattern_observation_values
-                == np.floor(pattern_observation_values)
-            )
+            not np.all(np.isfinite(observations))
+            or np.any(observations < 0)
+            or not np.all(observations == np.floor(observations))
         ):
-            raise ValueError(
-                "Pattern-time observation counts must be nonnegative integers"
-            )
-        true_count_observation_values = pd.to_numeric(
-            group["true_count_time_observations"], errors="raise"
+            raise ValueError("Pattern observation counts must be nonnegative integers")
+        means = pd.to_numeric(
+            group["mean_patterns_per_dataset"], errors="raise"
         ).to_numpy(dtype=float)
-        if (
-            not np.all(np.isfinite(true_count_observation_values))
-            or np.any(true_count_observation_values < 0)
-            or not np.all(
-                true_count_observation_values
-                == np.floor(true_count_observation_values)
-            )
-        ):
+        if not np.all(np.isfinite(means)) or np.any(means < 0):
+            raise ValueError("Mean pattern frequencies must be finite and nonnegative")
+        if not np.allclose(observations / runs, means):
             raise ValueError(
-                "True-count observations must be nonnegative integers"
+                "Mean pattern frequencies must equal observations divided by "
+                "evaluated dataset trials"
             )
-        group_mean_pattern_counts = group[
-            "mean_patterns_per_release"
-        ].to_numpy(dtype=float)
-        group_mean_true_counts = group[
-            "mean_true_count_per_release"
-        ].to_numpy(dtype=float)
-        if not np.allclose(
-            pattern_observation_values / metadata["evaluated_releases"],
-            group_mean_pattern_counts,
-        ):
-            raise ValueError(
-                "Mean pattern frequencies must equal observations divided "
-                "by evaluated releases"
-            )
-        if not np.allclose(
-            true_count_observation_values / metadata["evaluated_releases"],
-            group_mean_true_counts,
-        ):
-            raise ValueError(
-                "Mean true counts must equal observations divided by "
-                "evaluated releases"
-            )
-        mean_pattern_counts, _ = np.histogram(
-            group_errors,
-            bins=edges,
-            weights=group_mean_pattern_counts,
+        patterns = metadata["patterns_per_dataset"]
+        if int(observations.sum()) != runs * patterns:
+            raise ValueError("Pattern frequencies must cover every pattern once per run")
+        # Bin integer observations, then normalize once. This preserves mass
+        # and does not weight longer runs more heavily.
+        binned_observations, _ = np.histogram(
+            pd.to_numeric(group["error"], errors="raise").to_numpy(dtype=float),
+            bins=edges, weights=observations.astype(np.int64),
         )
-        mean_true_counts, _ = np.histogram(
-            group_errors,
-            bins=edges,
-            weights=group_mean_true_counts,
-        )
-        pattern_observation_counts_float, _ = np.histogram(
-            group_errors,
-            bins=edges,
-            weights=pattern_observation_values,
-        )
-        true_count_observations_float, _ = np.histogram(
-            group_errors,
-            bins=edges,
-            weights=true_count_observation_values,
-        )
-        pattern_observation_counts = np.rint(
-            pattern_observation_counts_float
-        ).astype(np.int64)
-        true_count_observations = np.rint(
-            true_count_observations_float
-        ).astype(np.int64)
-        if not np.allclose(
-            pattern_observation_counts_float,
-            pattern_observation_counts,
-            rtol=0,
-            atol=1e-8,
-        ):
-            raise ValueError("Pattern-time observation counts must be integers")
-        if not np.allclose(
-            true_count_observations_float,
-            true_count_observations,
-            rtol=0,
-            atol=1e-8,
-        ):
-            raise ValueError("True-count observations must be integers")
-        expected_pattern_mass = float(
-            group["mean_patterns_per_release"].sum()
-        )
-        if not np.isclose(
-            expected_pattern_mass, metadata["patterns_per_release"]
-        ):
-            raise ValueError(
-                "Mean pattern frequencies must cover one complete release"
-            )
-        expected_true_count_mass = float(
-            group["mean_true_count_per_release"].sum()
-        )
-        if not np.isclose(
-            expected_true_count_mass,
-            metadata["population_per_release"],
-        ):
-            raise ValueError(
-                "Mean true counts must cover the original population"
-            )
-        if not np.isclose(
-            mean_pattern_counts.sum(), expected_pattern_mass
-        ):
-            raise RuntimeError(
-                "Error binning did not preserve pattern-frequency mass"
-            )
-        if not np.isclose(
-            mean_true_counts.sum(), expected_true_count_mass
-        ):
-            raise RuntimeError(
-                "Error binning did not preserve true-count mass"
-            )
-
-        patterns = metadata["patterns_per_release"]
-        population = metadata["population_per_release"]
-        for index, mean_true_count in enumerate(mean_true_counts):
-            mean_pattern_count = float(mean_pattern_counts[index])
-            left = float(edges[index])
-            right = float(edges[index + 1])
-            right_inclusive = index == len(mean_true_counts) - 1
+        if int(binned_observations.sum()) != runs * patterns:
+            raise RuntimeError("Error binning did not preserve pattern-frequency mass")
+        for index, observation_count in enumerate(binned_observations):
+            mean_count = float(observation_count / runs)
+            left, right = float(edges[index]), float(edges[index + 1])
+            right_inclusive = index == len(binned_observations) - 1
             closing = "]" if right_inclusive else ")"
-            rows.append(
-                {
-                    **identity,
-                    "bin_index": index,
-                    "error_interval_left": left,
-                    "error_interval_right": right,
-                    "right_edge_inclusive": right_inclusive,
-                    "error_interval": (
-                        f"[{left:.8g}, {right:.8g}{closing}"
-                    ),
-                    "pattern_time_observations": int(
-                        pattern_observation_counts[index]
-                    ),
-                    "true_count_time_observations": int(
-                        true_count_observations[index]
-                    ),
-                    "evaluated_releases": metadata["evaluated_releases"],
-                    "mean_patterns_per_release": mean_pattern_count,
-                    "observation_fraction": float(
-                        mean_pattern_count / patterns
-                    ),
-                    "patterns_per_release": patterns,
-                    "mean_true_count_per_release": float(mean_true_count),
-                    "true_count_fraction": float(
-                        mean_true_count / population
-                    ),
-                    "population_per_release": population,
-                    "successful_trials": metadata["successful_trials"],
-                    "datasets_per_trial": metadata["datasets_per_trial"],
-                }
-            )
+            rows.append({
+                **identity, **metadata, "time_aggregation": "max",
+                "bin_index": index,
+                "error_interval_left": left, "error_interval_right": right,
+                "right_edge_inclusive": right_inclusive,
+                "error_interval": f"[{left:.8g}, {right:.8g}{closing}",
+                "pattern_observations": int(observation_count),
+                "mean_patterns_per_dataset": mean_count,
+                "observation_fraction": mean_count / patterns,
+            })
     return pd.DataFrame(rows)
 
 
@@ -1622,8 +1544,9 @@ def rounded_pattern_error_upper_edge(maximum_error: float) -> float:
         or maximum_error < 0
     ):
         raise ValueError("maximum_error must be finite and nonnegative")
-    bounded = max(1.0, float(maximum_error))
-    decimal_value = Decimal(str(bounded))
+    if maximum_error == 0:
+        return 0.0
+    decimal_value = Decimal(str(float(maximum_error)))
     quantum = Decimal(1).scaleb(decimal_value.adjusted() - 1)
     rounded = (
         (decimal_value / quantum).to_integral_value(rounding=ROUND_CEILING)
@@ -1637,7 +1560,7 @@ def prepare_pattern_error_distribution_bins(
     ell_values: list[int],
     n_users: int,
 ) -> list[tuple[PairwiseComparison, pd.DataFrame]]:
-    """Create one shared error grid per length across its comparisons."""
+    """Share a full-range error grid among the mechanisms in each figure."""
 
     if not ell_values:
         return []
@@ -1652,32 +1575,15 @@ def prepare_pattern_error_distribution_bins(
     comparison_frames = pairwise_comparison_frames(frequency)
     if not comparison_frames:
         raise ValueError("No pattern-error comparison is configured")
-    shared_upper_edges: dict[int, float] = {}
-    for ell in ell_values:
-        selected_length = pd.concat(
-            [
-                frame.loc[frame["ell"] == ell]
-                for _, frame in comparison_frames
-            ],
-            ignore_index=True,
-        )
-        shared_errors = pd.to_numeric(
-            selected_length["error"], errors="raise"
-        ).to_numpy(dtype=float)
-        if (
-            shared_errors.size == 0
-            or not np.all(np.isfinite(shared_errors))
-            or np.any(shared_errors < 0)
-        ):
-            raise ValueError(
-                f"Pattern errors for ell={ell} must be finite, "
-                "nonnegative, and nonempty"
-            )
-        shared_upper_edges[int(ell)] = rounded_pattern_error_upper_edge(
-            float(shared_errors.max())
-        )
     outputs: list[tuple[PairwiseComparison, pd.DataFrame]] = []
     for comparison, comparison_frequency in comparison_frames:
+        # The optional proportion mode selects which mechanism runs, but this
+        # histogram always uses original-n count errors and labels them as such.
+        if "bun-raw-proportion" in comparison.modes:
+            comparison = replace(
+                comparison,
+                caption=comparison.caption.removesuffix(" (raw proportions)"),
+            )
         for ell in ell_values:
             selected = comparison_frequency.loc[
                 comparison_frequency["ell"] == ell
@@ -1690,51 +1596,38 @@ def prepare_pattern_error_distribution_bins(
                     "missing mode(s) " + ", ".join(sorted(missing_modes))
                 )
             populations = pd.to_numeric(
-                selected["population_per_release"], errors="raise"
+                selected["population_size"], errors="raise"
             ).unique()
             if len(populations) != 1 or float(populations[0]) != n_users:
                 raise ValueError(
                     "Pattern-error population metadata must equal n_users"
                 )
+            errors = pd.to_numeric(
+                selected["error"], errors="raise"
+            ).to_numpy(dtype=float)
+            if (
+                errors.size == 0
+                or not np.all(np.isfinite(errors))
+                or np.any(errors < 0)
+            ):
+                raise ValueError(
+                    f"Pattern errors for ell={ell} must be finite, "
+                    "nonnegative, and nonempty"
+                )
+            upper_edge = rounded_pattern_error_upper_edge(float(errors.max()))
+            # All-zero data still needs a nondegenerate interval. One count
+            # divided by n supplies its width without changing any error.
+            if upper_edge == 0:
+                upper_edge = 1.0 / n_users
             binned = bin_pattern_error_distribution(
                 selected,
                 int(config.PATTERN_ERROR_DISTRIBUTION_BINS),
-                upper_edge=shared_upper_edges[int(ell)],
+                upper_edge=upper_edge,
             )
             binned.insert(0, "comparison", comparison.key)
             binned.insert(1, "comparison_caption", comparison.caption)
             outputs.append((comparison, binned))
     return outputs
-
-
-def pattern_error_x_ticks(upper_edge: float) -> np.ndarray:
-    """Return sparse ticks that always label normalized errors zero and one."""
-
-    if (
-        isinstance(upper_edge, (bool, np.bool_))
-        or not isinstance(upper_edge, Real)
-        or not np.isfinite(upper_edge)
-        or upper_edge < 1
-    ):
-        raise ValueError("upper_edge must be finite and at least one")
-    regular = np.linspace(
-        0.0,
-        float(upper_edge),
-        max(2, MAX_PATTERN_ERROR_X_TICKS - 1),
-    )
-    minimum_separation = 0.04 * float(upper_edge)
-    anchors = np.array([0.0, 1.0])
-    separated = regular[
-        np.all(
-            np.abs(regular[:, np.newaxis] - anchors)
-            >= minimum_separation,
-            axis=1,
-        )
-    ]
-    ticks = np.unique(np.concatenate((separated, anchors)))
-    if len(ticks) > MAX_PATTERN_ERROR_X_TICKS:
-        raise RuntimeError("Pattern-error tick construction exceeded its cap")
-    return ticks
 
 
 def plot_pattern_error_distribution(
@@ -1743,8 +1636,23 @@ def plot_pattern_error_distribution(
     horizon: int,
     n_users: int,
     comparison: PairwiseComparison,
+    *,
+    time_aggregation: str = "max",
 ) -> None:
-    """Plot true population counts against normalized-error intervals."""
+    """Plot pattern counts by worst-time error, or explicitly replot legacy data."""
+
+    if time_aggregation not in {"max", "mean"}:
+        raise ValueError("time_aggregation must be 'max' or 'mean'")
+    count_column = (
+        "mean_patterns_per_dataset" if time_aggregation == "max"
+        else "mean_patterns_per_release"
+    )
+    pattern_column = (
+        "patterns_per_dataset" if time_aggregation == "max" else "patterns_per_release"
+    )
+    population_column = (
+        "population_size" if time_aggregation == "max" else "population_per_release"
+    )
 
     required = {
         "algorithm",
@@ -1753,9 +1661,12 @@ def plot_pattern_error_distribution(
         "bin_index",
         "error_interval_left",
         "error_interval_right",
-        "mean_true_count_per_release",
-        "population_per_release",
+        count_column,
+        pattern_column,
+        population_column,
     }
+    if time_aggregation == "max":
+        required.add("time_aggregation")
     missing = required.difference(binned.columns)
     if missing:
         raise ValueError(
@@ -1764,6 +1675,11 @@ def plot_pattern_error_distribution(
         )
     if binned.empty:
         raise ValueError("Binned pattern-error data has no observations")
+    if (
+        "time_aggregation" in binned
+        and not binned["time_aggregation"].eq(time_aggregation).all()
+    ):
+        raise ValueError("Binned data and plotted time aggregation must agree")
     ell_values = binned["ell"].unique()
     if len(ell_values) != 1:
         raise ValueError(
@@ -1786,59 +1702,56 @@ def plot_pattern_error_distribution(
             )
         mode = str(group["mode"].iloc[0])
         ax.stairs(
-            group["mean_true_count_per_release"].to_numpy(dtype=float),
+            group[count_column].to_numpy(dtype=float),
             edges,
             color=algorithm_color(str(algorithm), mode),
-            linestyle="--" if uses_raw_error_axis(mode) else "-",
+            linestyle="-",
             linewidth=2.2,
             label=str(algorithm),
         )
 
     assert reference_edges is not None
-    shared_upper_edge = max(1.0, float(reference_edges[-1]))
+    shared_upper_edge = float(reference_edges[-1])
     ax.set_xlim(0.0, shared_upper_edge)
-    x_ticks = pattern_error_x_ticks(shared_upper_edge)
-    ax.set_xticks(x_ticks)
-    tick_labels = ax.set_xticklabels(
-        [f"{value:.4g}" for value in x_ticks]
-    )
-    if shared_upper_edge > 20.0:
-        for value, label in zip(x_ticks, tick_labels):
-            if np.isclose(value, 0.0):
-                label.set_horizontalalignment("right")
-            elif np.isclose(value, 1.0):
-                label.set_horizontalalignment("left")
-    plotted_counts = binned["mean_true_count_per_release"].to_numpy(
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=8))
+    ax.xaxis.set_major_formatter(ScalarFormatter(useOffset=False))
+    plotted_counts = binned[count_column].to_numpy(
         dtype=float
     )
+    pattern_counts = pd.to_numeric(
+        binned[pattern_column], errors="raise"
+    ).to_numpy(dtype=float)
     populations = pd.to_numeric(
-        binned["population_per_release"], errors="raise"
+        binned[population_column], errors="raise"
     ).to_numpy(dtype=float)
     if (
         not np.all(np.isfinite(plotted_counts))
         or np.any(plotted_counts < 0)
-        or np.any(plotted_counts > populations + 1e-9)
+        or not np.all(np.isfinite(pattern_counts))
+        or np.any(pattern_counts <= 0)
+        or np.any(plotted_counts > pattern_counts + 1e-9)
     ):
         raise ValueError(
-            "Binned true counts must lie between zero and the population"
+            "Binned pattern counts must lie between zero and the pattern domain size"
         )
     if np.any(populations != n_users):
         raise ValueError(
             "Binned pattern-error populations must equal n_users"
         )
     ax.set_yscale("linear")
-    ax.set_ylim(0.0, float(n_users))
+    # Leave room for long mechanism labels above the tallest histogram bin.
+    ax.set_ylim(0.0, 1.3 * float(plotted_counts.max()))
     ax.set_xlabel(
-        r"Error interval $I_j$ for "
-        + pattern_error_formula()
-        + "\nBin counts averaged over trials"
+        r"Worst-time normalized count error intervals $I_j$"
+        if time_aggregation == "max" else r"Normalized count error intervals $I_j$"
     )
     ax.set_ylabel(
-        "Mean true count in interval per release"
+        r"Mean number of patterns $s$"
+        if time_aggregation == "max" else r"Mean number of patterns $s$ per release"
     )
     set_error_plot_title(
         ax,
-        rf"Error Distribution, $\ell={ell}$",
+        rf"Error Distribution, $\ell={ell}$" + "\n" + pattern_error_formula(time_aggregation),
     )
     fig.text(
         0.5,
@@ -1849,7 +1762,8 @@ def plot_pattern_error_distribution(
         fontsize=9,
     )
     ax.grid(True, linewidth=0.5, alpha=0.35)
-    ax.legend(frameon=False)
+    handles, labels = configured_legend_handles(binned, ax)
+    ax.legend(handles, labels, loc="upper right", frameon=False)
     fig.tight_layout(rect=(0, 0.065, 1, 1))
     filename = config.PATTERN_ERROR_DISTRIBUTION_FIGURE_TEMPLATE.format(
         ell=ell
@@ -2199,7 +2113,7 @@ def plot_trial_strip_chart(
     ax.set_xlim(min(all_ell_values) - 0.6, max(all_ell_values) + 0.6)
     ax.set_xlabel(r"String length $\ell$")
     ax.set_ylabel(f"{spec.y_label}{scale_note}")
-    set_error_plot_title(ax, spec.strip_title)
+    set_error_plot_title(ax, spec.strip_title, comparison)
     ax.legend(handles=algorithm_handles, loc="best", frameon=False)
     ax.grid(True, which="both", linewidth=0.5, alpha=0.30)
     fig.text(
@@ -2437,7 +2351,7 @@ def plot_trial_violin(
         comparison=comparison,
         max_x_ticks=max_x_ticks,
     )
-    set_error_plot_title(ax, title)
+    set_error_plot_title(ax, title, comparison)
     ax.legend(handles=algorithm_handles, loc="best", frameon=False)
     fig.text(
         0.5,
@@ -2678,14 +2592,18 @@ def plot_combined_time_max_string_means(
     ax.grid(True, which="major", linewidth=0.5, alpha=0.30)
 
     fig.suptitle(
-        title or combined_time_max_string_formula(ell_values),
+        comparison_error_formula(
+            title or combined_time_max_string_formula(ell_values), comparison
+        ),
         y=0.99,
     )
     fig.legend(
         handles=experiment_handles,
         labels=[handle.get_label() for handle in experiment_handles],
         loc="upper center",
-        bbox_to_anchor=(0.5, 0.94),
+        bbox_to_anchor=(
+            0.5, 0.83 if "bun-raw-proportion" in comparison.modes else 0.94
+        ),
         ncol=min(len(mechanisms), len(experiment_handles)),
         handlelength=4.0,
         numpoints=2,
@@ -2698,7 +2616,8 @@ def plot_combined_time_max_string_means(
         ha="center",
         fontsize=9,
     )
-    fig.tight_layout(rect=(0, 0.055, 1, 0.84))
+    figure_top = 0.73 if "bun-raw-proportion" in comparison.modes else 0.84
+    fig.tight_layout(rect=(0, 0.055, 1, figure_top))
     output_filename = comparison_filename(
         filename or config.COMBINED_TIME_MAX_STRING_MEAN_FIGURE,
         comparison,
@@ -2873,11 +2792,10 @@ def validate_config() -> None:
         if (
             isinstance(distribution_bins, (bool, np.bool_))
             or not isinstance(distribution_bins, Integral)
-            or not 1 <= int(distribution_bins) <= 500
+            or int(distribution_bins) <= 0
         ):
             raise ValueError(
-                "PATTERN_ERROR_DISTRIBUTION_BINS must be an integer in "
-                "[1, 500]"
+                "PATTERN_ERROR_DISTRIBUTION_BINS must be a positive integer"
             )
         pattern_error_distribution_ell_values(config.K)
     if (
@@ -4069,6 +3987,9 @@ def csv_error_experiment_results(
     tracking,
     privacy,
 ):
+    # Also replace the complete table set when called without main(). Pattern
+    # distributions are written separately after these scalar tables.
+    clear_csv_outputs()
     if config.SAVE_CSV_RESULTS:
         config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         if not error_by_length_trials.empty:
@@ -4118,10 +4039,13 @@ def csv_pattern_error_distribution(
 ) -> None:
     """Save the numeric bins underlying all pattern-error figures."""
 
+    destination = config.CSV_OUTPUT_DIR / "error_pattern_distribution.csv"
+    if destination.is_file():
+        destination.unlink()
     if config.SAVE_CSV_RESULTS and not binned.empty:
         config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         add_parameters(binned, config.K, horizon, n_users).to_csv(
-            config.CSV_OUTPUT_DIR / "error_pattern_distribution.csv",
+            destination,
             index=False,
         )
 
@@ -4167,6 +4091,7 @@ def csv_k_sweep_results(
 ) -> None:
     """Persist the scalar results of all independently run sweep points."""
 
+    clear_csv_outputs()
     if not config.SAVE_CSV_RESULTS:
         return
     config.CSV_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -4508,6 +4433,7 @@ def main() -> None:
         horizon,
         n_users,
     )
+    clear_csv_outputs()
     save_dataset_snapshots(datasets)
     clear_error_figure_outputs()
 
