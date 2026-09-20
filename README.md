@@ -215,13 +215,13 @@ python -m pip install -r requirements.txt
 
 ## Quick start
 
-The default configuration uses the binary ASSISTments 2009–10 Skill Builder
-dataset. Download the corrected, collapsed CSV described under
-[ASSISTments data](#assistments-200910-skill-builder-data), place it in
-`data/assistments_2009_2010/`, and inspect the available horizons:
+The default configuration uses binary SEC insider transaction sequences from
+the four 2025 quarterly releases. Keep the ZIPs described under
+[SEC insider transactions](#sec-insider-transactions-2025) in
+`data/sec_insider_transactions_2025/` and inspect the available horizons:
 
 ```bash
-python assistments_2009.py --horizon 50
+python sec_insider.py --horizon 50
 ```
 
 Then run the shared experiment pipeline:
@@ -234,14 +234,14 @@ Edit `config.py` to change the dataset, privacy budget, window size, selected
 horizon, number of trials, number of generated datasets, padding rule, or
 output location.
 
-The initial run uses `HORIZON = 50`, `K = 3`, `N_TRIALS = 5`, and
-`RUN_T_SCALING = False`. Increase the trial count for final experiments.
+The initial run uses `MAX_USERS = 200`, `HORIZON = 50`, `K = 4`,
+`N_TRIALS = 50`, and `RUN_T_SCALING = False`.
 
-Results are separated automatically by `DATASET_MODE`. The eight built-in modes
+Results are separated automatically by `DATASET_MODE`. The nine built-in modes
 write to `outputs/sipp`, `outputs/london_smartmeter_binary`, `outputs/matrix`,
 `outputs/demo`, `outputs/london_smartmeter_categorical`,
 `outputs/categorical_matrix`, `outputs/categorical_demo`, and
-`outputs/assistments_2009_2010_binary`. A custom adapter
+`outputs/assistments_2009_2010_binary`, and `outputs/sec_insider_2025_binary`. A custom adapter
 uses its configured mode as the output namespace. Multi-dataset runs add a
 `multi_dataset/` subtree so they do
 not overwrite single-dataset results.
@@ -360,9 +360,9 @@ python main.py
 directly; in that case, change the mode back when you finish. The old modes keep
 their existing settings and use the parameter-based output folders below.
 
-The lists above are examples for generated data. The current ASSISTments
-configuration instead uses horizons 50 through 500 in steps of 50, windows
-`[2, 3]`, population `[100]`, and five trials. You can
+The lists above are examples for generated data. The current SEC
+configuration instead uses horizons `[10, 20, 30, 40, 50]`, windows
+`[2, 3]`, population `[200]`, and five trials. You can
 supply any nonempty lists of distinct positive integers. Every window length
 must fit every requested horizon. T-scaling uses its own lists and trial count,
 independently of `HORIZON`, `K`, `K_SWEEP_VALUES`, `ELL_VALUES`, `N_TRIALS`,
@@ -758,14 +758,120 @@ audit after changing either. Including scaffolding instead gives a maximum
 of 1,383 interactions, but changes the unit of an interaction.
 
 T-scaling loads the panel once at the largest requested horizon and reuses
-prefixes of the same selected students at every smaller horizon. Its current
-`T_SCALING_N_VALUES=[100]` fits the configured `T=50,100,...,500` grid. Fixed
+prefixes of the same selected students at every smaller horizon. For ASSISTments,
+`T_SCALING_N_VALUES=[100]` fits a `T=50,100,...,500` grid. Fixed
 runs with different `HORIZON` values can retain different cohorts; use the
 T-scaling runner for comparisons that require a fixed cohort. Increasing the
 horizon selects students with longer recorded histories, so report retention
 alongside results. One row per student matches the existing fixed-panel,
 replace-one privacy unit; cohort selection and raw diagnostic reports are not
 automatically covered by the mechanisms' privacy accounting.
+
+### SEC insider transactions, 2025
+
+Download all four **2025** ZIP files from the
+[SEC Insider Transactions Data Sets page](https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets).
+Keep the original archives together; the loader reads their TSV tables directly:
+
+```text
+data/sec_insider_transactions_2025/
+    2025q1_form345.zip
+    2025q2_form345.zip
+    2025q3_form345.zip
+    2025q4_form345.zip
+```
+
+All four quarters are required. The raw data directory is ignored by Git and
+the loader does not modify the archives. No new dependencies are needed.
+
+```python
+DATASET_MODE = "sec_insider_2025_binary"
+DATASET_LOADER = None
+SEC_INSIDER_DATA_DIR = ROOT / "data" / "sec_insider_transactions_2025"
+SEC_INSIDER_YEAR = 2025
+MAX_USERS = 200
+HORIZON = 50
+K = 4
+RUN_T_SCALING = False
+MULTI_DATASET_MODE = False
+```
+
+Each row represents one reporting owner (`RPTOWNERCIK`), which can be a person
+or an organization. The same owner stays in one row across issuers. Join
+`SUBMISSION`, `REPORTINGOWNER`, and `NONDERIV_TRANS` by `ACCESSION_NUMBER`.
+Keep original Form 4 filings (`DOCUMENT_TYPE=4`) with one distinct reporting
+owner. Exclude amendments (`4/A`), other forms, joint filings, derivative
+transactions, and holdings. In `NONDERIV_TRANS`, purchase code `P` becomes
+`1`, sale code `S` becomes `0`, and other transaction codes are excluded.
+These codes include open-market and private purchases/sales; they do not cover
+every acquisition or disposal. See the [SEC table definitions](https://www.sec.gov/files/insider_transactions_readme.pdf)
+and [Form 4 transaction codes](https://www.sec.gov/files/form4.pdf).
+
+One time step is one retained reported transaction line. Sort within each owner
+by transaction date, then filing date, accession number, and numeric transaction
+key. The last three fields give repeatable ordering for same-day records;
+they do not establish actual intraday order. Distinct transaction lines remain
+separate even if their dates and codes match. Repeated primary keys with equal
+required fields count once; conflicting records raise an error.
+
+The year selects **filing releases**, not a transaction-date interval. Earlier
+reported transactions remain in the sequences. Dates are kept as filed, without
+repairing apparent typos, and invalid calendar dates raise an error. The supplied
+archives contain one reported date `25-JUL-0025`; the audit flags it among dates
+before 2000. Its owner has four retained records and does not enter the default
+`T=50` panel. Excluding amendments means these are sequences from original
+filings, not histories reconciled against later corrections.
+
+An owner needs at least `HORIZON` retained records and contributes the first
+`HORIZON`. Short histories are excluded without padding or imputation. A `0`
+means a sale, never a day without a transaction. `MAX_USERS` then caps the owner
+count by reproducible sampling without replacement; `None` retains all eligible
+owners. For a nonempty panel, require `1 <= K <= HORIZON`.
+
+The supplied four archives contain 94,662 eligible records across 16,536 owners:
+18,264 purchases and 76,398 sales. History lengths support these choices:
+
+| Horizon `T` | Eligible reporting owners |
+|---|---:|
+| 1 | 16,536 |
+| 16 | 917 |
+| 20 | 693 |
+| 26 | 508 |
+| 50 | 212 |
+| 84 | 102 |
+| 100 | 80 |
+| 200 | 26 |
+| 500 | 5 |
+| 2,013 | 1 |
+
+The config records `(n=500, T=26)`, `(n=200, T=50)` (active), and
+`(n=100, T=84)` presets. The maximum horizon for a population of 500, 200, or
+100 owners is 26, 51, or 84, respectively. The overall maximum is 2,013, with
+only one owner remaining. These counts depend on the supplied archives and
+filters. Longer horizons select owners who report more transactions. Of the
+212 owners eligible at `T=50`, the first 50 records are all sales for 179,
+all purchases for 23, and mixed for 10. The audit records this imbalance;
+owners are not filtered by their purchase/sale pattern.
+
+Audit the archives and validate a panel before running experiments:
+
+```bash
+python sec_insider.py --horizon 50 \
+  --report outputs/sec_insider_2025_binary/preprocessing_report.json
+python main.py
+```
+
+The report records source checksums, filters, exclusions, date ranges, same-day
+ties, and retention at candidate horizons. The CLI panel contains all owners
+eligible at the requested horizon; `main.py` also applies `MAX_USERS`. Raw audit
+statistics are local diagnostics, not private releases. The mechanisms receive
+only the binary matrix and use the reporting owner's complete row as the
+privacy unit on the selected fixed panel.
+
+T-scaling uses prefixes of the same cohort selected at the largest requested
+horizon. Its defaults `[10, 20, 30, 40, 50]` and population `[200]` fit these
+archives. Each T-scaling configuration records the source hashes and filtering
+policy. Separate fixed runs at different horizons may select different owners.
 
 ### Preprocessed binary matrix
 
@@ -899,9 +1005,12 @@ or to enable either capability.
 
 | Setting | Meaning |
 |---|---|
-| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `london_smartmeter_categorical`, `assistments_2009_2010_binary`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
+| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `london_smartmeter_categorical`, `assistments_2009_2010_binary`, `sec_insider_2025_binary`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
 | `ASSISTMENTS_PATH` | Corrected, collapsed 2009–10 Skill Builder CSV |
 | `ASSISTMENTS_ORIGINAL_ONLY` | Keep main problems before applying the per-student horizon requirement; default `True` |
+| `SEC_INSIDER_DATA_DIR` | Directory containing all four quarterly Form 3/4/5 ZIPs for the chosen filing year |
+| `SEC_INSIDER_YEAR` | Year in the quarterly archive filenames; default 2025, not a transaction-date filter |
+| `MAX_USERS` | Reproducible population cap after horizon filtering; `None` keeps all eligible rows |
 | `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` with domain metadata |
 | `LONDON_SMARTMETER_DATA_DIR` | Directory containing the London partition CSVs; defaults to `ROOT / "data" / "london_smartmeter"`; matching is nonrecursive |
 | `LONDON_SMARTMETER_FILE_PATTERN` | Filename or glob for the partition CSVs to combine, such as `LCL-June2015v2_*.csv` |
@@ -918,13 +1027,13 @@ or to enable either capability.
 | `CATEGORICAL_ALPHABET` | Optional ordered alphabet for `categorical_matrix`; `None` infers stable first-seen order from the postprocessed panel |
 | `EXPERIMENT_MODE` | `fixed_k` for the query-length experiment, `k_sweep` for a fresh run at every configured $k$, or `t_scaling` for the horizon/population/window grid |
 | `RUN_T_SCALING` | `True` runs only T scaling; `False` uses `EXPERIMENT_MODE` |
-| `T_SCALING_T_VALUES` | Editable horizon list; current `list(range(50, 550, 50))` contains ten values |
+| `T_SCALING_T_VALUES` | Editable horizon list; current `[10, 20, 30, 40, 50]` |
 | `T_SCALING_K_VALUES` | Editable window list for T scaling; current `[2, 3]` |
-| `T_SCALING_N_VALUES` | Editable population list for T scaling; current `[100]` fits ASSISTments at the largest configured horizon |
+| `T_SCALING_N_VALUES` | Editable population list for T scaling; current `[200]` fits SEC at the largest configured horizon |
 | `T_SCALING_N_TRIALS` | Repetitions per T-scaling configuration; current 5 |
 | `T_SCALING_OUTPUT_DIR` | T-scaling base directory; default `outputs/<dataset>/T_scaling` (inside `multi_dataset/` when enabled) |
 | `T_SCALING_Y_SCALE` | `linear` (default) or `log`; the horizon x-axis stays linear |
-| `HORIZON` | Original data time steps to generate/use; ASSISTments requires a positive number of eligible interactions per student, one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
+| `HORIZON` | Original data time steps to generate/use; SEC counts retained P/S records per owner, ASSISTments counts eligible interactions per student, one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
 | `K` | Maximum suffix length in original data steps (30-minute steps for London); also the Bun et al. window size for binary `fixed_k` runs |
 | `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` selects up to ten values near the $\log_2 n$ boundary (scaled by categorical bit width), or provide values in $1,\ldots,T$ |
 | `ELL_VALUES` | Fixed-mode query lengths to evaluate; `None` means all $1,\ldots,k$ |
@@ -1390,6 +1499,7 @@ switch is `True`.
 |-- data_loader.py  # Domain-aware adapter boundary and built-in loaders
 |-- london_smartmeter.py # London CSV translation and validation CLI
 |-- assistments_2009.py # Binary student-interaction panels and horizon audit CLI
+|-- sec_insider.py  # Binary SEC owner-transaction panels and horizon audit CLI
 |-- main.py         # Experiment runner and plots
 |-- metrics.py      # Padding, configurable error, privacy, and tracking metrics
 |-- tests/           # Exact checks for every error aggregation

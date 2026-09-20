@@ -11,11 +11,11 @@ ROOT = Path(__file__).resolve().parent
 # ---------------------------------------------------------------------------
 # Stable dataset identifier and output-directory name. Built-in identifiers are
 # "sipp", "london_smartmeter_binary", "london_smartmeter_categorical",
-# "assistments_2009_2010_binary", "matrix", "demo", "categorical_matrix",
-# and "categorical_demo". For a new
-# source, use a new identifier and set DATASET_LOADER to a translation-layer
+# "assistments_2009_2010_binary", "sec_insider_2025_binary", "matrix", "demo",
+# "categorical_matrix", and "categorical_demo". For a new source, use a new
+# identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "assistments_2009_2010_binary"
+DATASET_MODE = "sec_insider_2025_binary"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -23,7 +23,7 @@ DATASET_MODE = "assistments_2009_2010_binary"
 DATASET_LOADER = None
 
 # Input file for sipp, matrix, or categorical_matrix mode; ignored by the two
-# generated demo modes, ASSISTments, and both London smart-meter modes.
+# generated demo modes, ASSISTments, SEC, and both London smart-meter modes.
 DATASET_PATH = ROOT / "pu2021.csv"
 
 # Download the public SIPP archive when its input file is missing.
@@ -42,6 +42,14 @@ ASSISTMENTS_PATH = (
 # True keeps main problems (original=1); False also includes scaffolding.
 # This filtering happens before the per-student horizon requirement.
 ASSISTMENTS_ORIGINAL_ONLY = True
+
+# Keep the four quarterly ZIPs here, with their original filenames:
+# 2025q1_form345.zip, ..., 2025q4_form345.zip. No extraction is needed.
+# One row per reporting owner CIK, including people and organizations.
+# Original Form 4, one owner per filing, non-derivative P=1 / S=0 only.
+# HORIZON counts transaction records, not days; shorter histories are excluded.
+SEC_INSIDER_DATA_DIR = ROOT / "data" / "sec_insider_transactions_2025"
+SEC_INSIDER_YEAR = 2025  # Quarterly filing releases, not a transaction-date filter.
 
 # London smart-meter partition files. Matching CSV files are combined without
 # recursively scanning subdirectories, so this can select one partition or a
@@ -64,10 +72,16 @@ LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 # Optional reproducible user subsample; None keeps all users.
 # ASSISTments main-problem presets for fixed_k or k_sweep (change BOTH values):
 #   Larger population: MAX_USERS = 946, HORIZON = 65
-#   Longer histories:  MAX_USERS = 100, HORIZON = 548  (active)
+#   Longer histories:  MAX_USERS = 100, HORIZON = 548
 # Students first need at least HORIZON interactions; MAX_USERS then caps the
 # eligible population. These are the largest horizons supporting each n.
-MAX_USERS = 100
+# SEC 2025 presets (change BOTH MAX_USERS and HORIZON):
+#   Larger population: MAX_USERS = 500, HORIZON = 26  (508 eligible owners)
+#   Initial run:       MAX_USERS = 200, HORIZON = 50  (212 eligible owners)
+#   Longer histories:  MAX_USERS = 100, HORIZON = 84  (102 eligible owners)
+# The largest supported T for n=200 is 51; for n=500 it is 26, for n=100, 84.
+# MAX_USERS is a cap after the horizon filter, with reproducible random sampling.
+MAX_USERS = 200
 
 # Demo population size and Markov transition probabilities.
 DEMO_N_USERS = 10000
@@ -103,16 +117,16 @@ RUN_T_SCALING = False
 
 # T-scaling settings are independent of HORIZON, K, K_SWEEP_VALUES, ELL_VALUES,
 # N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
-# If enabling T scaling, choose T_SCALING_N_VALUES=[100] with horizons <=548,
-# or T_SCALING_N_VALUES=[946] with horizons <=65. Every requested population
-# must fit the largest requested horizon; do not combine [100, 946] with T=548.
+# Every requested population must fit the largest requested horizon. SEC 2025:
+# n=200 permits T<=51; n=500 permits T<=26; n=100 permits T<=84.
+# ASSISTments: n=100 permits T<=548, or n=946 permits T<=65.
 # These are editable defaults; any nonempty unique positive integer lists are
 # supported, provided each k <= every T and the selected dataset is large enough.
-T_SCALING_T_VALUES = list(range(50, 550, 50))  # 50, 100, ..., 500
+T_SCALING_T_VALUES = [10, 20, 30, 40, 50]
 T_SCALING_K_VALUES = [2, 3]
-# The supplied ASSISTments file retains 136 students at T=500 (main problems).
+# The supplied SEC archives retain 212 owners at T=50.
 # Every horizon uses prefixes of the same cohort selected at maximum T.
-T_SCALING_N_VALUES = [100]
+T_SCALING_N_VALUES = [200]
 T_SCALING_N_TRIALS = 5
 T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Uses DATASET_MODE and its existing source settings, privacy/padding settings,
@@ -130,8 +144,9 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # uses the full translated horizon. ASSISTments requires an explicit positive
 # HORIZON, measured in eligible problem interactions per student. The supplied
 # corrected file supports T<=973 with main problems only (n decreases with T).
-# Paired with MAX_USERS above: use 65 for n=946, or 548 for n=100.
-HORIZON = 548
+# SEC also requires an explicit positive HORIZON, measured in retained P/S
+# records per owner. Its maximum is 2013 for n=1; see the n/T presets above.
+HORIZON = 50
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an

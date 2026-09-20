@@ -934,6 +934,7 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
         "london_smartmeter_binary",
         "london_smartmeter_categorical",
         "assistments_2009_2010_binary",
+        "sec_insider_2025_binary",
         "matrix",
         "demo",
         "categorical_demo",
@@ -964,6 +965,16 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
                 getattr(settings, "ASSISTMENTS_PATH"),
                 horizon=horizon,
                 original_only=getattr(settings, "ASSISTMENTS_ORIGINAL_ONLY", True),
+            )
+    elif mode == "sec_insider_2025_binary":
+        from sec_insider import load_sec_insider_binary
+
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed
+            return load_sec_insider_binary(
+                getattr(settings, "SEC_INSIDER_DATA_DIR"),
+                horizon=horizon,
+                year=getattr(settings, "SEC_INSIDER_YEAR", 2025),
             )
     elif mode == "london_smartmeter_binary":
         from london_smartmeter import load_london_smartmeter_binary
