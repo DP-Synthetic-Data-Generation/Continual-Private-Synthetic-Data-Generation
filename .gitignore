@@ -48,7 +48,7 @@ outputs-for-paper.tex
 pu2021.csv
 pu2021_csv.zip
 LCL-June2015v2_*.csv
-data/assistments_2009_2010/
+data/
 
 # Local editor and OS metadata
 .vscode/
