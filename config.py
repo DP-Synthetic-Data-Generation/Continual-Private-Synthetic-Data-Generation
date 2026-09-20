@@ -153,7 +153,7 @@ HORIZON = 50
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 4
+K = 16
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
