@@ -215,13 +215,13 @@ python -m pip install -r requirements.txt
 
 ## Quick start
 
-The default configuration uses the London smart-meter dataset. Download
-one or more CSV partition files as described under
-[London smart-meter data](#london-smart-meter-data), place them in
-`data/london_smartmeter/`, and validate the preprocessing:
+The default configuration uses the binary ASSISTments 2009–10 Skill Builder
+dataset. Download the corrected, collapsed CSV described under
+[ASSISTments data](#assistments-200910-skill-builder-data), place it in
+`data/assistments_2009_2010/`, and inspect the available horizons:
 
 ```bash
-python london_smartmeter.py --data-dir data/london_smartmeter
+python assistments_2009.py --horizon 50
 ```
 
 Then run the shared experiment pipeline:
@@ -234,10 +234,14 @@ Edit `config.py` to change the dataset, privacy budget, window size, selected
 horizon, number of trials, number of generated datasets, padding rule, or
 output location.
 
-Results are separated automatically by `DATASET_MODE`. The seven built-in modes
+The initial run uses `HORIZON = 50`, `K = 3`, `N_TRIALS = 5`, and
+`RUN_T_SCALING = False`. Increase the trial count for final experiments.
+
+Results are separated automatically by `DATASET_MODE`. The eight built-in modes
 write to `outputs/sipp`, `outputs/london_smartmeter_binary`, `outputs/matrix`,
 `outputs/demo`, `outputs/london_smartmeter_categorical`,
-`outputs/categorical_matrix`, and `outputs/categorical_demo`. A custom adapter
+`outputs/categorical_matrix`, `outputs/categorical_demo`, and
+`outputs/assistments_2009_2010_binary`. A custom adapter
 uses its configured mode as the output namespace. Multi-dataset runs add a
 `multi_dataset/` subtree so they do
 not overwrite single-dataset results.
@@ -356,7 +360,9 @@ python main.py
 directly; in that case, change the mode back when you finish. The old modes keep
 their existing settings and use the parameter-based output folders below.
 
-The lists above are defaults, not constraints on the implementation. You can
+The lists above are examples for generated data. The current ASSISTments
+configuration instead uses horizons 50 through 500 in steps of 50, windows
+`[2, 3]`, population `[100]`, and five trials. You can
 supply any nonempty lists of distinct positive integers. Every window length
 must fit every requested horizon. T-scaling uses its own lists and trial count,
 independently of `HORIZON`, `K`, `K_SWEEP_VALUES`, `ELL_VALUES`, `N_TRIALS`,
@@ -495,7 +501,7 @@ algorithm trials. Each dataset-level error metric is computed separately, then
 the `N_DATASETS` metric values are averaged into one trial value. Multi-dataset
 mode is rejected for loaders that do not declare support for independent
 draws. Both built-in demo loaders support independent draws. The built-in SIPP,
-London smart-meter, matrix, and categorical-matrix loaders are fixed-file
+London smart-meter, ASSISTments, matrix, and categorical-matrix loaders are fixed-file
 loaders; a custom bootstrap or resampling adapter can enable multi-dataset mode
 explicitly.
 
@@ -673,6 +679,94 @@ the default 1,440 half-hours, extend
 `LONDON_SMARTMETER_EVALUATION_END` within the timestamps covered by the raw
 partitions.
 
+### ASSISTments 2009–10 Skill Builder data
+
+Use the [corrected, collapsed CSV](https://drive.google.com/file/d/1NNXHFRxcArrU0ZJSb9BIL56vmUt5FhlE/view)
+linked from the [official dataset page](https://sites.google.com/site/assistmentsdata/home/2009-2010-assistment-data/skill-builder-data-2009-2010).
+The older release has known duplicate records. Keep the downloaded file at
+`data/assistments_2009_2010/skill_builder_data_corrected_collapsed.csv`.
+The raw directory is ignored by Git; preprocessing never modifies the input.
+
+```python
+DATASET_MODE = "assistments_2009_2010_binary"
+DATASET_LOADER = None
+ASSISTMENTS_PATH = (
+    ROOT / "data" / "assistments_2009_2010"
+    / "skill_builder_data_corrected_collapsed.csv"
+)
+ASSISTMENTS_ORIGINAL_ONLY = True
+HORIZON = 50
+K = 3
+N_TRIALS = 5
+RUN_T_SCALING = False
+MULTI_DATASET_MODE = False
+MAX_USERS = None
+```
+
+Each row is one student (`user_id`). Main problems (`original=1`) are retained
+by default; set `ASSISTMENTS_ORIGINAL_ONLY=False` to include scaffolding.
+Interactions are sorted by numeric `order_id` within each student. A student
+must have at least `HORIZON` eligible interactions, and contributes exactly
+their first `HORIZON` outcomes. Short histories are excluded, never padded or
+imputed. `HORIZON` must be an explicit positive integer; `None` is rejected.
+Skill fields are ignored, including missing skill labels.
+
+The outcome `correct=1` means correct on the first attempt; `0` includes
+incorrect responses or requesting help. Column `t` is the student's `t`-th
+eligible interaction, not a calendar date or a shared problem/skill.
+The supplied outcomes are preserved without deriving new labels. Required
+identifiers and binary outcomes are validated strictly. Repeated event IDs
+with matching required fields count once; conflicting events fail clearly.
+Different event IDs for the same student/problem remain separate interactions.
+The reader tries UTF-8 first and falls back to Windows-1252 for the original
+download's non-UTF-8 text fields.
+
+Audit the source and optionally validate a selected panel:
+
+```bash
+python assistments_2009.py --horizon 50 \
+  --report outputs/assistments_2009_2010_binary/preprocessing_report.json
+```
+
+The report records source checksum, preprocessing policy, exclusions, history
+lengths, and retained students at candidate horizons. It is a local data audit,
+not a private mechanism release. The loader returns only the binary matrix to
+the existing mechanisms; student IDs and skill fields are not matrix columns.
+
+For the supplied corrected CSV, there are 346,860 records and 4,217 students,
+with no repeated `order_id` values. Main-problem filtering retains 275,458
+interactions. The measured horizon/retention tradeoff is:
+
+| Horizon `T` | Students with at least `T` main-problem interactions |
+|---|---:|
+| 1 | 4,217 |
+| 20 | 2,112 |
+| 50 | 1,109 |
+| 100 | 688 |
+| 200 | 322 |
+| 300 | 225 |
+| 500 | 136 |
+| 750 | 17 |
+| 973 | 1 |
+
+The mathematical range for a nonempty panel is `1 <= T <= 973`, with
+`K <= T` also required. For a requested population `n`, the maximum horizon
+is the `n`-th largest eligible history length: for example, `n=1000` allows
+`T<=60`, `n=946` allows `T<=65`, `n=500` allows `T<=138`, and `n=100` allows
+`T<=548`. These figures describe this file and preprocessing policy; rerun the
+audit after changing either. Including scaffolding instead gives a maximum
+of 1,383 interactions, but changes the unit of an interaction.
+
+T-scaling loads the panel once at the largest requested horizon and reuses
+prefixes of the same selected students at every smaller horizon. Its current
+`T_SCALING_N_VALUES=[100]` fits the configured `T=50,100,...,500` grid. Fixed
+runs with different `HORIZON` values can retain different cohorts; use the
+T-scaling runner for comparisons that require a fixed cohort. Increasing the
+horizon selects students with longer recorded histories, so report retention
+alongside results. One row per student matches the existing fixed-panel,
+replace-one privacy unit; cohort selection and raw diagnostic reports are not
+automatically covered by the mechanisms' privacy accounting.
+
 ### Preprocessed binary matrix
 
 ```python
@@ -805,7 +899,9 @@ or to enable either capability.
 
 | Setting | Meaning |
 |---|---|
-| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `london_smartmeter_categorical`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
+| `DATASET_MODE` | Built-in loader name (`demo`, `matrix`, `sipp`, `london_smartmeter_binary`, `london_smartmeter_categorical`, `assistments_2009_2010_binary`, `categorical_demo`, or `categorical_matrix`), or the stable output identifier for a custom loader |
+| `ASSISTMENTS_PATH` | Corrected, collapsed 2009–10 Skill Builder CSV |
+| `ASSISTMENTS_ORIGINAL_ONLY` | Keep main problems before applying the per-student horizon requirement; default `True` |
 | `DATASET_LOADER` | `None` selects a built-in loader; otherwise provide a translation callable or `DatasetLoaderSpec` with domain metadata |
 | `LONDON_SMARTMETER_DATA_DIR` | Directory containing the London partition CSVs; defaults to `ROOT / "data" / "london_smartmeter"`; matching is nonrecursive |
 | `LONDON_SMARTMETER_FILE_PATTERN` | Filename or glob for the partition CSVs to combine, such as `LCL-June2015v2_*.csv` |
@@ -822,13 +918,13 @@ or to enable either capability.
 | `CATEGORICAL_ALPHABET` | Optional ordered alphabet for `categorical_matrix`; `None` infers stable first-seen order from the postprocessed panel |
 | `EXPERIMENT_MODE` | `fixed_k` for the query-length experiment, `k_sweep` for a fresh run at every configured $k$, or `t_scaling` for the horizon/population/window grid |
 | `RUN_T_SCALING` | `True` runs only T scaling; `False` uses `EXPERIMENT_MODE` |
-| `T_SCALING_T_VALUES` | Editable horizon list; default `list(range(50, 550, 10))` contains exactly 50 values |
-| `T_SCALING_K_VALUES` | Editable window list for T scaling; default `[4, 8, 16]` |
-| `T_SCALING_N_VALUES` | Editable population list for T scaling; default `[2000, 20000]` |
-| `T_SCALING_N_TRIALS` | Repetitions per T-scaling configuration; default 50 |
+| `T_SCALING_T_VALUES` | Editable horizon list; current `list(range(50, 550, 50))` contains ten values |
+| `T_SCALING_K_VALUES` | Editable window list for T scaling; current `[2, 3]` |
+| `T_SCALING_N_VALUES` | Editable population list for T scaling; current `[100]` fits ASSISTments at the largest configured horizon |
+| `T_SCALING_N_TRIALS` | Repetitions per T-scaling configuration; current 5 |
 | `T_SCALING_OUTPUT_DIR` | T-scaling base directory; default `outputs/<dataset>/T_scaling` (inside `multi_dataset/` when enabled) |
 | `T_SCALING_Y_SCALE` | `linear` (default) or `log`; the horizon x-axis stays linear |
-| `HORIZON` | Original data time steps to generate/use; one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
+| `HORIZON` | Original data time steps to generate/use; ASSISTments requires a positive number of eligible interactions per student, one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
 | `K` | Maximum suffix length in original data steps (30-minute steps for London); also the Bun et al. window size for binary `fixed_k` runs |
 | `K_SWEEP_VALUES` | Window lengths for `k_sweep`; `None` selects up to ten values near the $\log_2 n$ boundary (scaled by categorical bit width), or provide values in $1,\ldots,T$ |
 | `ELL_VALUES` | Fixed-mode query lengths to evaluate; `None` means all $1,\ldots,k$ |
@@ -1293,6 +1389,7 @@ switch is `True`.
 |-- config.py       # Experiment and dataset settings
 |-- data_loader.py  # Domain-aware adapter boundary and built-in loaders
 |-- london_smartmeter.py # London CSV translation and validation CLI
+|-- assistments_2009.py # Binary student-interaction panels and horizon audit CLI
 |-- main.py         # Experiment runner and plots
 |-- metrics.py      # Padding, configurable error, privacy, and tracking metrics
 |-- tests/           # Exact checks for every error aggregation

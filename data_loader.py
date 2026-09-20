@@ -933,6 +933,7 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
         "sipp",
         "london_smartmeter_binary",
         "london_smartmeter_categorical",
+        "assistments_2009_2010_binary",
         "matrix",
         "demo",
         "categorical_demo",
@@ -953,6 +954,16 @@ def configured_dataset_loader(settings: object) -> DatasetLoaderSpec:
                 getattr(settings, "AUTO_DOWNLOAD_SIPP"),
                 getattr(settings, "SIPP_CHUNK_ROWS"),
                 horizon,
+            )
+    elif mode == "assistments_2009_2010_binary":
+        from assistments_2009 import load_assistments_2009_binary
+
+        def load_builtin(*, seed: int, horizon: int | None) -> np.ndarray:
+            del seed
+            return load_assistments_2009_binary(
+                getattr(settings, "ASSISTMENTS_PATH"),
+                horizon=horizon,
+                original_only=getattr(settings, "ASSISTMENTS_ORIGINAL_ONLY", True),
             )
     elif mode == "london_smartmeter_binary":
         from london_smartmeter import load_london_smartmeter_binary

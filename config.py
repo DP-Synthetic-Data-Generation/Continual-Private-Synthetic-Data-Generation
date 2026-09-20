@@ -11,10 +11,11 @@ ROOT = Path(__file__).resolve().parent
 # ---------------------------------------------------------------------------
 # Stable dataset identifier and output-directory name. Built-in identifiers are
 # "sipp", "london_smartmeter_binary", "london_smartmeter_categorical",
-# "matrix", "demo", "categorical_matrix", and "categorical_demo". For a new
+# "assistments_2009_2010_binary", "matrix", "demo", "categorical_matrix",
+# and "categorical_demo". For a new
 # source, use a new identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "london_smartmeter_categorical"
+DATASET_MODE = "assistments_2009_2010_binary"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -22,7 +23,7 @@ DATASET_MODE = "london_smartmeter_categorical"
 DATASET_LOADER = None
 
 # Input file for sipp, matrix, or categorical_matrix mode; ignored by the two
-# generated demo modes and both London smart-meter modes.
+# generated demo modes, ASSISTments, and both London smart-meter modes.
 DATASET_PATH = ROOT / "pu2021.csv"
 
 # Download the public SIPP archive when its input file is missing.
@@ -30,6 +31,17 @@ AUTO_DOWNLOAD_SIPP = False
 
 # SIPP rows processed per chunk; smaller values reduce peak memory.
 SIPP_CHUNK_ROWS = 250_000
+
+# Corrected, collapsed ASSISTments Skill Builder CSV. Each student contributes
+# their first HORIZON chronological eligible interactions; shorter histories
+# are excluded, never padded. Skill labels do not enter the binary panel.
+ASSISTMENTS_PATH = (
+    ROOT / "data" / "assistments_2009_2010"
+    / "skill_builder_data_corrected_collapsed.csv"
+)
+# True keeps main problems (original=1); False also includes scaffolding.
+# This filtering happens before the per-student horizon requirement.
+ASSISTMENTS_ORIGINAL_ONLY = True
 
 # London smart-meter partition files. Matching CSV files are combined without
 # recursively scanning subdirectories, so this can select one partition or a
@@ -50,7 +62,12 @@ LONDON_SMARTMETER_CHUNK_ROWS = 250_000
 LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 
 # Optional reproducible user subsample; None keeps all users.
-MAX_USERS = None
+# ASSISTments main-problem presets for fixed_k or k_sweep (change BOTH values):
+#   Larger population: MAX_USERS = 946, HORIZON = 65
+#   Longer histories:  MAX_USERS = 100, HORIZON = 548  (active)
+# Students first need at least HORIZON interactions; MAX_USERS then caps the
+# eligible population. These are the largest horizons supporting each n.
+MAX_USERS = 100
 
 # Demo population size and Markov transition probabilities.
 DEMO_N_USERS = 10000
@@ -82,15 +99,20 @@ EXPERIMENT_MODE = "fixed_k"
 # True runs only the T-scaling experiment, without changing EXPERIMENT_MODE.
 # False uses EXPERIMENT_MODE as usual. Leave EXPERIMENT_MODE at "fixed_k" or
 # "k_sweep" to enable/disable T scaling using this switch alone.
-RUN_T_SCALING = True
+RUN_T_SCALING = False
 
 # T-scaling settings are independent of HORIZON, K, K_SWEEP_VALUES, ELL_VALUES,
 # N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
+# If enabling T scaling, choose T_SCALING_N_VALUES=[100] with horizons <=548,
+# or T_SCALING_N_VALUES=[946] with horizons <=65. Every requested population
+# must fit the largest requested horizon; do not combine [100, 946] with T=548.
 # These are editable defaults; any nonempty unique positive integer lists are
 # supported, provided each k <= every T and the selected dataset is large enough.
 T_SCALING_T_VALUES = list(range(50, 550, 50))  # 50, 100, ..., 500
 T_SCALING_K_VALUES = [2, 3]
-T_SCALING_N_VALUES = [946]
+# The supplied ASSISTments file retains 136 students at T=500 (main problems).
+# Every horizon uses prefixes of the same cohort selected at maximum T.
+T_SCALING_N_VALUES = [100]
 T_SCALING_N_TRIALS = 5
 T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Uses DATASET_MODE and its existing source settings, privacy/padding settings,
@@ -105,15 +127,18 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Demo modes generate this many steps; matrix and London modes use this many
 # leading columns. Each London column is one half-hour, so HORIZON = 100 means
 # the first 100 evaluation half-hours. SIPP requires 1 <= HORIZON <= 12; None
-# uses the full translated horizon.
-HORIZON = 500
+# uses the full translated horizon. ASSISTments requires an explicit positive
+# HORIZON, measured in eligible problem interactions per student. The supplied
+# corrected file supports T<=973 with main problems only (n decreases with T).
+# Paired with MAX_USERS above: use 65 for n=946, or 548 for n=100.
+HORIZON = 548
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 16
+K = 4
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.

@@ -488,12 +488,22 @@ def _save_metadata(settings, output, dataset_mode, alphabet, families, *, n, k):
     )
     source_names = {
         name for name in dir(settings)
-        if name.startswith("LONDON_SMARTMETER_")
+        if name.startswith(("LONDON_SMARTMETER_", "ASSISTMENTS_"))
     }
     metadata = {
         name: getattr(settings, name, None)
         for name in sorted(set(setting_names) | source_names)
     }
+    if (
+        dataset_mode == "assistments_2009_2010_binary"
+        and getattr(settings, "DATASET_LOADER", None) is None
+    ):
+        from assistments_2009 import assistments_source_metadata
+
+        metadata["source_provenance"] = assistments_source_metadata(
+            settings.ASSISTMENTS_PATH,
+            original_only=getattr(settings, "ASSISTMENTS_ORIGINAL_ONLY", True),
+        )
     metadata.update({
         f"T_SCALING_{suffix}_VALUES": _values(settings, suffix)
         for suffix in ("T", "K", "N")
