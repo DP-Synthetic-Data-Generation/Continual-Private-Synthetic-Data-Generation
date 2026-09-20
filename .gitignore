@@ -14,11 +14,32 @@ venv/
 env/
 .uv-cache/
 
-# Generated experiment outputs
-outputs/
-outputs_old/
+# Generated experiment outputs: track images only
+outputs/**
+outputs_old/**
+sanity_check/**
+!outputs/**/
+!outputs_old/**/
+!sanity_check/**/
+!outputs/**/*.[pP][nN][gG]
+!outputs_old/**/*.[pP][nN][gG]
+!sanity_check/**/*.[pP][nN][gG]
+!outputs/**/*.[jJ][pP][gG]
+!outputs_old/**/*.[jJ][pP][gG]
+!sanity_check/**/*.[jJ][pP][gG]
+!outputs/**/*.[jJ][pP][eE][gG]
+!outputs_old/**/*.[jJ][pP][eE][gG]
+!sanity_check/**/*.[jJ][pP][eE][gG]
+!outputs/**/*.[sS][vV][gG]
+!outputs_old/**/*.[sS][vV][gG]
+!sanity_check/**/*.[sS][vV][gG]
+!outputs/**/*.[gG][iI][fF]
+!outputs_old/**/*.[gG][iI][fF]
+!sanity_check/**/*.[gG][iI][fF]
+!outputs/**/*.[wW][eE][bB][pP]
+!outputs_old/**/*.[wW][eE][bB][pP]
+!sanity_check/**/*.[wW][eE][bB][pP]
 tmp/
-sanity_check/
 experiment_draft.tex
 experiment_review.md
 
@@ -36,4 +57,3 @@ Thumbs.db
 # Logs and scratch files
 *.log
 *.tmp
-
