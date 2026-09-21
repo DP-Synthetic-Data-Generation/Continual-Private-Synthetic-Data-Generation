@@ -14,6 +14,10 @@ experimental direct $d$-ary extension of Bun's mechanism. All three outputs
 are evaluated using native categorical suffix histograms. Every mechanism
 protects each user's complete trajectory.
 
+For the complete path from raw source files to the binary and categorical
+input panels, see [Dataset preprocessing](dataset_preprocessing.md), including
+filtering, duplicate handling, time units, cohort selection, and source audits.
+
 
 ## How the three binary algorithms compare
 

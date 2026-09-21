@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 # "categorical_matrix", and "categorical_demo". For a new source, use a new
 # identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "sec_insider_2025_binary"
+DATASET_MODE = "london_smartmeter_categorical"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -113,7 +113,7 @@ EXPERIMENT_MODE = "fixed_k"
 # True runs only the T-scaling experiment, without changing EXPERIMENT_MODE.
 # False uses EXPERIMENT_MODE as usual. Leave EXPERIMENT_MODE at "fixed_k" or
 # "k_sweep" to enable/disable T scaling using this switch alone.
-RUN_T_SCALING = False
+RUN_T_SCALING = True
 
 # T-scaling settings are independent of HORIZON, K, K_SWEEP_VALUES, ELL_VALUES,
 # N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
@@ -122,11 +122,11 @@ RUN_T_SCALING = False
 # ASSISTments: n=100 permits T<=548, or n=946 permits T<=65.
 # These are editable defaults; any nonempty unique positive integer lists are
 # supported, provided each k <= every T and the selected dataset is large enough.
-T_SCALING_T_VALUES = [10, 20, 30, 40, 50]
-T_SCALING_K_VALUES = [2, 3]
+T_SCALING_T_VALUES = list(range(50, 501, 50)) 
+T_SCALING_K_VALUES = [2, 3, 4]
 # The supplied SEC archives retain 212 owners at T=50.
 # Every horizon uses prefixes of the same cohort selected at maximum T.
-T_SCALING_N_VALUES = [200]
+T_SCALING_N_VALUES = [946]
 T_SCALING_N_TRIALS = 10
 T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Uses DATASET_MODE and its existing source settings, privacy/padding settings,
@@ -147,14 +147,14 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # corrected file supports T<=973 with main problems only (n decreases with T).
 # SEC also requires an explicit positive HORIZON, measured in retained P/S
 # records per owner. Its maximum is 2013 for n=1; see the n/T presets above.
-HORIZON = 50
+HORIZON = 500
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 16
+K = 4
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.
@@ -312,7 +312,8 @@ COMBINED_TIME_Y_SCALE = "linear"  # Valid: linear or log.
 # outputs/categorical_demo/k=8_T=30_n=2000/. These derived aliases are updated
 # together before any snapshots, CSVs, or figures are saved.
 # ---------------------------------------------------------------------------
-OUTPUT_ROOT = ROOT / "outputs"
+# OUTPUT_ROOT = ROOT / "outputs"
+OUTPUT_ROOT = ROOT / "outputs_paper_v2"
 DATASET_OUTPUT_DIR = OUTPUT_ROOT / normalize_dataset_identifier(DATASET_MODE)
 EVALUATION_OUTPUT_DIR = (
     DATASET_OUTPUT_DIR / "multi_dataset"
