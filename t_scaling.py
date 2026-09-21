@@ -39,6 +39,7 @@ from data_loader import (
     resolve_categorical_alphabet,
 )
 from output_paths import family_directory, grid_label, run_directory
+from plot_labels import algorithm_label
 from metrics import (
     categorical_padding_per_bin,
     evaluate_categorical_error_metrics,
@@ -82,6 +83,7 @@ MECHANISM_IDS = {
 }
 SEED_NAMESPACE = 0x5453434C
 METRIC = "max_time_max_string_error"
+L1_METRIC = "max_time_l1_error"
 
 
 @dataclass
@@ -304,8 +306,11 @@ def _evaluate_release(release, truth, n, k, trial, mode, categorical):
         time_ell_values=(), pattern_error_ell_values=(),
         compute_max_time_max_string=True, compute_average_time_max_string=False,
     )
-    # Other consumers collect L1 rows; this sweep deliberately retains only E_k.
-    return float(evaluated.by_length[0][METRIC])
+    # Both metrics come from the same release and use the original n.
+    return {
+        METRIC: float(evaluated.by_length[0][METRIC]),
+        L1_METRIC: float(evaluated.l1_by_length[0][L1_METRIC]),
+    }
 
 
 def _point_rows(settings, masters, alphabet, n, k, horizon, modes, dataset_mode):
@@ -355,7 +360,8 @@ def _point_rows(settings, masters, alphabet, n, k, horizon, modes, dataset_mode)
                     for mode in evaluation_modes:
                         rows.append({
                             **context, "algorithm": LABELS[mode], "mode": mode,
-                            METRIC: np.nan, "succeeded": False,
+                            METRIC: np.nan, L1_METRIC: np.nan,
+                            "succeeded": False,
                             "failure_reason": message,
                         })
                     print(
@@ -367,10 +373,10 @@ def _point_rows(settings, masters, alphabet, n, k, horizon, modes, dataset_mode)
                         **tracking_record(release, trial), **context,
                         "mechanism": mechanism,
                     })
-                    for mode, value in values.items():
+                    for mode, metrics in values.items():
                         rows.append({
                             **context, "algorithm": LABELS[mode], "mode": mode,
-                            METRIC: value, "succeeded": True, "failure_reason": "",
+                            **metrics, "succeeded": True, "failure_reason": "",
                         })
                 finally:
                     # No release survives into the next mechanism or trial.
@@ -388,6 +394,7 @@ def _assemble(dataset_rows, tracking_rows, dataset_count) -> TScalingResult:
         logical_rows.append({
             **dict(zip(keys, key)), "succeeded": succeeded,
             METRIC: float(group[METRIC].mean()) if succeeded else np.nan,
+            L1_METRIC: float(group[L1_METRIC].mean()) if succeeded else np.nan,
             "dataset_count": dataset_count,
             "failure_reason": "; ".join(dict.fromkeys(group.loc[~group.succeeded, "failure_reason"])),
         })
@@ -399,9 +406,12 @@ def _assemble(dataset_rows, tracking_rows, dataset_count) -> TScalingResult:
         count = len(values)
         mean = float(values.mean()) if count else np.nan
         std = float(values.std(ddof=1)) if count > 1 else np.nan
+        l1_values = group.loc[group.succeeded, L1_METRIC]
         summaries.append({
             **dict(zip(summary_keys, key)), "mean_error": mean,
             "std_error": std,
+            "mean_l1_error": float(l1_values.mean()) if count else np.nan,
+            "std_l1_error": float(l1_values.std(ddof=1)) if count > 1 else np.nan,
             "successful_trials": count, "failed_trials": len(group) - count,
             "requested_trials": len(group), "dataset_count": dataset_count,
         })
@@ -529,6 +539,11 @@ def _save_metadata(settings, output, dataset_mode, alphabet, families, *, n, k):
         "dataset_count": int(settings.N_DATASETS) if settings.MULTI_DATASET_MODE else 1,
         "comparison_families": families,
         "metric": "maximum over patterns and times k..T of absolute count error / n",
+        "l1_metric": "maximum over times k..T of sum over length-k patterns of absolute count error / n",
+        "metric_columns": {
+            "L_inf": {"trials": METRIC, "mean": "mean_error", "std": "std_error"},
+            "L_1": {"trials": L1_METRIC, "mean": "mean_l1_error", "std": "std_l1_error"},
+        },
         "ell": "k",
         "bun_raw_estimand": "normalized-count",
         "aggregation": "mean across datasets within trial, then mean across successful complete trials",
@@ -611,7 +626,7 @@ def _plot_pair(result, settings, output, dataset_mode, n, k, families, alphabet=
                 axis.plot(
                     selected["T"].to_numpy(),
                     selected.mean_error.to_numpy(),
-                    color=COLORS[mode], label=LABELS[mode],
+                    color=COLORS[mode], label=algorithm_label(mode, LABELS[mode]),
                     marker={
                         "bun_blackbox_categorical": "s",
                         "bun_direct_categorical": "D",

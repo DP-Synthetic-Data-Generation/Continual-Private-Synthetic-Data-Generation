@@ -58,6 +58,7 @@ from metrics import (
 )
 
 from output_paths import family_directory, run_directory
+from plot_labels import algorithm_label
 
 OUR_COLOR = "tab:orange"
 OUR_PRIVATE_SYNOPSIS_COLOR = "tab:green"
@@ -837,6 +838,11 @@ def clear_csv_outputs() -> None:
         "error_pattern_distribution.csv",
         "error_by_k_trials.csv",
         "error_by_k_summary.csv",
+        "error_l1_by_length_trials.csv",
+        "error_l1_by_length_summary.csv",
+        "error_l1_by_time_trials.csv",
+        "error_l1_by_k_trials.csv",
+        "error_l1_by_k_summary.csv",
         "mechanism_tracking.csv",
         "privacy_summary.csv",
     ):
@@ -1119,7 +1125,11 @@ def configured_legend_handles(
     for axis in axes:
         handles, labels = axis.get_legend_handles_labels()
         handles_by_label.update(zip(labels, handles))
-    ordered_labels = list(dict.fromkeys(frame["algorithm"].astype(str)))
+    modes = frame["mode"] if "mode" in frame else [""] * len(frame)
+    ordered_labels = list(dict.fromkeys(
+        algorithm_label(str(mode), algorithm)
+        for mode, algorithm in zip(modes, frame["algorithm"])
+    ))
     ordered_labels = [
         label for label in ordered_labels if label in handles_by_label
     ]
@@ -1335,7 +1345,7 @@ def _plot_error_curve(
             linewidth=2,
             linestyle="--" if uses_raw_error_axis(mode) else "-",
             color=algorithm_color(algorithm, mode),
-            label=algorithm,
+            label=algorithm_label(mode, algorithm),
         )
 
     if vertical_reference is not None:
@@ -1707,7 +1717,7 @@ def plot_pattern_error_distribution(
             color=algorithm_color(str(algorithm), mode),
             linestyle="-",
             linewidth=2.2,
-            label=str(algorithm),
+            label=algorithm_label(mode, algorithm),
         )
 
     assert reference_edges is not None
@@ -2102,7 +2112,7 @@ def plot_trial_strip_chart(
                 marker=marker,
                 linewidth=2.2,
                 markersize=5,
-                label=str(algorithm),
+                label=algorithm_label(mode, algorithm),
             )
         )
 
@@ -2136,11 +2146,9 @@ def plot_trial_strip_chart(
 def trial_plot_mechanism_offsets(
     x_column: str, mechanism_count: int
 ) -> np.ndarray:
-    """Return horizontal positions for overlaid or dodged trial plots."""
+    """Keep all mechanisms centered at the actual time or pattern length."""
 
-    if x_column == "ell" or mechanism_count == 1:
-        return np.zeros(mechanism_count, dtype=float)
-    return np.linspace(-0.24, 0.24, mechanism_count)
+    return np.zeros(mechanism_count, dtype=float)
 
 
 def limited_x_tick_values(
@@ -2275,7 +2283,7 @@ def draw_trial_violin_axis(
                 alpha=0.55,
                 marker=marker,
                 markersize=5,
-                label=str(algorithm),
+                label=algorithm_label(mode, algorithm),
             )
         )
 
@@ -2574,7 +2582,7 @@ def plot_combined_time_max_string_means(
                 markeredgewidth=1.3,
                 zorder=zorder,
                 markevery=(marker_offset, mark_every),
-                label=f"{algorithm}, " + rf"$\ell={ell}$",
+                label=f"{algorithm_label(str(mode), algorithm)}, " + rf"$\ell={ell}$",
             )
             experiment_handles.append(handle)
             plotted_means.append(means.to_numpy(dtype=float))
@@ -2998,6 +3006,9 @@ def _present_fixed_error_experiment_result(
         result.trial_variability_summary,
         result.tracking,
         result.privacy,
+        l1_error_by_length_trials=result.l1_error_by_length_trials,
+        l1_error_by_time_trials=result.l1_error_by_time_trials,
+        l1_error_by_length_summary=result.l1_error_by_length_summary,
     )
     pattern_distribution_outputs = prepare_pattern_error_distribution_bins(
         result.pattern_error_distribution,
@@ -3986,6 +3997,10 @@ def csv_error_experiment_results(
     trial_variability_summary,
     tracking,
     privacy,
+    *,
+    l1_error_by_length_trials=None,
+    l1_error_by_time_trials=None,
+    l1_error_by_length_summary=None,
 ):
     # Also replace the complete table set when called without main(). Pattern
     # distributions are written separately after these scalar tables.
@@ -4024,6 +4039,17 @@ def csv_error_experiment_results(
                 / "error_max_string_by_time_trials.csv",
                 index=False,
             )
+        # Retain the same per-trial values used by the L1 figures, including
+        # time averages and per-release errors needed to rebuild violins.
+        for filename, frame in (
+            ("error_l1_by_length_trials.csv", l1_error_by_length_trials),
+            ("error_l1_by_length_summary.csv", l1_error_by_length_summary),
+            ("error_l1_by_time_trials.csv", l1_error_by_time_trials),
+        ):
+            if frame is not None and not frame.empty:
+                add_parameters(frame, config.K, horizon, n_users).to_csv(
+                    config.CSV_OUTPUT_DIR / filename, index=False
+                )
         add_parameters(tracking, config.K, horizon, n_users).to_csv(
             config.CSV_OUTPUT_DIR / "mechanism_tracking.csv", index=False
         )
@@ -4105,6 +4131,14 @@ def csv_k_sweep_results(
     ).to_csv(
         config.CSV_OUTPUT_DIR / "error_by_k_summary.csv", index=False
     )
+    for filename, frame in (
+        ("error_l1_by_k_trials.csv", result.l1_error_by_k_trials),
+        ("error_l1_by_k_summary.csv", result.l1_error_by_k_summary),
+    ):
+        if not frame.empty:
+            add_k_sweep_parameters(frame, horizon, n_users).to_csv(
+                config.CSV_OUTPUT_DIR / filename, index=False
+            )
     add_k_sweep_parameters(result.tracking, horizon, n_users).to_csv(
         config.CSV_OUTPUT_DIR / "mechanism_tracking.csv", index=False
     )

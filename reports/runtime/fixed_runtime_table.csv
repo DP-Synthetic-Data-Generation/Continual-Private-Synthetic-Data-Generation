@@ -1,0 +1,10 @@
+dataset,n,T,k,rho,beta,runtime_scope,Ours-Bin,Ours-Cat,BGNZ-Bin,BGNZ-Red,BGNZ-Dir,source_file
+ASSISTments,100,548,16,0.05,0.05,binary_release_loop,19.665160763757303,,52.60841169453226,,,outputs/assistments_2009_2010_binary/k=16_T=548_n=100/csv/mechanism_tracking.csv
+ASSISTments,1109,50,3,0.05,0.05,binary_release_loop,0.016770429071038963,,0.0031964707188308237,,,outputs/assistments_2009_2010_binary/k=3_T=50_n=1109/csv/mechanism_tracking.csv
+ASSISTments,100,548,4,0.05,0.05,binary_release_loop,0.2030080974660814,,0.040377766797319053,,,outputs/assistments_2009_2010_binary/k=4_T=548_n=100/csv/mechanism_tracking.csv
+Artificial categorical,2000,500,4,0.05,0.05,mechanism_call,,2.2134406787529586,,23.83342738175299,4.986941630789079,outputs/categorical_demo/k=4_T=500_n=2000/csv/mechanism_tracking.csv
+Artificial binary,10000,500,16,0.05,0.05,binary_release_loop,19.231994134285486,,26.336114410455338,,,outputs/demo/k=16_T=500_n=10000/csv/mechanism_tracking.csv
+London binary,155,500,16,0.05,0.05,binary_release_loop,12.675394241604954,,33.0200497230608,,,outputs/london_smartmeter_binary/k=16_T=500_n=155/csv/mechanism_tracking.csv
+SEC,200,50,16,0.05,0.05,binary_release_loop,1.4572160548437387,,3.643750540604815,,,outputs/sec_insider_2025_binary/k=16_T=50_n=200/csv/mechanism_tracking.csv
+SEC,200,50,4,0.05,0.05,binary_release_loop,0.021742805438116193,,0.0036919192038476468,,,outputs/sec_insider_2025_binary/k=4_T=50_n=200/csv/mechanism_tracking.csv
+SIPP,24038,12,4,0.05,0.05,binary_release_loop,0.007406154135242105,,0.0003787547443062067,,,outputs/sipp/k=4_T=12_n=24038/csv/mechanism_tracking.csv

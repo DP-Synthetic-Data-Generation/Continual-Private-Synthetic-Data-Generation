@@ -127,7 +127,7 @@ T_SCALING_K_VALUES = [2, 3]
 # The supplied SEC archives retain 212 owners at T=50.
 # Every horizon uses prefixes of the same cohort selected at maximum T.
 T_SCALING_N_VALUES = [200]
-T_SCALING_N_TRIALS = 5
+T_SCALING_N_TRIALS = 10
 T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Uses DATASET_MODE and its existing source settings, privacy/padding settings,
 # random seed, and multi-dataset settings. Binary algorithm selections use the
@@ -135,6 +135,7 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Only ell=k is evaluated: average over trials of maximum normalized absolute
 # count error over patterns and times k,...,T. Every denominator is the original
 # n, including Bun's padded output; RAW_BASELINE_ESTIMAND applies to other modes.
+# CSVs also retain maximum-over-time L1 error from the same mechanism releases.
 # SIPP needs T <= 12. Categorical alphabets larger than binary generally require
 # much smaller k than these binary defaults because their domains grow as d**k.
 
@@ -237,9 +238,9 @@ EVALUATE_TRIAL_VARIABILITY = True
 # Vertical scales for error figures. False uses the default linear axis. True
 # uses log, or symmetric-log if an error is zero.
 PRIVATE_SYNOPSIS_PLOTS_USE_LOG_SCALE = False
-PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = True
+PRIVATE_SYNTHETIC_DATA_PLOTS_USE_LOG_SCALE = False
 # Vertical scale for the categorical mechanisms' error figures.
-CATEGORICAL_PLOTS_USE_LOG_SCALE = True
+CATEGORICAL_PLOTS_USE_LOG_SCALE = False
 
 # ---------------------------------------------------------------------------
 # Algorithms shown in each plot family
@@ -303,7 +304,7 @@ COMBINED_TIME_VARIABILITY_ELL_VALUES = None
 
 # Scale used only by the combined across-trial mean figure. The default log
 # scale uses decimal 1-2-5 ticks and tight data-driven limits.
-COMBINED_TIME_Y_SCALE = "log"  # Valid: linear or log.
+COMBINED_TIME_Y_SCALE = "linear"  # Valid: linear or log.
 
 # ---------------------------------------------------------------------------
 # Results are grouped by dataset and actual experiment parameters. main.py

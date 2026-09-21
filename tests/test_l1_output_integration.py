@@ -118,7 +118,7 @@ class L1OutputIntegrationTests(unittest.TestCase):
             config.PRIVATE_SYNTHETIC_DATA_OUTPUT_DIR,
         )
 
-    def test_fixed_presenter_adds_l1_plots_without_copying_csv_or_distribution(
+    def test_fixed_presenter_saves_l1_values_and_adds_plots_without_copying_distribution(
         self,
     ) -> None:
         comparison = self.comparison("ours_vs_private_synthetic_data")
@@ -179,9 +179,12 @@ class L1OutputIntegrationTests(unittest.TestCase):
                 n_users=10,
             )
 
-        # The legacy and L1 figures share releases, but only the legacy CSV
-        # and per-pattern distribution are persisted.
+        # Both metrics share releases and one export call. The per-pattern
+        # distribution is shared rather than duplicated for each norm.
         save_csv.assert_called_once()
+        self.assertIs(save_csv.call_args.kwargs["l1_error_by_length_trials"], result.l1_error_by_length_trials)
+        self.assertIs(save_csv.call_args.kwargs["l1_error_by_time_trials"], result.l1_error_by_time_trials)
+        self.assertIs(save_csv.call_args.kwargs["l1_error_by_length_summary"], l1_summary)
         prepare_distribution.assert_called_once_with(
             pattern_distribution, [1], 10
         )

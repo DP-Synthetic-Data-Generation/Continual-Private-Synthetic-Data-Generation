@@ -203,6 +203,10 @@ class TScalingTests(unittest.TestCase):
         self.assertAlmostEqual(errors["ours"], 3 / 4)
         self.assertAlmostEqual(errors["bun-debiased"], 3 / 4)
         self.assertAlmostEqual(errors["bun-raw"], (3 + 3) / 4)
+        l1_errors = result.trials.set_index("mode")["max_time_l1_error"]
+        self.assertAlmostEqual(l1_errors["ours"], 6 / 4)
+        self.assertAlmostEqual(l1_errors["bun-debiased"], 6 / 4)
+        self.assertAlmostEqual(l1_errors["bun-raw"], 4 * 3 / 4)
         self.assertEqual(set(result.trials["ell"]), {2})
         self.assertFalse(any("average_time" in col for col in result.trials))
         self.assertFalse(any("average_time" in col for col in result.summary))
@@ -302,6 +306,8 @@ class TScalingTests(unittest.TestCase):
         self.assertEqual(len(result.trials), 2)
         np.testing.assert_allclose(result.trials["max_time_max_string_error"], 0.5)
         np.testing.assert_allclose(result.summary["mean_error"], 0.5)
+        np.testing.assert_allclose(result.trials["max_time_l1_error"], 1.0)
+        np.testing.assert_allclose(result.summary["mean_l1_error"], 1.0)
 
     def test_failed_bun_panel_excludes_the_whole_logical_trial(self):
         loader = DatasetLoaderSpec(
@@ -347,6 +353,8 @@ class TScalingTests(unittest.TestCase):
         failed = result.trials.loc[~result.trials.succeeded]
         self.assertEqual(len(failed), 2)
         self.assertTrue(failed["max_time_max_string_error"].isna().all())
+        self.assertTrue(failed["max_time_l1_error"].isna().all())
+        self.assertTrue(result.dataset_trials.loc[~result.dataset_trials.succeeded, "max_time_l1_error"].isna().all())
         self.assertTrue(failed["failure_reason"].str.contains("negative padded count").all())
         self.assertEqual((~result.tracking.succeeded).sum(), 1)
         self.assertTrue((result.summary.successful_trials == 2).all())
@@ -355,6 +363,9 @@ class TScalingTests(unittest.TestCase):
         errors = result.summary.set_index("mode")["mean_error"]
         self.assertEqual(errors["bun-raw"], 5.0)
         self.assertEqual(errors["bun-debiased"], 0.0)
+        l1_errors = result.summary.set_index("mode")["mean_l1_error"]
+        self.assertEqual(l1_errors["bun-raw"], 20.0)
+        self.assertEqual(l1_errors["bun-debiased"], 0.0)
 
     def test_memory_failure_stops_sweep_and_preserves_completed_horizons(self):
         for wrapped in (False, True):
@@ -404,6 +415,7 @@ class TScalingTests(unittest.TestCase):
                 )
                 self.assertEqual(set(saved["T"]), {3})
                 self.assertEqual(saved.successful_trials.tolist(), [2])
+                self.assertEqual(saved.mean_l1_error.tolist(), [4 * 20 / 6])
 
     def test_binary_real_mechanisms_render_separate_linear_figures_and_save_results(self):
         sentinel = self.output / "existing_other_experiment.txt"
@@ -459,6 +471,19 @@ class TScalingTests(unittest.TestCase):
         self.assertEqual(metadata["RANDOM_SEED"], settings.RANDOM_SEED)
         self.assertEqual(metadata["T_SCALING_T_VALUES"], [3, 4])
         self.assertEqual(metadata["T_SCALING_N_TRIALS"], 2)
+        self.assertEqual(metadata["metric_columns"]["L_1"], {
+            "trials": "max_time_l1_error", "mean": "mean_l1_error", "std": "std_l1_error",
+        })
+        csv_output = run_directory(self.output, [2], [3, 4], 6) / "csv"
+        saved_trials = t_scaling.pd.read_csv(csv_output / "demo_t_scaling_trials.csv")
+        saved_summary = t_scaling.pd.read_csv(csv_output / "demo_t_scaling_summary.csv")
+        saved_dataset_trials = t_scaling.pd.read_csv(csv_output / "demo_t_scaling_dataset_trials.csv")
+        # Plot means and variability can be recovered using only saved trials.
+        recovered = saved_trials.loc[saved_trials.succeeded].groupby(["n", "k", "T", "mode"])["max_time_l1_error"].agg(["mean", "std"])
+        summary = saved_summary.set_index(["n", "k", "T", "mode"])
+        np.testing.assert_allclose(summary.loc[recovered.index, "mean_l1_error"], recovered["mean"])
+        np.testing.assert_allclose(summary.loc[recovered.index, "std_l1_error"], recovered["std"], atol=1e-14)
+        np.testing.assert_allclose(saved_dataset_trials["max_time_l1_error"], result.dataset_trials["max_time_l1_error"])
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve me")
         self.assertEqual(vars(settings), original_settings)
         self.assertEqual(vars(config), original_config)

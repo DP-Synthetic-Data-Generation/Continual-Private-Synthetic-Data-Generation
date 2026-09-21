@@ -1,0 +1,630 @@
+\section{Experiments}
+\newcommand{\oursbin}{\textsf{Ours-Bin}}
+\newcommand{\ourscat}{\textsf{Ours-Cat}}
+\newcommand{\bgnzbin}{\textsf{BGNZ-Bin}}
+\newcommand{\bgnzred}{\textsf{BGNZ-Red}}
+\newcommand{\bgnzdir}{\textsf{BGNZ-Dir}}
+\nb{The section is being written and it's not final yet.}
+
+
+In this section, we compare our algorithms with the fixed time window synthetic data mechanism of \cite{bun2024continual}. We use artificial as well as real world longitudinal datasets with binary as well as categorical alphabets. We first describe the mechanisms and datasets, then introduce each evaluation metric and the results.
+
+\subsection{Mechanisms}
+
+\paragraph{Binary Data Mechanisms.}
+On binary datasets, we compare Algorithm \ref{alg:continual}, denoted by \oursbin, with the fixed time window mechanism of \cite{bun2024continual}, denoted by \bgnzbin.
+\oursbin{} generates a synthetic update at every time step. It maintains $n$ synthetic users and generates consistent counts for every pattern length $1\le \ell\le \min(k,t)$.
+\bgnzbin{} releases a synthetic dataset for the histogram of length $k$ patterns. It adds discrete Gaussian noise and nonnegative padding to the histogram bins and uses randomized rounding. We extend the algorithm in the obvious way to obtain the counts of a pattern $s$ of length $\ell<k$: we sum the released counts of the $2^{k-\ell}$ length $k$ patterns that have $s$ as a suffix.
+
+\paragraph{Categorical Data Mechanisms.}
+Let $\Sigma$ be an alphabet of size $\alphabetsize>2$, and let $\codebits=\lceil\log_2\alphabetsize\rceil$. On categorical datasets, we first run Algorithm \ref{alg:categorical}, denoted by \ourscat, which encodes each category as $\codebits$ bits and runs one instance of \oursbin{} with binary window length $\codebits k$, binary horizon $\codebits T$, and privacy budget $\rho$. After the $\codebits$ binary microsteps corresponding to one categorical time step, it decodes the new synthetic bits and releases a categorical synthetic update. 
+
+\cite{bun2024continual} claims that their mechanism and analysis extend to categorical data. We implement the direct extension to the histogram over the $\alphabetsize^k$ patterns in $\Sigma^k$ and denote this mechanism by \bgnzdir. 
+At each release $t=k,\ldots,T$, according to Algorithm \ref{algo:bunetal-categorical}, we add independent discrete Gaussian noise and padding to each histogram bin. For each $z\in\Sigma^{k-1}$, we then make the new counts consistent with the number of existing synthetic users ending in $z$. We distribute the discrepancy equally among the $\alphabetsize$ possible next categories and apply randomized rounding to preserve the required sum. Finally, we extend the corresponding synthetic users according to these integer counts.
+
+As in the binary case, we sum for every pattern $s\in\Sigma^\ell$ with $\ell <k$ the released counts of the $\alphabetsize^{k-\ell}$ length $k$ patterns that have $s$ as a suffix. 
+
+\begin{algorithm}[ht]
+\caption{\bgnzdir: direct categorical extension of Algorithm \ref{algo:bunetal} from \cite{bun2024continual}}
+\label{algo:bunetal-categorical}
+
+\KwIn{Dataset consisting of $n$ users/streams
+$(D^1,D^2,\ldots,D^T)$, where $D^t=(x_1^t,\ldots,x_n^t)$ is the vector related to the data produced at time $t$ and $x_i^t\in\Sigma$.}
+\KwParam{Users count $n$, alphabet $\Sigma$ of size $\alphabetsize$, time window $k$, horizon $T$, zCDP budget $\rho$, the number of padding records per bin $\npad$.}
+\KwOut{A starting dataset $\widehat{D}^k$ of $n'$ users with $k$ columns. Update vectors $\widehat{D}^t=(\widehat{x}_1^t,\ldots,\widehat{x}_{n'}^t)$ for all steps $t>k$.}
+
+\For{$t\gets k$ \KwTo $T$}{
+    For every $s\in \Sigma^k$, calculate the count of individuals that have suffix $(x_i^{t-k+1}, \dots, x_i^{t})$ equal to $s$ as $C_s^t$\;
+    Set $\widehat{C}^t_s=C_s^t+\npad+\mathcal{N}_{\mathbb{Z}}(0, \frac{T-k+1}{2\rho })$ with independent noise across bins and times\;
+
+    \eIf{$t=k$}{
+        Set $p_s^t=\widehat{C}_s^t$
+        for every $s\in\Sigma^k$\;
+
+        Output any dataset $\widehat{D}^k$ such that the number
+        of users $i$ that have
+        $(\widehat{x}_i^1,\ldots,\widehat{x}_i^k)=s$
+        is equal to $\widehat{C}_s^t$\;
+    }{
+        \For{every $z\in\Sigma^{k-1}$}{
+            Set
+            $\displaystyle
+            \Delta_z=\frac{1}{\alphabetsize}
+            \left(
+                \sum_{a\in\Sigma}p_{az}^{t-1}
+                -\sum_{a\in\Sigma}\widehat{C}_{za}^t
+            \right)$\;
+
+            \eIf{$\Delta_z$ is not an integer}{
+                Set
+                $r_z=\alphabetsize
+                (\Delta_z-\lfloor\Delta_z\rfloor)$\;
+
+                Sample $S_z\subseteq\Sigma$ uniformly at random
+                among all subsets of size $r_z$\;
+
+                Set
+                $p_{za}^t=\widehat{C}_{za}^t+
+                \lfloor\Delta_z\rfloor+\mathbf{1}\{a\in S_z\}$
+                for every $a\in\Sigma$\;
+            }{
+                Set $p_{za}^t=\widehat{C}_{za}^t+\Delta_z$
+                for every $a\in\Sigma$\;
+            }
+
+            Select disjoint sets of $p_{za}^t$ indices,
+            denoted by $I_{za}$ for each $a\in\Sigma$,
+            that partition the index set
+            $I_z=\{i\mid
+            (\widehat{x}_i^{t-k+1},\ldots,
+             \widehat{x}_i^{t-1})=z\}$\;
+
+            Update $\widehat{x}_i^t\gets a$
+            for every $a\in\Sigma$ and $i\in I_{za}$\;
+        }
+        Output $\widehat{D}^t$\;
+    }
+}
+\end{algorithm}
+
+
+
+We obtain \bgnzred{} by applying the reduction introduced in Algorithm \ref{alg:categorical} with \bgnzbin{} as the binary subroutine. We encode each category as $\codebits$ bits, run one instance of \bgnzbin{} with window length $\codebits k$, horizon $\codebits T$, and privacy budget $\rho$, and decode the synthetic rows after every $\codebits$ microsteps. Invalid codewords are decoded using the mapping defined in \Cref{eq:define-dec}.
+
+\nb{todo: Regenerate the existing figures with the algorithm labels \oursbin, \ourscat, \bgnzbin, \bgnzred, and \bgnzdir.}
+
+
+
+\subsection{Datasets}
+We study the mechanisms under artificial datasets and real world datasets to measure their accuracy.
+% For each dataset, we now report the alphabet, the total number of users $n$, the horizon $T$, the time window length $k$, the evaluated pattern lengths, and the number of trials.
+
+
+\subsubsection{Artificial datasets}
+
+\paragraph{Binary data.}
+%We generate each user trajectory from a first order Markov chain.  In the main binary experiment, the initial and transition probabilities are
+%\begin{align*}
+%&\Pr[x_i^1=1]=\frac{1}{2}, &\Pr[x_i^t=1\mid x_i^{t-1}=0] =\Pr[x_i^t=1\mid x_i^{t-1}=1]=\frac{1}{2}.
+%\end{align*}
+%Thus, t
+In the binary dataset the entries are independent Bernoulli$(\frac{1}{2})$ variables. \mh
+The experiment uses $n=10000$, $T=500$, and $k=16$.
+
+\paragraph{Categorical data.} 
+
+We generate each user data independently based on the following Markov chain.
+%independent user trajectories over 
+Let $\Sigma=\{0,\ldots,\alphabetsize-1\}$. For $a,b\in\Sigma$, the initial and transition probabilities are
+\begin{align*}
+\Pr[x_i^1=a]&=\frac{1}{\alphabetsize},\\
+\Pr[x_i^t=b\mid x_i^{t-1}=a]
+&=\begin{cases}
+0.9,&b=a,\\
+\frac{0.1}{\alphabetsize-1},&b\ne a.
+\end{cases}
+\end{align*}
+The experiment uses $\alphabetsize = 4$, $n=2000$, $T=500$, and $k=4$.
+
+
+
+\subsubsection{Real world datasets.}
+\paragraph{Survey of Income and Program Participation.} We use the 2021 Survey of Income and Program Participation (SIPP) \cite{sipp2021}. One row corresponds to one household. For each selected month, \cite{bun2024continual} define the binary poverty indicator as 
+$$x_i^t=\mathbbm{1}\{\text{household $i$'s monthly income-to-poverty ratio at month $t$}<1\}.$$
+The income-to-poverty ratio is the household's monthly income divided by its poverty threshold. Thus, $x_i^t=1$ means that the household's income in month $t$ is below its poverty threshold. We treat negative missing-value codes as missing and retain only households with valid observations in all selected months.
+The resulting dataset has $n=24038$ households. We use $T=12$ and $k=4$. The counting statistics give each household weight one.
+
+
+\paragraph{SmartMeter Energy Consumption Data in London Households.} We use the SmartMeter Energy Consumption Data in London Households from the London Datastore \cite{londonSmartMeter}. The dataset contains half hourly electricity consumption readings from London households. One row corresponds to one household.
+% We use one CSV partition of the released data and restrict the experiment to households on the standard tariff. Thus, this experiment uses a subset of the households in the full dataset. One row corresponds to one household.
+
+For household $i$ and day $t$, let $y_i^t$ denote the household's total electricity consumption during that day, obtained by summing its half-hourly readings. We use January $1-31, 2013$ as a calibration period and February $1$-March $2$, $2013$ as the evaluation period. The evaluation period contains $T=30$ days. We retain only households with all $48$ half-hourly readings on every day in both periods. 
+
+\textit{Binary version.} For each household $i$, let
+$$b_i:=\operatorname{median}\left\{y_i^t:t\text{ is in the calibration period}\right\}.$$
+For each day $t$ in the evaluation period, we define
+$$x_i^t:=\mathbbm{1}\left\{y_i^t>b_i\right\}.$$
+Thus, $x_i^t=1$ means that household $i$ uses more electricity on day $t$ than its median daily consumption during the calibration period. A daily total equal to the median is assigned the value $0$.
+
+
+
+
+\paragraph{ASSISTments Skill-Builder Data.}
+We use the ASSISTments 2009-2010 skill-builder dataset collected through the ASSITments tutoring system \cite{feng2009assessment}, and corrected in \cite{assistments2009}. The dataset records students' responses to math problems. Each row corresponds to one student, and each time step $t$ corresponds to the student's $t$-th response. We set $x_i^t=1$ if student $i$ answers correctly on the first attempt without help, and $x_i^t=0$ otherwise. We track students with at least $T=548$ interactions, and keep their first $T$ responses. The resulting dataset contains $n=100$ students, and we evaluate the experiments for time window length $k=4$.
+
+\paragraph{SEC Insider Transactions.}
+We use the four quarterly 2025 releases of the U.S. Securities and Exchange Commission's Insider Transactions Data Sets \cite{secInsiderTransactions}.
+Each time step $t$ corresponds to the owner's $t$-th retained transaction, with $x_i^t=1$ for a purchase and $x_i^t=0$ for a sale.
+We retain owners with at least $T=50$ eligible transactions and keep their first $T$ transactions.
+We use time window length $k=4$ for the main comparison and $k=16$ for the additional comparison in the appendix.
+\subsection{Evaluation Metrics}
+
+We run each mechanism for $R=50$ trials on each fixed dataset, using independent mechanism randomness. For a mechanism $\mathcal M$ and trial $r$, we add the subscripts $\mathcal M,r$ to the counting statistics and errors from the preliminaries. In particular,
+\[
+e_{\mathcal M,r,s}^t=C_s^t-p_{\mathcal M,r,s}^t.
+\]
+
+When the mechanism is clear from the context, we omit the subscript $\mathcal M$. The count $p_{r,s}^t$ includes matches among all synthetic users, including any additional users introduced by padding. Patterns range over $\{0,1\}^{\ell}$ for binary data and $\Sigma^\ell$ for categorical data. 
+Throughout the experiments, we use privacy budget $\rho=0.05$ and failure probability $\beta=0.05$. 
+
+We normalize every error measure by the original dataset size $n$. In particular, the normalized error for an individual pattern is
+\[
+\frac{|p_{r,s}^t-C_s^t|}{n}.
+\]
+This measures additive count error relative to the original number of users, with padding included in the synthetic counts. It differs from the comparison of synthetic and true proportions in \cite{bun2024continual},
+\[
+\left|\frac{p_{r,s}^t}{n'_r}-\frac{C_s^t}{n}\right|,
+\]
+where $n'_r$ is the number of synthetic users released in trial $r$. When a mechanism generates more than $n$ synthetic users, the normalized error for an individual pattern can exceed one.
+
+Since \bgnzbin, \bgnzred, and \bgnzdir{} begin releasing at time $t=k$, all comparisons use the common release times $t=k,\ldots,T$. We evaluate each dataset separately.
+We use two error measures, one based on the $\ell_\infty$ error and one based on the $\ell_1$ error.
+\subsubsection{$\ell_\infty$ error}
+
+For release time $t$ and pattern length $\ell$, define
+\[
+E_{r,\infty}^t(\ell)
+:=\frac1n\max_{s,\,|s|=\ell}|e_{r,s}^t|.
+\]
+This is the largest normalized absolute count error among all patterns of length $\ell$ at time $t$.
+
+\paragraph{Error across pattern lengths.}
+For each $\ell=1,\ldots,k$, we plot
+\[
+\frac1R\sum_{r=1}^R
+\max_{k\le t\le T}E_{r,\infty}^t(\ell)
+\]
+as a function of $\ell$. We first take the maximum over release times within each trial and then average over trials. This comparison shows how the worst error over time varies with pattern length for a fixed time window length $k$.
+
+
+\paragraph{Error across release times.}
+For each fixed $\ell\in\{\frac{k}{2},k\}$, we plot
+\[
+\frac1R\sum_{r=1}^R E_{r,\infty}^t(\ell)
+\]
+as a function of the release time $t$. We use $\ell\in\{8,16\}$ when $k=16$ and $\ell\in\{2,4\}$ when $k=4$. Each value averages over trials at a fixed release time, without taking a maximum or an average over time.
+
+
+\paragraph{Dependence on the horizon.}
+To study how error changes with $T$, we compare \oursbin{} with \bgnzbin. We use artificial binary data with the distribution defined above and the parameter grids
+\[
+T\in\{50+10j:j=0,\ldots,49\},
+\qquad k\in\{4,8,16\},
+\qquad n\in\{2000,20000\}.
+\]
+For this experiment, we use $R=50$ trials for each configuration and set $\rho=\beta=0.05$.
+
+We generate a binary dataset with $20000$ users and $540$ time steps and apply one random permutation to its rows. For each $(n,T)$, we use the first $n$ rows and the first $T$ columns. This keeps the input prefixes fixed across window lengths and mechanism trials. The sample sizes in this experiment differ from the $n=10000$ used in the main artificial binary experiment.
+
+For every $(n,k,T)$, we run each mechanism anew with horizon $T$ and total privacy budget $\rho$. We calibrate the noise, exponential-mechanism parameters, and padding to that horizon. Thus, each point comes from a run configured for the displayed horizon.
+
+We evaluate patterns of length $\ell=k$ and plot
+\[
+\frac1R\sum_{r=1}^R
+\max_{k\le t\le T}E_{r,\infty}^t(k)
+\]
+as a function of $T$. Here $E_{r,\infty}^t(k)$ is computed in the run with the displayed horizon $T$ and dataset size $n$. We use a linear horizontal axis for $T$ and show each $(n,k)$ configuration separately.
+
+
+
+\subsubsection{$\ell_1$ error}
+
+For selected comparisons, we also examine the total absolute count error across patterns. For release time $t$ and pattern length $\ell$, define
+\[
+E_{r,1}^t(\ell)
+:=\frac1n\sum_{s,\,|s|=\ell}|e_{r,s}^t|.
+\]
+This metric sums the normalized errors over all patterns of length $\ell$. For a mechanism that maintains exactly $n$ synthetic users, it lies in $[0,2]$. It can be larger when the synthetic dataset contains additional users. For each $\ell=1,\ldots,k$, we plot
+$$\frac{1}{R}\sum_{r=1}^{R}\max_{k\le t\le T} E_{r,1}^t(\ell)$$
+as a function of $\ell$. We first sum the errors over patterns at each time step, then take the maximum over time steps within each trial, and finally average over trials.
+The sum includes all patterns of length $\ell$, including patterns that do not occur in the original dataset.
+
+
+\subsection{Results}
+
+\paragraph{Summary across datasets.}
+% Numerical sources and aggregation checks are recorded in experiments_table_sources.md.
+% Both populated tables use error_by_length_trials.csv from the matching fixed-horizon runs.
+Tables \ref{tab:experiments-linf-k}, \ref{tab:experiments-linf-all}, and \ref{tab:experiments-l1-k} summarize the errors for the dataset configurations shown in their row labels. Each numerical entry is an arithmetic mean over $R=50$ successful trials, with $\rho=\beta=0.05$ and normalization by the original population size $n$. A dash denotes an inapplicable algorithm; missing results are marked as \nb{todo}.
+The last column reports $100(B-O)/B$, where $O$ is the error of \oursbin{} or \ourscat, as applicable, and $B$ is the smallest mean error among the applicable BGNZ-based baselines in that row. Positive values indicate lower error for our algorithm; negative values indicate higher error. Reductions are calculated before rounding the displayed errors.
+
+\nb{todo: The London description uses daily data with $T=30$, whereas the saved binary run uses half-hourly data with $T=500$. Confirm the daily dataset size $n$ and window length $k$, and supply the matching results.}
+\nb{todo: Reconcile the noise parameter for \bgnzdir: Algorithm \ref{algo:bunetal-categorical} specifies $(T-k+1)/(2\rho)$, whereas the saved implementation used $(T-k+1)/\rho$. The numerical \bgnzdir{} entries below report that saved implementation.}
+\nb{todo: Export numerical $\ell_1$ results; the existing CSV files do not contain the values required for Table \ref{tab:experiments-l1-k}.}
+
+\begin{table*}[tbp]
+\centering
+\caption{Worst-time normalized $\ell_\infty$ error for length-$k$ patterns: $\frac{1}{R}\sum_{r=1}^{R}\max_{k\le t\le T} E_{r,\infty}^{t}(k)$. Lower errors are better.}
+\label{tab:experiments-linf-k}
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.3}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\hline
+Dataset & \oursbin{} & \ourscat{} & \bgnzbin{} & \bgnzred{} & \bgnzdir{} & \shortstack{Error reduction\\(\%)} \\
+\hline
+\shortstack[l]{Artificial binary\\$(n,T,k)=(10000,500,16)$} & 0.11897 & --- & 0.19987 & --- & --- & 40.48 \\
+\shortstack[l]{Artificial categorical\\$(n,T,k)=(2000,500,4)$} & --- & 0.48993 & --- & 1.1964 & 0.79048 & 38.02 \\
+\shortstack[l]{SIPP\\$(n,T,k)=(24038,12,4)$} & 0.0095765 & --- & 0.0075256 & --- & --- & -27.25 \\
+\shortstack[l]{London (binary, daily)\\$T=30$; $n,k$: \nb{todo}} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\shortstack[l]{ASSISTments\\$(n,T,k)=(100,548,4)$} & 0.81 & --- & 15.216 & --- & --- & 94.68 \\
+\shortstack[l]{SEC\\$(n,T,k)=(200,50,4)$} & 0.8896 & --- & 2.0485 & --- & --- & 56.57 \\
+\hline
+\end{tabular}%
+}
+\end{table*}
+
+\begin{table*}[tbp]
+\centering
+\caption{Worst-time normalized $\ell_\infty$ error over all pattern lengths $1\le |s|\le k$: $\frac{1}{R}\sum_{r=1}^{R}\max_{1\le\ell\le k}\max_{k\le t\le T} E_{r,\infty}^{t}(\ell)$. Both maxima are taken within each trial before averaging. Lower errors are better.}
+\label{tab:experiments-linf-all}
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.3}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\hline
+Dataset & \oursbin{} & \ourscat{} & \bgnzbin{} & \bgnzred{} & \bgnzdir{} & \shortstack{Error reduction\\(\%)} \\
+\hline
+\shortstack[l]{Artificial binary\\$(n,T,k)=(10000,500,16)$} & 0.47631 & --- & 4788.5 & --- & --- & 99.99 \\
+\shortstack[l]{Artificial categorical\\$(n,T,k)=(2000,500,4)$} & --- & 0.74999 & --- & 57.875 & 37.559 & 98.00 \\
+\shortstack[l]{SIPP\\$(n,T,k)=(24038,12,4)$} & 0.011199 & --- & 0.050747 & --- & --- & 77.93 \\
+\shortstack[l]{London (binary, daily)\\$T=30$; $n,k$: \nb{todo}} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\shortstack[l]{ASSISTments\\$(n,T,k)=(100,548,4)$} & 0.8702 & --- & 97.955 & --- & --- & 99.11 \\
+\shortstack[l]{SEC\\$(n,T,k)=(200,50,4)$} & 0.9072 & --- & 13.414 & --- & --- & 93.24 \\
+\hline
+\end{tabular}%
+}
+\end{table*}
+
+\begin{table*}[tbp]
+\centering
+\caption{Worst-time normalized $\ell_1$ error for length-$k$ patterns: $\frac{1}{R}\sum_{r=1}^{R}\max_{k\le t\le T} E_{r,1}^{t}(k)$. Lower errors are better.}
+\label{tab:experiments-l1-k}
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.3}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\hline
+Dataset & \oursbin{} & \ourscat{} & \bgnzbin{} & \bgnzred{} & \bgnzdir{} & \shortstack{Error reduction\\(\%)} \\
+\hline
+\shortstack[l]{Artificial binary\\$(n,T,k)=(10000,500,16)$} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\shortstack[l]{Artificial categorical\\$(n,T,k)=(2000,500,4)$} & --- & \nb{todo} & --- & \nb{todo} & \nb{todo} & \nb{todo} \\
+\shortstack[l]{SIPP\\$(n,T,k)=(24038,12,4)$} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\shortstack[l]{London (binary, daily)\\$T=30$; $n,k$: \nb{todo}} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\shortstack[l]{ASSISTments\\$(n,T,k)=(100,548,4)$} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\shortstack[l]{SEC\\$(n,T,k)=(200,50,4)$} & \nb{todo} & --- & \nb{todo} & --- & --- & \nb{todo} \\
+\hline
+\end{tabular}%
+}
+\end{table*}
+
+
+\subsubsection{$\ell_\infty$ error across pattern lengths}
+
+On the artificial binary data, \oursbin{} has lower mean worst-case normalized $\ell_\infty$ error at every pattern length in \Cref{fig:paper-demo-n10000-k16-T500-length-violin}. The error of \bgnzbin{} decreases quickly as $\ell$ approaches $k$, while the error of \oursbin{} changes much less across pattern lengths. This difference is consistent with the fact that shorter-pattern counts for \bgnzbin{} are obtained by summing more padded length-$k$ bins.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/k=16_T=500_n=10000/L_inf/error_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{Artificial binary data with $n=10000$, $T=500$, $k=16$, and 50 trials. For each pattern length $\ell$, the violin shows the distribution across trials of the maximum normalized $\ell_\infty$ error over release times. The connected line shows the mean across trials.}
+\label{fig:paper-demo-n10000-k16-T500-length-violin}
+\end{figure}
+
+The same pattern appears on the artificial categorical data in \Cref{fig:paper-categorical-demo-n2000-k4-T500-length-violin}. \ourscat{} has lower mean error than both \bgnzred{} and \bgnzdir{} for every $\ell\in\{1,2,3,4\}$. Between the two baselines, \bgnzdir{} has lower error than \bgnzred{} at every pattern length. The gaps are largest for shorter patterns.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/categorical_demo/k=4_T=500_n=2000/L_inf/error_trial_violin_vs_string_length_categorical_private_synthetic_data.png}
+\caption{Artificial categorical data with $|\Sigma|=4$, $n=2000$, $T=500$, $k=4$, and 50 trials. The figure compares \ourscat{} with \bgnzdir{} and with \bgnzred.}
+\label{fig:paper-categorical-demo-n2000-k4-T500-length-violin}
+\end{figure}
+
+The real datasets show that the comparison can depend on the full-window length. On SIPP, \oursbin{} has lower mean worst-case error for $\ell=1,2,3$, while \bgnzbin{} has lower mean error at $\ell=4$; see \Cref{fig:paper-sipp-n24038-k4-T12-length-violin}. Thus, lower error for shorter patterns does not imply lower error at $\ell=k$ in every dataset.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sipp/k=4_T=12_n=24038/L_inf/error_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{SIPP with $n=24038$, $T=12$, $k=4$, and 50 trials. \oursbin{} has lower mean worst-case normalized $\ell_\infty$ error for $\ell=1,2,3$, while \bgnzbin{} has lower mean error at $\ell=4$.}
+\label{fig:paper-sipp-n24038-k4-T12-length-violin}
+\end{figure}
+
+On ASSISTments with $n=100$, $T=548$, and $k=4$, \oursbin{} has lower mean worst-case error at every pattern length, with a large separation between the two mechanisms; see \Cref{fig:paper-assistments-n100-k4-T548-length-violin}. The error of \bgnzbin{} is above one for every displayed length because the released counts include padding and the error is normalized by the original dataset size $n$.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/assistments_2009_2010_binary/k=4_T=548_n=100/L_inf/error_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{ASSISTments with $n=100$, $T=548$, $k=4$, and 50 trials. The vertical axis is logarithmic. Padding is included in \bgnzbin{} counts.}
+\label{fig:paper-assistments-n100-k4-T548-length-violin}
+\end{figure}
+
+The SEC experiment with $n=200$, $T=50$, and $k=4$ gives the same qualitative comparison: \oursbin{} has lower mean worst-case error at all four pattern lengths in \Cref{fig:paper-sec-n200-k4-T50-length-violin}. We include this comparison here, but the dataset paragraph still needs the precise definition of one user, one time step, and $x_i^t$.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sec_insider_2025_binary/k=4_T=50_n=200/L_inf/error_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{SEC insider transactions data with $n=200$, $T=50$, $k=4$, and 50 trials. The figure reports the worst-case normalized $\ell_\infty$ error over release times for each pattern length.}
+\label{fig:paper-sec-n200-k4-T50-length-violin}
+\end{figure}
+
+\subsubsection{Dependence on the horizon}
+
+The horizon experiments show that the ordering between the two binary mechanisms depends on both $n$ and $k$. For $n=2000$ and $k=16$, \oursbin{} has lower mean worst-case error at every tested horizon in \Cref{fig:paper-demo-n2000-k16-T-scaling}. In contrast, for $n=50000$ and $k=4$, \bgnzbin{} has lower error throughout the tested range in \Cref{fig:paper-demo-n50000-k4-T-scaling}. The remaining $(n,k)$ configurations are reported in the appendix and show the same dependence on the parameter regime rather than one uniform ordering.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=16_T=50-500_step=50_n=2000/L_inf/demo_n2000_k16_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=2000$, $k=16$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon. Each point is the mean across trials of the maximum normalized $\ell_\infty$ error over release times for patterns of length $k$.}
+\label{fig:paper-demo-n2000-k16-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=4_T=50-500_step=50_n=50000/L_inf/demo_n50000_k4_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=50000$, $k=4$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:paper-demo-n50000-k4-T-scaling}
+\end{figure}
+
+For the artificial categorical data, \ourscat{} has slightly higher mean error than \bgnzdir{} at $T=50$, but lower error than both \bgnzred{} and \bgnzdir{} at every tested horizon from $T=100$ to $T=500$; see \Cref{fig:paper-categorical-demo-n2000-k4-T-scaling}. \bgnzred{} has the largest error throughout this experiment.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/categorical_demo/T_scaling/k=4_T=50-500_step=50_n=2000/L_inf/categorical_demo_n2000_k4_categorical_error_vs_T.png}
+\caption{Artificial categorical horizon experiment with $|\Sigma|=4$, $n=2000$, $k=4$, and 5 trials for each horizon.}
+\label{fig:paper-categorical-demo-n2000-k4-T-scaling}
+\end{figure}
+
+\subsubsection{$\ell_1$ error}
+
+The $\ell_1$ results on ASSISTments agree with the $\ell_\infty$ comparison. In \Cref{fig:paper-assistments-n100-k4-T548-l1-length-violin}, \oursbin{} has much lower maximum-over-time normalized $\ell_1$ error for every pattern length. Because the $\ell_1$ metric sums errors over all patterns, it also records the additional counts introduced by padding in \bgnzbin.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/assistments_2009_2010_binary/k=4_T=548_n=100/L_1/error_max_time_l1_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{ASSISTments $\ell_1$ comparison with $n=100$, $T=548$, $k=4$, and 50 trials. For each pattern length, the violin shows the distribution across trials of the maximum normalized $\ell_1$ error over release times.}
+\label{fig:paper-assistments-n100-k4-T548-l1-length-violin}
+\end{figure}
+
+The SEC $\ell_1$ comparison in \Cref{fig:paper-sec-n200-k4-T50-l1-length-violin} has the same ordering: \oursbin{} has lower error at every pattern length. The full set of additional $\ell_\infty$ and $\ell_1$ plots for ASSISTments and SEC is given in the appendix.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sec_insider_2025_binary/k=4_T=50_n=200/L_1/error_max_time_l1_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{SEC insider transactions data $\ell_1$ comparison with $n=200$, $T=50$, $k=4$, and 50 trials.}
+\label{fig:paper-sec-n200-k4-T50-l1-length-violin}
+\end{figure}
+\begin{toappendix}
+\section{Additional Experimental Results}
+\label{sec:additional-experimental-results}
+This section contains the rest of the experimental results and figures. These plots give the release-time behavior, the distribution of pattern errors, the remaining horizon configurations, and additional ASSISTments and SEC configurations. They use the same normalization and privacy parameters as the main experiments unless the caption states otherwise.
+
+\subsection{Error across release times}
+
+For the artificial binary data, \Cref{fig:app-demo-time-ell16,fig:app-demo-time-ell8} show the trial distributions at each release time for $\ell=16$ and $\ell=8$. The mean error is nearly flat over time for each mechanism, and \oursbin{} remains below \bgnzbin{} throughout the run.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/k=16_T=500_n=10000/L_inf/error_max_string_trial_violin_ell_16_vs_time_ours_vs_private_synthetic_data.png}
+\caption{Artificial binary data: normalized $\ell_\infty$ error across release times for $\ell=16$. Each violin shows the trial distribution at one release time.}
+\label{fig:app-demo-time-ell16}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/k=16_T=500_n=10000/L_inf/error_max_string_trial_violin_ell_8_vs_time_ours_vs_private_synthetic_data.png}
+\caption{Artificial binary data: normalized $\ell_\infty$ error across release times for $\ell=8$.}
+\label{fig:app-demo-time-ell8}
+\end{figure}
+
+For the artificial categorical data, \Cref{fig:app-cat-time-ell4,fig:app-cat-time-ell2} show the release-time errors for $\ell=4$ and $\ell=2$. \ourscat{} has lower mean error than both \bgnzred{} and \bgnzdir{} throughout the displayed release times.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/categorical_demo/k=4_T=500_n=2000/L_inf/error_max_string_trial_violin_ell_4_vs_time_categorical_private_synthetic_data.png}
+\caption{Artificial categorical data: normalized $\ell_\infty$ error across release times for $\ell=4$.}
+\label{fig:app-cat-time-ell4}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/categorical_demo/k=4_T=500_n=2000/L_inf/error_max_string_trial_violin_ell_2_vs_time_categorical_private_synthetic_data.png}
+\caption{Artificial categorical data: normalized $\ell_\infty$ error across release times for $\ell=2$.}
+\label{fig:app-cat-time-ell2}
+\end{figure}
+
+On SIPP, \Cref{fig:app-sipp-time-ell4,fig:app-sipp-time-ell2} separate the release-time behavior from the maximum-over-time summary in the main text. At $\ell=4$, the per-time means can favor \oursbin{} even though the maximum-over-time trial summary in \Cref{fig:paper-sipp-n24038-k4-T12-length-violin} favors \bgnzbin. The difference comes from the order of the maximum and trial averaging.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sipp/k=4_T=12_n=24038/L_inf/error_max_string_trial_violin_ell_4_vs_time_ours_vs_private_synthetic_data.png}
+\caption{SIPP: normalized $\ell_\infty$ error across release times for $\ell=4$.}
+\label{fig:app-sipp-time-ell4}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sipp/k=4_T=12_n=24038/L_inf/error_max_string_trial_violin_ell_2_vs_time_ours_vs_private_synthetic_data.png}
+\caption{SIPP: normalized $\ell_\infty$ error across release times for $\ell=2$.}
+\label{fig:app-sipp-time-ell2}
+\end{figure}
+
+For ASSISTments with $n=100$, $T=548$, and $k=4$, \Cref{fig:app-assist-time-ell4,fig:app-assist-time-ell2} show that the large separation between the mechanisms is present throughout the run and is not caused by a small number of release times.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/assistments_2009_2010_binary/k=4_T=548_n=100/L_inf/error_max_string_trial_violin_ell_4_vs_time_ours_vs_private_synthetic_data.png}
+\caption{ASSISTments with $n=100$, $T=548$, $k=4$: normalized $\ell_\infty$ error across release times for $\ell=4$.}
+\label{fig:app-assist-time-ell4}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/assistments_2009_2010_binary/k=4_T=548_n=100/L_inf/error_max_string_trial_violin_ell_2_vs_time_ours_vs_private_synthetic_data.png}
+\caption{ASSISTments with $n=100$, $T=548$, $k=4$: normalized $\ell_\infty$ error across release times for $\ell=2$.}
+\label{fig:app-assist-time-ell2}
+\end{figure}
+
+For the SEC data with $n=200$, $T=50$, and $k=4$, \Cref{fig:app-sec-time-ell4,fig:app-sec-time-ell2} also show lower mean error for \oursbin{} at each release time.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sec_insider_2025_binary/k=4_T=50_n=200/L_inf/error_max_string_trial_violin_ell_4_vs_time_ours_vs_private_synthetic_data.png}
+\caption{SEC insider transactions data with $n=200$, $T=50$, $k=4$: normalized $\ell_\infty$ error across release times for $\ell=4$.}
+\label{fig:app-sec-time-ell4}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sec_insider_2025_binary/k=4_T=50_n=200/L_inf/error_max_string_trial_violin_ell_2_vs_time_ours_vs_private_synthetic_data.png}
+\caption{SEC insider transactions data with $n=200$, $T=50$, $k=4$: normalized $\ell_\infty$ error across release times for $\ell=2$.}
+\label{fig:app-sec-time-ell2}
+\end{figure}
+
+\subsection{Distribution of pattern errors}
+
+The next figures show how the maximum-over-time error is distributed across individual patterns, rather than only reporting the largest pattern error. For each error interval, the vertical axis is the mean number of patterns whose worst-time normalized error falls in that interval. On the artificial binary data, \Cref{fig:app-demo-dist-ell16,fig:app-demo-dist-ell8} show that the two mechanisms place their pattern errors in separated ranges for both full-length and shorter patterns.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/k=16_T=500_n=10000/L_inf/error_pattern_distribution_ell_16_ours_vs_private_synthetic_data.png}
+\caption{Artificial binary data: distribution across length-$16$ patterns of their maximum-over-time normalized absolute count error.}
+\label{fig:app-demo-dist-ell16}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/k=16_T=500_n=10000/L_inf/error_pattern_distribution_ell_8_ours_vs_private_synthetic_data.png}
+\caption{Artificial binary data: distribution across length-$8$ patterns of their maximum-over-time normalized absolute count error.}
+\label{fig:app-demo-dist-ell8}
+\end{figure}
+
+The categorical pattern-error distributions in \Cref{fig:app-cat-dist-ell4,fig:app-cat-dist-ell2} show the same ordering as the worst-pattern summary: \ourscat{} concentrates the pattern errors at smaller values than both \bgnzred{} and \bgnzdir.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/categorical_demo/k=4_T=500_n=2000/L_inf/error_pattern_distribution_ell_4_categorical_private_synthetic_data.png}
+\caption{Artificial categorical data: distribution across length-$4$ patterns of their maximum-over-time normalized absolute count error.}
+\label{fig:app-cat-dist-ell4}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/categorical_demo/k=4_T=500_n=2000/L_inf/error_pattern_distribution_ell_2_categorical_private_synthetic_data.png}
+\caption{Artificial categorical data: distribution across length-$2$ patterns of their maximum-over-time normalized absolute count error.}
+\label{fig:app-cat-dist-ell2}
+\end{figure}
+
+On SIPP, \Cref{fig:app-sipp-dist-ell4,fig:app-sipp-dist-ell2} give the corresponding pattern-level distributions. They show that the change in ordering at $\ell=4$ in the worst-pattern statistic is driven by the upper end of the pattern-error distribution rather than by every pattern having larger error.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sipp/k=4_T=12_n=24038/L_inf/error_pattern_distribution_ell_4_ours_vs_private_synthetic_data.png}
+\caption{SIPP: distribution across length-$4$ patterns of their maximum-over-time normalized absolute count error.}
+\label{fig:app-sipp-dist-ell4}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sipp/k=4_T=12_n=24038/L_inf/error_pattern_distribution_ell_2_ours_vs_private_synthetic_data.png}
+\caption{SIPP: distribution across length-$2$ patterns of their maximum-over-time normalized absolute count error.}
+\label{fig:app-sipp-dist-ell2}
+\end{figure}
+
+\subsection{Remaining horizon configurations}
+
+The following figures complete the artificial binary horizon grid. For $n=2000$, \oursbin{} has lower error throughout the tested range for $k=8$ and $k=16$, while the ordering for $k=4$ changes as $T$ grows. For $n=10000$, \bgnzbin{} has lower error for $k=4$ and $k=8$, while \oursbin{} has lower error for $k=16$. For $n=50000$, \bgnzbin{} has lower error for $k=4$ and $k=8$, and the two curves are close for $k=16$ over much of the range.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=4_T=50-500_step=50_n=2000/L_inf/demo_n2000_k4_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=2000$, $k=4$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n2000-k4-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=8_T=50-500_step=50_n=2000/L_inf/demo_n2000_k8_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=2000$, $k=8$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n2000-k8-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=4_T=50-500_step=50_n=10000/L_inf/demo_n10000_k4_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=10000$, $k=4$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n10000-k4-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=8_T=50-500_step=50_n=10000/L_inf/demo_n10000_k8_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=10000$, $k=8$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n10000-k8-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=16_T=50-500_step=50_n=10000/L_inf/demo_n10000_k16_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=10000$, $k=16$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n10000-k16-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=8_T=50-500_step=50_n=50000/L_inf/demo_n50000_k8_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=50000$, $k=8$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n50000-k8-T-scaling}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/demo/T_scaling/k=16_T=50-500_step=50_n=50000/L_inf/demo_n50000_k16_synthetic_error_vs_T.png}
+\caption{Artificial binary horizon experiment with $n=50000$, $k=16$, $T\in\{50,100,\ldots,500\}$, and 5 trials for each horizon.}
+\label{fig:app-demo-n50000-k16-T-scaling}
+\end{figure}
+
+\subsection{Additional ASSISTments configurations}
+
+The ASSISTments results with $k=16$ in \Cref{fig:app-assist-k16-linf,fig:app-assist-k16-l1} show that the separation between the mechanisms remains when the time window is increased from $4$ to $16$. \bgnzbin{} has very large normalized error at short pattern lengths because its padding is repeated across many length-$16$ histogram bins, while \oursbin{} remains below one in the $\ell_\infty$ comparison.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/assistments_2009_2010_binary/k=16_T=548_n=100/L_inf/error_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{ASSISTments with $n=100$, $T=548$, $k=16$, and 50 trials: maximum-over-time normalized $\ell_\infty$ error across pattern lengths.}
+\label{fig:app-assist-k16-linf}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/assistments_2009_2010_binary/k=16_T=548_n=100/L_1/error_max_time_l1_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{ASSISTments with $n=100$, $T=548$, $k=16$, and 50 trials: maximum-over-time normalized $\ell_1$ error across pattern lengths.}
+\label{fig:app-assist-k16-l1}
+\end{figure}
+
+\subsection{Additional SEC configuration}
+
+For the SEC data, increasing the time window from $k=4$ to $k=16$ produces the same qualitative separation. In \Cref{fig:app-sec-k16-linf}, \oursbin{} has lower mean worst-case $\ell_\infty$ error at every pattern length. \Cref{fig:app-sec-k16-l1} shows the same ordering for the $\ell_1$ metric.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sec_insider_2025_binary/k=16_T=50_n=200/L_inf/error_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{SEC insider transactions data with $n=200$, $T=50$, $k=16$, and 50 trials: maximum-over-time normalized $\ell_\infty$ error across pattern lengths.}
+\label{fig:app-sec-k16-linf}
+\end{figure}
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.78\linewidth]{experiment-figures/sec_insider_2025_binary/k=16_T=50_n=200/L_1/error_max_time_l1_trial_violin_vs_string_length_ours_vs_private_synthetic_data.png}
+\caption{SEC insider transactions data with $n=200$, $T=50$, $k=16$, and 50 trials: maximum-over-time normalized $\ell_1$ error across pattern lengths.}
+\label{fig:app-sec-k16-l1}
+\end{figure}
+\end{toappendix}
+
+
+    
+% \end{toappendix}

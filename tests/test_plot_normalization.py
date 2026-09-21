@@ -112,6 +112,11 @@ class PlotNormalizationTests(unittest.TestCase):
                         self.assertEqual(len(captured), 1)
                         axis = captured[0].axes[0]
                         np.testing.assert_array_equal(axis.lines[0].get_ydata(), values)
+                        self.assertEqual(axis.lines[0].get_label(), main.algorithm_label(mode, label))
+                        self.assertEqual(
+                            [text.get_text() for text in axis.get_legend().get_texts()],
+                            [main.algorithm_label(mode, label)],
+                        )
                         if mode == "bun-raw-proportion":
                             self.assertIn(r"\delta=C/n-p/n^\star", axis.get_title())
                         else:

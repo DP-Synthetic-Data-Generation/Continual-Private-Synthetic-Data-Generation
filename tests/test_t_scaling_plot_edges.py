@@ -46,7 +46,7 @@ class TScalingPlotEdgeTests(unittest.TestCase):
         axis = rendered[0].axes[0]
         self.assertEqual(axis.get_ylabel(), "Normalized error")
         self.assertEqual(len(axis.collections), 0)
-        self.assertEqual(axis.lines[0].get_label(), "Bun fixed-window private synthetic dataset (padding included)")
+        self.assertEqual(axis.lines[0].get_label(), "BGNZ-Bin")
         return axis
 
     def test_all_failed_trials_remain_missing_without_annotations(self):

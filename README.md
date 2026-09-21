@@ -345,7 +345,7 @@ DATASET_MODE = "demo"
 T_SCALING_T_VALUES = list(range(50, 550, 10))  # Exactly 50: 50, 60, ..., 540.
 T_SCALING_K_VALUES = [4, 8, 16]
 T_SCALING_N_VALUES = [2000, 20000]
-T_SCALING_N_TRIALS = 50
+T_SCALING_N_TRIALS = 10
 T_SCALING_OUTPUT_DIR = EVALUATION_OUTPUT_DIR / "T_scaling"
 T_SCALING_Y_SCALE = "linear"
 ```
@@ -409,8 +409,9 @@ All denominators are the original input population `n`, including the
 padding-included Bun estimator. `RAW_BASELINE_ESTIMAND` remains a setting for
 the old experiments; T-scaling always uses normalized count error. The
 padding-subtracted Bun curve, when selected, uses its existing potentially
-negative count estimator. T-scaling does not evaluate other query lengths or
-save average-over-time or L1 error statistics.
+negative count estimator. T-scaling also saves the maximum-over-time L1
+error for length-k patterns from the same releases. It does not evaluate
+other query lengths or save average-over-time statistics.
 
 Each `(n, k)` and comparison family gets a separate figure under
 `outputs/<dataset>/T_scaling/<run>/`, where `<run>` records `k`, the complete
@@ -1030,7 +1031,7 @@ or to enable either capability.
 | `T_SCALING_T_VALUES` | Editable horizon list; current `[10, 20, 30, 40, 50]` |
 | `T_SCALING_K_VALUES` | Editable window list for T scaling; current `[2, 3]` |
 | `T_SCALING_N_VALUES` | Editable population list for T scaling; current `[200]` fits SEC at the largest configured horizon |
-| `T_SCALING_N_TRIALS` | Repetitions per T-scaling configuration; current 5 |
+| `T_SCALING_N_TRIALS` | Repetitions per T-scaling configuration; current 10 |
 | `T_SCALING_OUTPUT_DIR` | T-scaling base directory; default `outputs/<dataset>/T_scaling` (inside `multi_dataset/` when enabled) |
 | `T_SCALING_Y_SCALE` | `linear` (default) or `log`; the horizon x-axis stays linear |
 | `HORIZON` | Original data time steps to generate/use; SEC counts retained P/S records per owner, ASSISTments counts eligible interactions per student, one London step is 30 minutes (48 steps/day), SIPP is limited to 12, and matrix/demo modes use their native column units |
@@ -1225,14 +1226,60 @@ $\mathcal X$ be the ordered size-$d$ alphabet for categorical data. Let $R$
 be the number of successful logical trials and let $D$ be the effective
 dataset count: $D=1$ in single-dataset mode and `N_DATASETS` otherwise.
 
-### $L_1$-error plot mirror
+### Runtime comparisons from saved logs
 
-The same fixed or k-sweep run also writes a plot-only $L_1$ mirror in the
+Generate duration tables and horizon curves from the current tracking CSVs
+without running any mechanisms:
+
+```bash
+python runtime_report.py --input-root outputs --output-dir reports/runtime
+```
+
+The report includes a dataset/configuration-by-algorithm table of fixed-run
+durations, per-execution and summary CSVs, source provenance, and PNG/PDF
+plots with horizon T on the x-axis and duration in seconds on the y-axis.
+Each horizon plot holds the dataset, population n, window k, and saved
+privacy settings fixed. Axes are linear. Counts and failures are reported;
+missing or failed runs are not assigned zero duration. Archived runs are
+excluded, and each binary BGNZ execution is counted once even when its
+output supplies multiple error estimators.
+
+Existing timers have different scopes: fixed binary logs measure internal
+release loops, while categorical and horizon logs measure mechanism calls.
+The report keeps those scopes separate. Hardware and system-load metadata
+are absent from the old logs, so these are observed implementation runtimes.
+See [runtime_reporting.md](runtime_reporting.md) for the aggregation rules
+and timing limitations.
+
+### Algorithm labels and violin positions
+
+All current plot families, including horizon plots, use the shared labels in
+`plot_labels.py`:
+
+| Saved mode | Figure label |
+|---|---|
+| `ours` | Ours-Bin |
+| `categorical` | Ours-Cat |
+| `bun-raw` | BGNZ-Bin |
+| `bun_blackbox_categorical` | BGNZ-Red |
+| `bun_direct_categorical` | BGNZ-Dir |
+
+Saved algorithm identifiers are unchanged, so older CSVs also receive these
+labels when passed to the current plotting functions. The optional
+`bun-raw-proportion` view is labeled `BGNZ-Bin (proportions)`; the additional
+private-synopsis methods retain their descriptive names. All violin bodies,
+mean indicators, and mean curves are centered on the actual time or pattern
+length, including when distributions overlap. Strip-chart points retain
+their small within-position jitter.
+
+### $L_1$-error plots and saved results
+
+The same fixed or k-sweep run also writes an $L_1$ mirror in the
 same parameter folder. Here `<figure-folder>` is `L_1_private_synopsis` or
 `L_1`, with categorical comparisons using `L_1` and their usual
 `categorical_private_synthetic_data` filename suffix. These folders are
-siblings of the corresponding `L_inf` folders. T-scaling evaluates only the
-worst-pattern error and does not add an $L_1$ mirror.
+siblings of the corresponding `L_inf` folders. T-scaling saves both norms;
+its default figures still display the worst-pattern error only.
 
 For a fixed pattern length $\ell$, define the per-release $L_1$ error by
 
@@ -1306,6 +1353,36 @@ under the `L_1` figure folders. The per-pattern error distributions are not
 copied because they display individual coordinate errors rather than an
 aggregation over patterns. Privacy summaries and mechanism tracking use the
 shared run's `csv/` folder, and dataset snapshots use its `datasets/` folder.
+
+With `SAVE_CSV_RESULTS = True`, the following additional files in that same
+`csv/` folder retain the numeric inputs for later L1 plotting:
+
+| Experiment | File | Saved values |
+|---|---|---|
+| `fixed_k` | `error_l1_by_length_trials.csv` | `max_time_l1_error` and, when evaluated, `average_time_l1_error`, for each trial, mode, and length |
+| `fixed_k` | `error_l1_by_length_summary.csv` | Trial-mean worst-time L1 error in `normalized_error` |
+| `fixed_k` | `error_l1_by_time_trials.csv` | `l1_error` for each trial, mode, length, and release time |
+| `k_sweep` | `error_l1_by_k_trials.csv` | Per-trial `max_time_l1_error` at each independently run k |
+| `k_sweep` | `error_l1_by_k_summary.csv` | Trial-mean worst-time L1 error at each k |
+
+These files include the same normalization, estimator, dataset-count, and
+experiment-parameter metadata as their Linf counterparts. Only evaluated
+lengths and statistics are saved. Trial tables retain the observations
+needed to reconstruct the violins and time-mean curves. A rerun removes stale
+managed L1 CSVs, including when exports or those measurements are disabled.
+
+For T-scaling, the existing `*_t_scaling_trials.csv` and
+`*_t_scaling_dataset_trials.csv` now also contain `max_time_l1_error`.
+The existing `*_t_scaling_summary.csv` contains `mean_l1_error` and
+`std_l1_error`; these aggregate the same successful logical trials as the
+Linf summary. Each per-dataset value takes the sum over length-k patterns
+before the maximum over release times. Dataset averaging occurs within a
+trial, then the summary averages trials. The saved configuration JSON
+documents both metric definitions and their columns.
+
+No additional mechanism runs are needed to collect these values in a new
+experiment. Historical CSVs without L1 measurements cannot be backfilled
+from the saved Linf maxima alone.
 
 For the existing worst-pattern plots, every dataset-level metric is computed
 before the average over $d$; this order matters for maxima and absolute

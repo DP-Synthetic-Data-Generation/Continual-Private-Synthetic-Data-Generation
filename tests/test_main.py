@@ -452,7 +452,7 @@ class OutputConfigurationTests(unittest.TestCase):
             self.assertFalse(axis.xaxis.get_major_formatter().get_useOffset())
             self.assertEqual(
                 [text.get_text() for text in axis.get_legend().get_texts()],
-                ["Algorithm 1 (ours)"],
+                ["Ours-Bin"],
             )
 
         main.plt.close(figure)
@@ -1126,6 +1126,13 @@ class OutputConfigurationTests(unittest.TestCase):
             len({call.kwargs["markevery"] for call in plot_calls}), 4
         )
         self.assertEqual(len({call.kwargs["label"] for call in plot_calls}), 4)
+        self.assertEqual(
+            [call.kwargs["label"] for call in plot_calls],
+            [
+                r"Ours-Bin, $\ell=1$", r"BGNZ-Bin, $\ell=1$",
+                r"Ours-Bin, $\ell=2$", r"BGNZ-Bin, $\ell=2$",
+            ],
+        )
         self.assertTrue(
             all(
                 "solid" not in call.kwargs["label"]

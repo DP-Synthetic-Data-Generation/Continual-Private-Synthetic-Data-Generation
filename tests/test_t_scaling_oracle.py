@@ -70,9 +70,10 @@ class TScalingOracleTests(unittest.TestCase):
         categories = (0, 1) if alphabet is None else tuple(alphabet)
         patterns = tuple(product(categories, repeat=k))
         modes = ("bun-raw", "bun-debiased") if mechanism == "bun" else (mechanism,)
-        maxima = dict.fromkeys(modes, 0.0)
+        maxima = {mode: {t_scaling.METRIC: 0.0, t_scaling.L1_METRIC: 0.0} for mode in modes}
         for time_index in range(k - 1, horizon):
             truth = self.window_counts(data, time_index, k)
+            l1_at_time = dict.fromkeys(modes, 0.0)
             if alphabet is not None:
                 estimated = self.window_counts(
                     release["synthetic_data"], time_index, k,
@@ -85,7 +86,10 @@ class TScalingOracleTests(unittest.TestCase):
                 for mode in modes:
                     padding = int(release["padding_per_bin"]) if mode == "bun-debiased" else 0
                     error = abs(released_count - padding - truth[pattern]) / n
-                    maxima[mode] = max(maxima[mode], error)
+                    maxima[mode][t_scaling.METRIC] = max(maxima[mode][t_scaling.METRIC], error)
+                    l1_at_time[mode] += error
+            for mode in modes:
+                maxima[mode][t_scaling.L1_METRIC] = max(maxima[mode][t_scaling.L1_METRIC], l1_at_time[mode])
         return maxima
 
     def run_with_oracle(self, settings):
@@ -138,7 +142,8 @@ class TScalingOracleTests(unittest.TestCase):
         self.assertEqual(len(result.dataset_trials), len(expected))
         for row in result.dataset_trials.itertuples(index=False):
             key = (row.n, row.k, row.T, row.dataset, row.trial, row.mode)
-            self.assertAlmostEqual(row.max_time_max_string_error, expected[key])
+            for metric, value in expected[key].items():
+                self.assertAlmostEqual(getattr(row, metric), value)
             self.assertEqual(row.ell, row.k)
 
         expected_trials = defaultdict(list)
@@ -150,20 +155,29 @@ class TScalingOracleTests(unittest.TestCase):
             values = expected_trials[row.n, row.k, row.T, row.trial, row.mode]
             self.assertEqual(len(values), dataset_count)
             self.assertEqual(row.dataset_count, dataset_count)
-            self.assertAlmostEqual(row.max_time_max_string_error, mean(values))
+            for metric in (t_scaling.METRIC, t_scaling.L1_METRIC):
+                self.assertAlmostEqual(getattr(row, metric), mean(value[metric] for value in values))
 
         expected_summary = defaultdict(list)
         for (n, k, horizon, trial, mode), values in expected_trials.items():
-            expected_summary[n, k, horizon, mode].append(mean(values))
+            expected_summary[n, k, horizon, mode].append({
+                metric: mean(value[metric] for value in values)
+                for metric in (t_scaling.METRIC, t_scaling.L1_METRIC)
+            })
         self.assertEqual(len(result.summary), len(expected_summary))
         for row in result.summary.itertuples(index=False):
             values = expected_summary[row.n, row.k, row.T, row.mode]
             self.assertEqual(len(values), settings.T_SCALING_N_TRIALS)
             self.assertEqual(row.successful_trials, len(values))
             self.assertEqual(row.failed_trials, 0)
-            self.assertAlmostEqual(row.mean_error, mean(values))
-            if len(values) > 1:
-                self.assertAlmostEqual(row.std_error, stdev(values))
+            for metric, mean_column, std_column in (
+                (t_scaling.METRIC, "mean_error", "std_error"),
+                (t_scaling.L1_METRIC, "mean_l1_error", "std_l1_error"),
+            ):
+                errors = [value[metric] for value in values]
+                self.assertAlmostEqual(getattr(row, mean_column), mean(errors))
+                if len(errors) > 1:
+                    self.assertAlmostEqual(getattr(row, std_column), stdev(errors))
 
     def test_binary_real_sweep_matches_enumerated_windows_and_dataset_aggregation(self):
         result = self.run_with_oracle(self.settings(MULTI_DATASET_MODE=True))
@@ -193,8 +207,8 @@ class TScalingOracleTests(unittest.TestCase):
             T_SCALING_N_VALUES=[8, 6, 4],
         ))
         keys = ["n", "k", "T", "dataset", "trial", "mode"]
-        expected = baseline.dataset_trials.set_index(keys)[t_scaling.METRIC]
-        actual = expanded.dataset_trials.set_index(keys)[t_scaling.METRIC]
+        expected = baseline.dataset_trials.set_index(keys)[[t_scaling.METRIC, t_scaling.L1_METRIC]]
+        actual = expanded.dataset_trials.set_index(keys)[[t_scaling.METRIC, t_scaling.L1_METRIC]]
         np.testing.assert_array_equal(actual.loc[expected.index], expected)
 
 
