@@ -1,6 +1,6 @@
 """Regenerate runtime tables and horizon plots from saved execution tracking.
 
-Usage: python runtime_report.py --input-root outputs --output-dir reports/runtime
+Usage: python runtime_report.py --input-root outputs_paper_v2 --output-dir reports/runtime_v2
 No experiment code is imported or executed. See runtime_reporting.md for scope.
 """
 
@@ -20,6 +20,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+import numpy as np
 
 from plot_labels import algorithm_label
 
@@ -146,6 +148,9 @@ def read_source(path: Path) -> tuple[list[dict], dict]:
         "raw_rows": len(raw_rows), "included_executions": len(rows),
         "excluded_algorithms": sorted(skipped), "duplicate_estimator_views_removed": duplicates,
         "expected_horizons": horizons, "expected_executions_per_algorithm_and_horizon": expected,
+        "requested_trials": metadata.get("T_SCALING_N_TRIALS"),
+        "datasets_per_trial": metadata.get("dataset_count", 1),
+        "alphabet_size": len(metadata["resolved_alphabet"]) if metadata.get("resolved_alphabet") else None,
         "missing_horizons": sorted(set(horizons) - {row["T"] for row in rows}),
         "expected_modes": sorted({
             ALIASES[mode] for modes in metadata.get("comparison_families", {}).values()
@@ -230,41 +235,115 @@ def write_fixed_table(summary: list[dict], output: Path) -> list[str]:
     return lines
 
 
-def plot_horizons(summary: list[dict], output: Path) -> list[str]:
+def draw_runtime_violin_axis(axis, executions: list[dict], summary: list[dict]) -> None:
+    """Draw observed durations at their actual horizons, with connected means."""
+    horizons = sorted({row["T"] for row in summary})
+    spacing = min(np.diff(horizons)) if len(horizons) > 1 else 1.0
+    width = 0.30 * spacing
+    samples = defaultdict(list)
+    for row in executions:
+        if row["succeeded"] and row["runtime_seconds"] is not None:
+            samples[row["mode"], row["T"]].append(row["runtime_seconds"])
+    handles = []
+    for mode in MODES:
+        if not any(row["mode"] == mode for row in summary):
+            continue
+        color = COLORS[mode]
+        means = []
+        for horizon in horizons:
+            values = samples[mode, horizon]
+            if not values:
+                means.append(math.nan)
+                continue
+            if len(set(values)) > 1:
+                parts = axis.violinplot(
+                    [values], positions=[horizon], widths=width,
+                    showmeans=False, showmedians=False, showextrema=False,
+                    bw_method="scott",
+                )
+                for body in parts["bodies"]:
+                    body.set_facecolor(color)
+                    body.set_edgecolor(color)
+                    body.set_alpha(0.38)
+                    body.set_linewidth(0.9)
+                    body.set_zorder(2)
+            else:
+                axis.hlines(values[0], horizon - width / 2, horizon + width / 2,
+                            color=color, linewidth=1.2, zorder=2)
+            mean = statistics.mean(values)
+            means.append(mean)
+            axis.hlines(mean, horizon - 0.375 * width, horizon + 0.375 * width,
+                        color=color, linewidth=2.4, zorder=4)
+        marker = {"bun_blackbox_categorical": "s", "bun_direct_categorical": "D"}.get(mode, "o")
+        axis.plot(horizons, means, color=color, linewidth=2.2, marker=marker,
+                  markersize=3, zorder=3)
+        handles.append(Line2D([0], [0], color=color, linewidth=5, alpha=0.55,
+                              marker=marker, markersize=5, label=algorithm_label(mode)))
+    single_dataset = len({row["dataset"] for row in executions}) <= 1
+    axis.set_xlabel("Horizon T")
+    axis.set_ylabel("Duration per trial (seconds)" if single_dataset else "Duration per execution (seconds)")
+    axis.set_xscale("linear")
+    axis.set_yscale("linear")
+    axis.set_ylim(bottom=0)
+    axis.set_xlim(horizons[0] - 0.6 * spacing, horizons[-1] + 0.6 * spacing)
+    tick_indices = np.linspace(0, len(horizons) - 1, min(12, len(horizons)), dtype=int)
+    axis.set_xticks([horizons[i] for i in tick_indices])
+    axis.grid(True, axis="y", linewidth=0.5, alpha=0.30)
+    axis.legend(handles=handles, loc="best", frameon=False)
+
+
+def runtime_parameter_text(summary: list[dict], executions: list[dict], source: dict) -> str:
+    """Use saved experiment parameters, without an explanatory plot caption."""
+    example = summary[0]
+    horizons = sorted({row["T"] for row in summary})
+    horizon_text = str(horizons[0])
+    if len(horizons) > 1:
+        horizon_text += f"-{horizons[-1]}"
+        steps = set(np.diff(horizons))
+        horizon_text += f", step={next(iter(steps))}" if len(steps) == 1 else f" ({len(horizons)} horizons)"
+    trials = source.get("requested_trials")
+    if trials is None:
+        trial_ids = defaultdict(set)
+        for row in executions:
+            trial_ids[row["mode"], row["T"]].add(row["trial"])
+        trials = max((len(ids) for ids in trial_ids.values()), default=0)
+    text = (f"k={example['k']}, T values={horizon_text}, n={example['n']}, "
+            f"trials={trials}, rho={example['rho']}, beta={example['beta']}")
+    if source.get("alphabet_size"):
+        text += f", d={source['alphabet_size']}"
+    if source.get("datasets_per_trial", 1) > 1:
+        text += f", datasets/trial={source['datasets_per_trial']}"
+    return text
+
+
+def plot_horizons(summary: list[dict], executions: list[dict], sources: list[dict], output: Path) -> list[str]:
+    group_fields = ("source_file", "dataset_mode", "n", "k", "rho", "beta", "runtime_scope")
     groups = defaultdict(list)
+    observations = defaultdict(list)
     for row in summary:
         if row["experiment_kind"] == "T_scaling":
-            key = tuple(row[field] for field in ("source_file", "dataset_mode", "n", "k", "rho", "beta", "runtime_scope"))
+            key = tuple(row[field] for field in group_fields)
             groups[key].append(row)
+    for row in executions:
+        if row["experiment_kind"] == "T_scaling":
+            observations[tuple(row[field] for field in group_fields)].append(row)
+    source_by_path = {source["source_file"]: source for source in sources}
     names = []
     for key, rows in groups.items():
         source, dataset, n, k, rho, beta, scope = key
-        figure, axis = plt.subplots(figsize=(7.2, 4.4))
-        counts = []
-        for mode in MODES:
-            series = sorted((row for row in rows if row["mode"] == mode), key=lambda row: row["T"])
-            if not series:
-                continue
-            means = [row["mean_seconds"] if row["mean_seconds"] is not None else math.nan for row in series]
-            stds = [row["std_seconds"] if row["std_seconds"] is not None else 0.0 for row in series]
-            axis.errorbar([row["T"] for row in series], means, yerr=stds, marker="o", markersize=4, capsize=2,
-                          label=algorithm_label(mode), color=COLORS[mode])
-            counts.extend(row["timed_successful_executions"] for row in series)
-        axis.set(xlabel="Horizon T", ylabel="Mean duration per execution (seconds)", ylim=(0, None),
-                 title=f"{DATASETS.get(dataset, dataset)}: n={n:,}, k={k}\nρ={rho}, β={beta}")
-        axis.grid(alpha=0.2)
-        axis.legend()
-        figure.text(0.5, 0.015, f"Mean ± sample SD; successful executions per point: {min(counts)}–{max(counts)}",
-                    ha="center", fontsize=8)
-        figure.tight_layout(rect=(0, 0.035, 1, 1))
+        figure, axis = plt.subplots(figsize=(9.0, 5.8))
+        draw_runtime_violin_axis(axis, observations[key], rows)
+        axis.set_title(f"{DATASETS.get(dataset, dataset)}: runtime across horizons", pad=16)
+        figure.text(0.5, 0.01, runtime_parameter_text(rows, observations[key], source_by_path[source]),
+                    ha="center", fontsize=9)
+        figure.tight_layout(rect=(0, 0.04, 1, 1))
         tag = sha256(str(key).encode()).hexdigest()[:8]
         stem = f"{dataset}_n{n}_k{k}_{tag}_runtime_vs_T"
         for suffix in ("png", "pdf"):
-            figure.savefig(output / f"{stem}.{suffix}", dpi=160)
+            figure.savefig(output / f"{stem}.{suffix}", dpi=300, bbox_inches="tight")
         plt.close(figure)
         names.append(stem + ".png")
     return names
-
 
 def generate_report(input_root: Path, output: Path) -> dict:
     files = tracking_files(input_root)
@@ -282,10 +361,11 @@ def generate_report(input_root: Path, output: Path) -> dict:
     _write_csv(output / "runtime_summary.csv", summary, SUMMARY_FIELDS)
     _write_csv(output / "runtime_executions.csv", rows, tuple(rows[0]))
     table = write_fixed_table(summary, output)
-    plots = plot_horizons(summary, output)
+    plots = plot_horizons(summary, rows, sources, output)
     provenance = {
         "input_root": str(input_root), "sources": sources,
         "aggregation": "Arithmetic mean and sample standard deviation of timed, successful mechanism executions; each dataset/trial execution has equal weight.",
+        "plot_distribution": "Observed execution durations at each horizon; violin densities across trials with connected arithmetic means. No horizontal algorithm offsets.",
         "plots": plots,
     }
     (output / "sources.json").write_text(json.dumps(provenance, indent=2) + "\n")
@@ -294,6 +374,7 @@ def generate_report(input_root: Path, output: Path) -> dict:
         "Durations are seconds per mechanism execution. Cells show mean ± sample standard deviation, with the number of timed successful executions in parentheses. A dash means no timed result is available. Error evaluation, plotting, and dataset loading are outside these timers.", "",
         "Fixed binary runs measure the internal release loop (BGNZ-Bin excludes marginal aggregation). Fixed categorical runs and all T-scaling runs measure the mechanism call; BGNZ-Red includes binary reduction, materialization, and decoding. These scopes are kept separate. Existing logs do not record hardware or system load, so these are observed implementation runtimes, not a controlled hardware benchmark.", "",
         "Only the five named algorithms are included. Each BGNZ-Bin mechanism execution is counted once even when it supplies multiple error estimators. Archived previous_runs directories are excluded. Each plot uses one source run and holds dataset, n, k, rho, and beta fixed while varying horizon T; axes are linear.", "",
+        "Runtime violins show observed durations across trials at each actual horizon T. Algorithms share the same T coordinate and may overlap. Short horizontal bars and connected lines show arithmetic means; singleton or constant samples are shown as horizontal bars. In multi-dataset runs, the distributions contain individual dataset/trial executions and the axis is labeled per execution. Only experiment parameters appear beneath plots; requested trial counts come from saved configuration snapshots when available.", "",
         "Means use available successful executions independently for each algorithm. Failures, successes lacking durations, and known unlogged executions are counted separately in runtime_summary.csv; they are never treated as zero duration. Missing configured horizons appear as gaps. Multi-dataset runs give each mechanism invocation equal weight. Fixed runs lack requested trial metadata, so their unlogged execution counts are unknown.", "",
         "## Fixed configurations", "", *table, "",
         "The wide CSV contains the unrounded means. runtime_summary.csv contains SD, counts, parameters, and source paths; runtime_executions.csv retains per-execution observations. sources.json records input/configuration SHA-256 hashes and excluded algorithms.", "",
@@ -305,8 +386,8 @@ def generate_report(input_root: Path, output: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input-root", type=Path, default=Path("outputs"))
-    parser.add_argument("--output-dir", type=Path, default=Path("reports/runtime"))
+    parser.add_argument("--input-root", type=Path, default=Path("outputs_paper_v2"))
+    parser.add_argument("--output-dir", type=Path, default=Path("reports/runtime_v2"))
     args = parser.parse_args()
     print(json.dumps(generate_report(args.input_root, args.output_dir), indent=2))
 
