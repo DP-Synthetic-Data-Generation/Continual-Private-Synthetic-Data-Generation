@@ -1,0 +1,8 @@
+dataset,n,T,k,rho,beta,runtime_scope,Ours-Bin,Ours-Cat,BGNZ-Bin,BGNZ-Red,BGNZ-Dir,source_file
+ASSISTments,2755,12,4,0.05,0.05,binary_release_loop,0.006518548363819718,,0.0006451752502471209,,,outputs_paper_v2/assistments_2009_2010_binary/k=4_T=12_n=2755/csv/mechanism_tracking.csv
+ASSISTments,200,50,4,0.05,0.05,binary_release_loop,0.016858227988705038,,0.0026588684134185316,,,outputs_paper_v2/assistments_2009_2010_binary/k=4_T=50_n=200/csv/mechanism_tracking.csv
+ASSISTments,100,548,4,0.05,0.05,binary_release_loop,0.19761625483632086,,0.03890774048864842,,,outputs_paper_v2/assistments_2009_2010_binary/k=4_T=548_n=100/csv/mechanism_tracking.csv
+London binary,200,500,16,0.05,0.05,binary_release_loop,12.202472939575092,,31.852592329820617,,,outputs_paper_v2/london_smartmeter_binary/k=16_T=500_n=200/csv/mechanism_tracking.csv
+London categorical,200,500,4,0.05,0.05,mechanism_call,,1.4449392539169639,,29.773180420063436,6.235031511299312,outputs_paper_v2/london_smartmeter_categorical/k=4_T=500_n=200/csv/mechanism_tracking.csv
+SEC,200,50,16,0.05,0.05,binary_release_loop,0.9288438970874995,,2.2450011904910205,,,outputs_paper_v2/sec_insider_2025_binary/k=16_T=50_n=200/csv/mechanism_tracking.csv
+SEC,5,548,16,0.05,0.05,binary_release_loop,12.543267720434814,,35.13851666371338,,,outputs_paper_v2/sec_insider_2025_binary/k=16_T=548_n=5/csv/mechanism_tracking.csv

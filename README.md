@@ -1236,12 +1236,16 @@ Generate duration tables and horizon curves from the current tracking CSVs
 without running any mechanisms:
 
 ```bash
-python runtime_report.py --input-root outputs --output-dir reports/runtime
+python runtime_report.py --input-root outputs_paper_v2 --output-dir reports/runtime_v2
 ```
 
 The report includes a dataset/configuration-by-algorithm table of fixed-run
 durations, per-execution and summary CSVs, source provenance, and PNG/PDF
-plots with horizon T on the x-axis and duration in seconds on the y-axis.
+violin plots with horizon T on the x-axis and individual trial duration in
+seconds on the y-axis. Violin densities use the saved trial observations;
+connected lines and short bars show arithmetic means. Algorithms share
+their actual T coordinates, allowing overlap. Parameters appear at the
+bottom, matching the error plots, with no additional footer caption.
 Each horizon plot holds the dataset, population n, window k, and saved
 privacy settings fixed. Axes are linear. Counts and failures are reported;
 missing or failed runs are not assigned zero duration. Archived runs are

@@ -1,0 +1,596 @@
+{
+  "input_root": "outputs_paper_v2",
+  "sources": [
+    {
+      "source_file": "outputs_paper_v2/assistments_2009_2010_binary/T_scaling/k=16_T=50-548_count=11_80ebe857401a_n=100/csv/assistments_2009_2010_binary_t_scaling_tracking.csv",
+      "sha256": "f93a71f479ca3fb2d0c47ab6dac0b502c2117ba04c93c8d81ab1bf668edf2a96",
+      "config_file": "outputs_paper_v2/assistments_2009_2010_binary/T_scaling/k=16_T=50-548_count=11_80ebe857401a_n=100/assistments_2009_2010_binary_t_scaling_config.json",
+      "config_sha256": "25fb4b9421a2c813f986f3c0fc74d3e4bb1316c9a3b54a4f077d453c70032ebf",
+      "raw_rows": 220,
+      "included_executions": 220,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500,
+        548
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/assistments_2009_2010_binary/T_scaling/k=4_T=50-548_count=11_80ebe857401a_n=100/csv/assistments_2009_2010_binary_t_scaling_tracking.csv",
+      "sha256": "05ace09614dc1c23187a7656d0cce5646bf9addf21ff3c170595c8850144c9f2",
+      "config_file": "outputs_paper_v2/assistments_2009_2010_binary/T_scaling/k=4_T=50-548_count=11_80ebe857401a_n=100/assistments_2009_2010_binary_t_scaling_config.json",
+      "config_sha256": "e783ede828157b7df2905da760be1e7a04b9879afca6aa1ed4a124b36adb4469",
+      "raw_rows": 220,
+      "included_executions": 220,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500,
+        548
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/assistments_2009_2010_binary/T_scaling/k=8_T=50-548_count=11_80ebe857401a_n=100/csv/assistments_2009_2010_binary_t_scaling_tracking.csv",
+      "sha256": "90dfe581e921d71d27c91389541a4011f5ce355e08dceb8ae1a51a4b5e7f57f3",
+      "config_file": "outputs_paper_v2/assistments_2009_2010_binary/T_scaling/k=8_T=50-548_count=11_80ebe857401a_n=100/assistments_2009_2010_binary_t_scaling_config.json",
+      "config_sha256": "61bf10e3cbca134c19941397e6f97c6011d987aa07dce4adea87dbfeb970906d",
+      "raw_rows": 220,
+      "included_executions": 220,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500,
+        548
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/assistments_2009_2010_binary/k=4_T=12_n=2755/csv/mechanism_tracking.csv",
+      "sha256": "f35bf04218213c63123615f3233910e81cb2479c4ae008da270d12e6979464b7",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/assistments_2009_2010_binary/k=4_T=50_n=200/csv/mechanism_tracking.csv",
+      "sha256": "18f80eb3cbadbfb6ce7bd1016b019670098d4a5b61963f2b9cbc90d0118b7458",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/assistments_2009_2010_binary/k=4_T=548_n=100/csv/mechanism_tracking.csv",
+      "sha256": "3a5b2b43fadc43169b1cb67e4992975fce9950b443fe7af2f09d4183d75dc184",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/categorical_demo/T_scaling/k=2_T=50-500_step=50_n=2000/csv/categorical_demo_t_scaling_tracking.csv",
+      "sha256": "b9e36db3732100b06e3e204bf4db250f01fae61ee52697e5d3e2cc4ea78af2e8",
+      "config_file": "outputs_paper_v2/categorical_demo/T_scaling/k=2_T=50-500_step=50_n=2000/categorical_demo_t_scaling_config.json",
+      "config_sha256": "2b9f266c17779f0ea3c035f3ba317fb6bb3714fa66ad6be90d951521fb8c8e25",
+      "raw_rows": 60,
+      "included_executions": 60,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": 4,
+      "missing_horizons": [
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_modes": [
+        "bun_blackbox_categorical",
+        "bun_direct_categorical",
+        "categorical"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/categorical_demo/T_scaling/k=4_T=50-500_step=50_n=2000/csv/categorical_demo_t_scaling_tracking.csv",
+      "sha256": "dcad362718ef649edebfc72cf5e0add57c7f4b0e551e8fb1e2474768ecbaedc5",
+      "config_file": "outputs_paper_v2/categorical_demo/T_scaling/k=4_T=50-500_step=50_n=2000/categorical_demo_t_scaling_config.json",
+      "config_sha256": "3bb024f7319d0cef6a9f083eef92383805d7c401c701eb447ea0a65f060a8cec",
+      "raw_rows": 300,
+      "included_executions": 300,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": 4,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun_blackbox_categorical",
+        "bun_direct_categorical",
+        "categorical"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/T_scaling/k=16_T=20,25,30,35,40,45,50_n=200/csv/demo_t_scaling_tracking.csv",
+      "sha256": "13fd73b6a76e401e3ad7e342ae0f9692c0a672f2c9a8c94e910f432d6035062a",
+      "config_file": "outputs_paper_v2/demo/T_scaling/k=16_T=20,25,30,35,40,45,50_n=200/demo_t_scaling_config.json",
+      "config_sha256": "4677f442f10452197ca4948f06d7aabe124b77da6b89792e1adcd561cc2132ec",
+      "raw_rows": 140,
+      "included_executions": 140,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/T_scaling/k=4_T=20,25,30,35,40,45,50_n=200/csv/demo_t_scaling_tracking.csv",
+      "sha256": "c6cee62b414a68b1c16728d59f085214f9a6ad7f9a80f9a5fc9b2f366785feac",
+      "config_file": "outputs_paper_v2/demo/T_scaling/k=4_T=20,25,30,35,40,45,50_n=200/demo_t_scaling_config.json",
+      "config_sha256": "0ceb362806b6a36e2c7464dd5ea249e2faa9871b2ae9ad1656a46533a7d8f50c",
+      "raw_rows": 140,
+      "included_executions": 140,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/T_scaling/k=8_T=20,25,30,35,40,45,50_n=200/csv/demo_t_scaling_tracking.csv",
+      "sha256": "85711f3a650bb79550d7d5f5690f07ea9ad966bbe4adc9a36cc4f988301596e4",
+      "config_file": "outputs_paper_v2/demo/T_scaling/k=8_T=20,25,30,35,40,45,50_n=200/demo_t_scaling_config.json",
+      "config_sha256": "52bcfdb36d6aa92f8264c19b5f2f9b76a1caa8a7107c878a197a46ea2f9449b6",
+      "raw_rows": 140,
+      "included_executions": 140,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=16_T=50-500_step=50_n=946/csv/london_smartmeter_binary_t_scaling_tracking.csv",
+      "sha256": "2deeed3663a3a078f74b1cb93f4556f9f1699ebcbfee5d72cad632fef3ffa884",
+      "config_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=16_T=50-500_step=50_n=946/london_smartmeter_binary_t_scaling_config.json",
+      "config_sha256": "4f9c32c9e9581ed86096632479d3279acae08e478305c277d054f90da80a6e7b",
+      "raw_rows": 200,
+      "included_executions": 200,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=4_T=50-500_step=50_n=946/csv/london_smartmeter_binary_t_scaling_tracking.csv",
+      "sha256": "07f68699f4d8738367a0e46ee3c06bbbc2111359189edafadbb57fec657b19c0",
+      "config_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=4_T=50-500_step=50_n=946/london_smartmeter_binary_t_scaling_config.json",
+      "config_sha256": "01b69720e9ce316d0c3dc18444ba876a2ab7ea53fd17e301ff2b6f7951fae77b",
+      "raw_rows": 200,
+      "included_executions": 200,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=8_T=50-500_step=50_n=946/csv/london_smartmeter_binary_t_scaling_tracking.csv",
+      "sha256": "8b20b2e645c65bdf8ba4c615f1cca4861e7c780afc8725d14a121e5bccfaef82",
+      "config_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=8_T=50-500_step=50_n=946/london_smartmeter_binary_t_scaling_config.json",
+      "config_sha256": "15358a9b34cdbea02c83644c8489bee08106fb0692edfd85e70ca40cc9e067dd",
+      "raw_rows": 200,
+      "included_executions": 200,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_binary/k=16_T=500_n=200/csv/mechanism_tracking.csv",
+      "sha256": "f7d17fa85b54a4d24e5ef5be37474849bd4dfd6f1420f9a258c09357ceb64f76",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_categorical/T_scaling/k=2_T=50-500_step=50_n=946/csv/london_smartmeter_categorical_t_scaling_tracking.csv",
+      "sha256": "4f4cf44ce99de2d63617684b1fa4de1caadae9a7e04dbcf5d31a4b27f0905bdd",
+      "config_file": "outputs_paper_v2/london_smartmeter_categorical/T_scaling/k=2_T=50-500_step=50_n=946/london_smartmeter_categorical_t_scaling_config.json",
+      "config_sha256": "0a0382fdc19bade14d5e94603d4f5b75375269f8adb8ae5485aaacce4b4ed532",
+      "raw_rows": 300,
+      "included_executions": 300,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": 4,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun_blackbox_categorical",
+        "bun_direct_categorical",
+        "categorical"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_categorical/T_scaling/k=3_T=50-500_step=50_n=946/csv/london_smartmeter_categorical_t_scaling_tracking.csv",
+      "sha256": "181ba91ed26ba65428fd875367209935ebad0690b1f10d181be20b2b63772aa1",
+      "config_file": "outputs_paper_v2/london_smartmeter_categorical/T_scaling/k=3_T=50-500_step=50_n=946/london_smartmeter_categorical_t_scaling_config.json",
+      "config_sha256": "39bd3c6839fa105b9c13f7245542ff94891cdf43051a9e12a4f12f9822331cfe",
+      "raw_rows": 300,
+      "included_executions": 300,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": 4,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun_blackbox_categorical",
+        "bun_direct_categorical",
+        "categorical"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_categorical/T_scaling/k=4_T=50-500_step=50_n=946/csv/london_smartmeter_categorical_t_scaling_tracking.csv",
+      "sha256": "e77d072ad96ba31e6faf76e7fb80e35f2b3d4e8224b0512d13be3e197576317e",
+      "config_file": "outputs_paper_v2/london_smartmeter_categorical/T_scaling/k=4_T=50-500_step=50_n=946/london_smartmeter_categorical_t_scaling_config.json",
+      "config_sha256": "3a58d91ce3a0c174906e7cd0e0e6ffd8a45c4735a755881cf77fa1956de17f6b",
+      "raw_rows": 300,
+      "included_executions": 300,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": 4,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun_blackbox_categorical",
+        "bun_direct_categorical",
+        "categorical"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_categorical/k=4_T=500_n=200/csv/mechanism_tracking.csv",
+      "sha256": "376657b9b4d6f42ff22749ee4fe37b2651b540f743c1eaccde4edee0febd8347",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 150,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/sec_insider_2025_binary/k=16_T=50_n=200/csv/mechanism_tracking.csv",
+      "sha256": "78c0ead4f651c9868af850ecf6e5ad133bedf3aabe008dabe9f007be39229553",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/sec_insider_2025_binary/k=16_T=548_n=5/csv/mechanism_tracking.csv",
+      "sha256": "8c0756ccac5e2eb40de512a19f1b5be452e269ab367b27f4c86c239f630c2588",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    }
+  ],
+  "aggregation": "Arithmetic mean and sample standard deviation of timed, successful mechanism executions; each dataset/trial execution has equal weight.",
+  "plot_distribution": "Observed execution durations at each horizon; violin densities across trials with connected arithmetic means. No horizontal algorithm offsets.",
+  "plots": [
+    "assistments_2009_2010_binary_n100_k16_f5fef6c0_runtime_vs_T.png",
+    "assistments_2009_2010_binary_n100_k4_67bf3fb9_runtime_vs_T.png",
+    "assistments_2009_2010_binary_n100_k8_709d6688_runtime_vs_T.png",
+    "categorical_demo_n2000_k2_f9b2e6c8_runtime_vs_T.png",
+    "categorical_demo_n2000_k4_30846f86_runtime_vs_T.png",
+    "demo_n200_k16_3283ae29_runtime_vs_T.png",
+    "demo_n200_k4_a1a7e4c9_runtime_vs_T.png",
+    "demo_n200_k8_f96a128f_runtime_vs_T.png",
+    "london_smartmeter_binary_n946_k16_775e03a5_runtime_vs_T.png",
+    "london_smartmeter_binary_n946_k4_d8421e95_runtime_vs_T.png",
+    "london_smartmeter_binary_n946_k8_058e7114_runtime_vs_T.png",
+    "london_smartmeter_categorical_n946_k2_a72b6a2e_runtime_vs_T.png",
+    "london_smartmeter_categorical_n946_k3_d259e3ab_runtime_vs_T.png",
+    "london_smartmeter_categorical_n946_k4_c70a969a_runtime_vs_T.png"
+  ]
+}

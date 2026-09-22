@@ -345,6 +345,7 @@ def plot_horizons(summary: list[dict], executions: list[dict], sources: list[dic
         names.append(stem + ".png")
     return names
 
+
 def generate_report(input_root: Path, output: Path) -> dict:
     files = tracking_files(input_root)
     if not files:

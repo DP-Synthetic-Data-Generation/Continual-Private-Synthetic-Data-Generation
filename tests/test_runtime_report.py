@@ -7,6 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+from matplotlib.collections import PolyCollection
+
 import runtime_report
 
 
@@ -123,6 +126,54 @@ class RuntimeReportTests(unittest.TestCase):
         self.assertEqual(sources["sources"][0]["source_file"], str(path))
         self.assertEqual(len(sources["sources"][0]["sha256"]), 64)
         self.assertTrue((output / "runtime_summary.csv").is_file())
+
+    def test_violins_show_trial_durations_at_actual_horizons_and_leave_gaps(self):
+        path = self.save([
+            self.row(T="50", runtime_seconds="2"),
+            self.row(T="50", trial="1", runtime_seconds="4"),
+            self.row(T="50", mechanism="ours", runtime_seconds="1"),
+            self.row(T="50", mechanism="ours", trial="1", runtime_seconds="3"),
+            self.row(T="100", runtime_seconds="1000", succeeded="False"),
+            self.row(T="100", trial="1", runtime_seconds=""),
+            self.row(T="150", mechanism="ours", runtime_seconds="5"),
+        ], metadata={"T_SCALING_T_VALUES": [50, 100, 150], "T_SCALING_N_TRIALS": 2})
+        rows, source = runtime_report.read_source(path)
+        summary = runtime_report.summarize(rows, [source])
+        figure, axis = runtime_report.plt.subplots()
+        self.addCleanup(runtime_report.plt.close, figure)
+        runtime_report.draw_runtime_violin_axis(axis, rows, summary)
+        bodies = [body for body in axis.collections if isinstance(body, PolyCollection)]
+        self.assertEqual(len(bodies), 2)
+        extents = []
+        for body in bodies:
+            vertices = body.get_paths()[0].vertices
+            self.assertAlmostEqual((vertices[:, 0].min() + vertices[:, 0].max()) / 2, 50)
+            extents.append((vertices[:, 1].min(), vertices[:, 1].max()))
+        self.assertCountEqual(extents, [(1, 3), (2, 4)])
+        np.testing.assert_allclose(axis.lines[0].get_xdata(), [50, 100, 150])
+        np.testing.assert_allclose(axis.lines[0].get_ydata(), [2, np.nan, 5], equal_nan=True)
+        np.testing.assert_allclose(axis.lines[1].get_ydata(), [3, np.nan, np.nan], equal_nan=True)
+        self.assertEqual(axis.get_ylabel(), "Duration per trial (seconds)")
+        self.assertEqual(axis.get_yscale(), "linear")
+
+    def test_runtime_figure_has_only_saved_parameters_in_footer(self):
+        path = self.save([self.row(), self.row(trial="1", runtime_seconds="4")], metadata={
+            "T_SCALING_T_VALUES": [4, 6], "T_SCALING_N_TRIALS": 10,
+            "RHO": 0.05, "BETA": 0.05, "resolved_alphabet": [0, 1, 2, 3],
+        })
+        rows, source = runtime_report.read_source(path)
+        summary = runtime_report.summarize(rows, [source])
+        captured = []
+        with patch.object(runtime_report.plt.Figure, "savefig", lambda figure, *args, **kwargs: captured.append(figure)):
+            runtime_report.plot_horizons(summary, rows, [source], self.root)
+        figure = captured[0]
+        self.assertEqual(len(figure.texts), 1)
+        footer = figure.texts[0].get_text()
+        for expected in ["k=2", "T values=4-6", "n=6", "trials=10", "rho=0.05", "beta=0.05", "d=4"]:
+            self.assertIn(expected, footer)
+        self.assertNotIn("Mean", footer)
+        self.assertNotIn("successful", footer)
+        self.assertNotIn("n=", figure.axes[0].get_title())
 
 
 if __name__ == "__main__":
