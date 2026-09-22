@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 # "categorical_matrix", and "categorical_demo". For a new source, use a new
 # identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "london_smartmeter_categorical"
+DATASET_MODE = "categorical_demo"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -81,7 +81,7 @@ LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 #   Longer histories:  MAX_USERS = 100, HORIZON = 84  (102 eligible owners)
 # The largest supported T for n=200 is 51; for n=500 it is 26, for n=100, 84.
 # MAX_USERS is a cap after the horizon filter, with reproducible random sampling.
-MAX_USERS = 200
+MAX_USERS = None
 
 # Demo population size and Markov transition probabilities.
 DEMO_N_USERS = 10000
@@ -113,7 +113,7 @@ EXPERIMENT_MODE = "fixed_k"
 # True runs only the T-scaling experiment, without changing EXPERIMENT_MODE.
 # False uses EXPERIMENT_MODE as usual. Leave EXPERIMENT_MODE at "fixed_k" or
 # "k_sweep" to enable/disable T scaling using this switch alone.
-RUN_T_SCALING = True
+RUN_T_SCALING = False
 
 # T-scaling settings are independent of HORIZON, K, K_SWEEP_VALUES, ELL_VALUES,
 # N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
