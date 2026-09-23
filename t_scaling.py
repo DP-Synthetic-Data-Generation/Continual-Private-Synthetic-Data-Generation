@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import matplotlib.pyplot as plt
+from plot_style import save_figure
 import numpy as np
 import pandas as pd
 
@@ -670,8 +671,8 @@ def _plot_pair(result, settings, output, dataset_mode, n, k, families, alphabet=
             destination = directory / f"{dataset_mode}_n{n}_k{k}_{family}_error_vs_T.png"
             temporary = destination.with_suffix(".png.tmp")
             try:
-                figure.savefig(
-                    temporary, format="png",
+                save_figure(figure,
+                    temporary, settings=settings, format="png",
                     dpi=getattr(settings, "FIGURE_DPI", 300),
                     bbox_inches="tight",
                 )

@@ -6,7 +6,7 @@ Fixed binary runs measure the internal release loop (BGNZ-Bin excludes marginal 
 
 Only the five named algorithms are included. Each BGNZ-Bin mechanism execution is counted once even when it supplies multiple error estimators. Archived previous_runs directories are excluded. Each plot uses one source run and holds dataset, n, k, rho, and beta fixed while varying horizon T; axes are linear.
 
-Runtime violins show observed durations across trials at each actual horizon T. Algorithms share the same T coordinate and may overlap. Short horizontal bars and connected lines show arithmetic means; singleton or constant samples are shown as horizontal bars. In multi-dataset runs, the distributions contain individual dataset/trial executions and the axis is labeled per execution. Only experiment parameters appear beneath plots; requested trial counts come from saved configuration snapshots when available.
+Runtime violins show observed durations across trials at each actual horizon T. Algorithms share the same T coordinate and may overlap. Short horizontal bars and connected lines show arithmetic means; singleton or constant samples are shown as horizontal bars. In multi-dataset runs, the distributions contain individual dataset/trial executions and the axis is labeled per execution. The shared paper style hides plot titles and parameter footers; parameters and requested trial counts remain in the exported CSVs and saved configuration snapshots.
 
 Means use available successful executions independently for each algorithm. Failures, successes lacking durations, and known unlogged executions are counted separately in runtime_summary.csv; they are never treated as zero duration. Missing configured horizons appear as gaps. Multi-dataset runs give each mechanism invocation equal weight. Fixed runs lack requested trial metadata, so their unlogged execution counts are unknown.
 
@@ -22,6 +22,7 @@ Means use available successful executions independently for each algorithm. Fail
 | Artificial binary (200, 500, 16) | 11.04 ± 0.185 (50) | — | 29.21 ± 0.6637 (50) | — | — |
 | Artificial binary (10000, 50, 16) | 3.503 ± 0.08315 (50) | — | 3.219 ± 0.04507 (50) | — | — |
 | Artificial binary (10000, 500, 4) | 0.3869 ± 0.001953 (50) | — | 0.02685 ± 0.0004822 (50) | — | — |
+| Artificial binary (2000, 500, 4) | 0.3223 ± 0.003536 (50) | — | 0.03965 ± 0.0006916 (50) | — | — |
 | Artificial binary (10000, 500, 8) | 2.838 ± 0.05246 (50) | — | 0.1461 ± 0.002812 (50) | — | — |
 | London binary (200, 500, 16) | 12.2 ± 0.1645 (50) | — | 31.85 ± 0.2401 (50) | — | — |
 | London binary (200, 500, 4) | 0.1958 ± 0.002829 (50) | — | 0.03374 ± 0.001082 (50) | — | — |
@@ -44,10 +45,17 @@ The wide CSV contains the unrounded means. runtime_summary.csv contains SD, coun
 - [categorical_demo_n2000_k4_30846f86_runtime_vs_T.png](categorical_demo_n2000_k4_30846f86_runtime_vs_T.png) (also available as PDF)
 - [demo_n200_k16_3283ae29_runtime_vs_T.png](demo_n200_k16_3283ae29_runtime_vs_T.png) (also available as PDF)
 - [demo_n200_k4_a1a7e4c9_runtime_vs_T.png](demo_n200_k4_a1a7e4c9_runtime_vs_T.png) (also available as PDF)
+- [demo_n10000_k4_b050ebef_runtime_vs_T.png](demo_n10000_k4_b050ebef_runtime_vs_T.png) (also available as PDF)
 - [demo_n200_k8_f96a128f_runtime_vs_T.png](demo_n200_k8_f96a128f_runtime_vs_T.png) (also available as PDF)
+- [demo_n10000_k8_b928cd17_runtime_vs_T.png](demo_n10000_k8_b928cd17_runtime_vs_T.png) (also available as PDF)
 - [london_smartmeter_binary_n946_k16_775e03a5_runtime_vs_T.png](london_smartmeter_binary_n946_k16_775e03a5_runtime_vs_T.png) (also available as PDF)
 - [london_smartmeter_binary_n946_k4_d8421e95_runtime_vs_T.png](london_smartmeter_binary_n946_k4_d8421e95_runtime_vs_T.png) (also available as PDF)
 - [london_smartmeter_binary_n946_k8_058e7114_runtime_vs_T.png](london_smartmeter_binary_n946_k8_058e7114_runtime_vs_T.png) (also available as PDF)
 - [london_smartmeter_categorical_n946_k2_a72b6a2e_runtime_vs_T.png](london_smartmeter_categorical_n946_k2_a72b6a2e_runtime_vs_T.png) (also available as PDF)
 - [london_smartmeter_categorical_n946_k3_d259e3ab_runtime_vs_T.png](london_smartmeter_categorical_n946_k3_d259e3ab_runtime_vs_T.png) (also available as PDF)
 - [london_smartmeter_categorical_n946_k4_c70a969a_runtime_vs_T.png](london_smartmeter_categorical_n946_k4_c70a969a_runtime_vs_T.png) (also available as PDF)
+- [sec_insider_2025_binary_n200_k16_40e0fe77_runtime_vs_T.png](sec_insider_2025_binary_n200_k16_40e0fe77_runtime_vs_T.png) (also available as PDF)
+- [sec_insider_2025_binary_n200_k4_b80a0bec_runtime_vs_T.png](sec_insider_2025_binary_n200_k4_b80a0bec_runtime_vs_T.png) (also available as PDF)
+- [sec_insider_2025_binary_n200_k8_dfd3e0ba_runtime_vs_T.png](sec_insider_2025_binary_n200_k8_dfd3e0ba_runtime_vs_T.png) (also available as PDF)
+- [sipp_n24038_k4_3b6061e5_runtime_vs_T.png](sipp_n24038_k4_3b6061e5_runtime_vs_T.png) (also available as PDF)
+- [sipp_n24038_k8_c7f96b6d_runtime_vs_T.png](sipp_n24038_k8_c7f96b6d_runtime_vs_T.png) (also available as PDF)

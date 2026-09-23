@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 # "categorical_matrix", and "categorical_demo". For a new source, use a new
 # identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "categorical_demo"
+DATASET_MODE = "demo"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -84,10 +84,10 @@ LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 MAX_USERS = None
 
 # Demo population size and Markov transition probabilities.
-DEMO_N_USERS = 10000
-DEMO_INITIAL_ONE_PROBABILITY = 0.50
-DEMO_ZERO_TO_ONE_PROBABILITY = 0.50
-DEMO_ONE_TO_ONE_PROBABILITY = 0.50
+DEMO_N_USERS = 2000
+DEMO_INITIAL_ONE_PROBABILITY = 0.80
+DEMO_ZERO_TO_ONE_PROBABILITY = 0.80
+DEMO_ONE_TO_ONE_PROBABILITY = 0.80
 
 # categorical_demo uses integer categories 0, ..., d-1. Initial categories are
 # uniform. At later times a user stays in the same category with the configured
@@ -385,3 +385,17 @@ PATTERN_ERROR_DISTRIBUTION_FIGURE_TEMPLATE = (
 )
 SAVE_CSV_RESULTS = True
 FIGURE_DPI = 300  # Resolution of saved PNG figures.
+
+# Paper figures: captions supply formulas and experiment parameters.
+# A compact canvas and larger tick labels remain legible in a three-panel row.
+PAPER_PLOT_STYLE = True
+PLOT_SHOW_TITLES = False
+PLOT_SHOW_PARAMETERS = False
+PLOT_SHOW_LEGEND_TITLES = False
+PLOT_SHOW_AXIS_LABELS = False
+PLOT_FIGURE_SIZE = (6.4, 4.4)
+PLOT_TICK_LABEL_SIZE = 18
+PLOT_AXIS_LABEL_SIZE = 16
+PLOT_LEGEND_LABEL_SIZE = 16
+PLOT_MAX_X_TICK_LABELS = 6
+PLOT_MAX_Y_TICK_LABELS = 6

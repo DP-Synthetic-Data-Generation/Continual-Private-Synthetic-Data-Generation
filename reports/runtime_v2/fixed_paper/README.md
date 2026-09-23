@@ -2,11 +2,11 @@
 
 All 12 configurations have 50 timed trials for every applicable algorithm (26 algorithm/configuration pairs, 1300 durations). No algorithm was rerun.
 
-The 12 individual plots use algorithm names on the x-axis and seconds on a linear y-axis. Each violin contains the 50 trial durations; the short horizontal bar is their arithmetic mean. Parameters are below the axes. The additional artificial-binary plot compares k=4,8,16 at n=10000,T=500; violins share each actual k coordinate, and lines connect arithmetic means.
+The 12 individual plots use algorithm names on the x-axis and seconds on a linear y-axis. Each violin contains the 50 trial durations; the short horizontal bar is their arithmetic mean. The shared paper style hides titles and parameter footers; parameters are recorded in coverage.csv and the filenames. The additional artificial-binary plot compares k=4,8,16 at n=10000,T=500; violins share each actual k coordinate, and lines connect arithmetic means.
 
 ## What the saved timers measure
 
-Fixed binary logs time the internal release loop. They exclude common truth preparation and BGNZ's later marginal aggregation. Fixed categorical logs time the mechanism call, including reduction/materialization where applicable. The axis labels identify the scope. Neither includes external data loading, error evaluation, or plotting. These scopes are not interchangeable with binary T-scaling logs, which time complete calls.
+Fixed binary logs time the internal release loop. They exclude common truth preparation and BGNZ's later marginal aggregation. Fixed categorical logs time the mechanism call, including reduction/materialization where applicable. The runtime_scope column in coverage.csv identifies the scope; include it in the figure caption. Neither includes external data loading, error evaluation, or plotting. These scopes are not interchangeable with binary T-scaling logs, which time complete calls.
 
 The logs do not record machine identity or load. Comparisons describe the observed implementations in the saved runs, rather than controlled hardware scaling. The large-n fixed runs provide durations at their saved configurations; they do not supply additional horizon points. In particular, the available artificial-binary horizon sweeps use n=200, not n=10000.
 

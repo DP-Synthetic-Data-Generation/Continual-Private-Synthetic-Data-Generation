@@ -7,6 +7,7 @@ Artificial binary,10000,500,16,0.05,0.05,binary_release_loop,35.156177079863845,
 Artificial binary,200,500,16,0.05,0.05,binary_release_loop,11.043714490057901,,29.20985894991085,,,outputs_paper_v2/demo/k=16_T=500_n=200/csv/mechanism_tracking.csv
 Artificial binary,10000,50,16,0.05,0.05,binary_release_loop,3.5034803113434463,,3.2193170991167426,,,outputs_paper_v2/demo/k=16_T=50_n=10000/csv/mechanism_tracking.csv
 Artificial binary,10000,500,4,0.05,0.05,binary_release_loop,0.38691184972412884,,0.02685484609566629,,,outputs_paper_v2/demo/k=4_T=500_n=10000/csv/mechanism_tracking.csv
+Artificial binary,2000,500,4,0.05,0.05,binary_release_loop,0.32227884872816503,,0.03965150016359985,,,outputs_paper_v2/demo/k=4_T=500_n=2000/csv/mechanism_tracking.csv
 Artificial binary,10000,500,8,0.05,0.05,binary_release_loop,2.8375781859084963,,0.14606322549283504,,,outputs_paper_v2/demo/k=8_T=500_n=10000/csv/mechanism_tracking.csv
 London binary,200,500,16,0.05,0.05,binary_release_loop,12.202472939575092,,31.852592329820617,,,outputs_paper_v2/london_smartmeter_binary/k=16_T=500_n=200/csv/mechanism_tracking.csv
 London binary,200,500,4,0.05,0.05,binary_release_loop,0.19580609759315848,,0.033739122338593004,,,outputs_paper_v2/london_smartmeter_binary/k=4_T=500_n=200/csv/mechanism_tracking.csv

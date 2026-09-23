@@ -156,11 +156,11 @@
     },
     {
       "source_file": "outputs_paper_v2/categorical_demo/T_scaling/k=2_T=50-500_step=50_n=2000/csv/categorical_demo_t_scaling_tracking.csv",
-      "sha256": "b9e36db3732100b06e3e204bf4db250f01fae61ee52697e5d3e2cc4ea78af2e8",
+      "sha256": "cbdc5aa3d872247067cd5bc56980ceaa87d13dbf746b0e006a2a9bcad8437494",
       "config_file": "outputs_paper_v2/categorical_demo/T_scaling/k=2_T=50-500_step=50_n=2000/categorical_demo_t_scaling_config.json",
       "config_sha256": "2b9f266c17779f0ea3c035f3ba317fb6bb3714fa66ad6be90d951521fb8c8e25",
-      "raw_rows": 60,
-      "included_executions": 60,
+      "raw_rows": 240,
+      "included_executions": 240,
       "excluded_algorithms": [],
       "duplicate_estimator_views_removed": 0,
       "expected_horizons": [
@@ -180,12 +180,6 @@
       "datasets_per_trial": 1,
       "alphabet_size": 4,
       "missing_horizons": [
-        150,
-        200,
-        250,
-        300,
-        350,
-        400,
         450,
         500
       ],
@@ -301,6 +295,37 @@
       ]
     },
     {
+      "source_file": "outputs_paper_v2/demo/T_scaling/k=4_T=50-500_step=50_n=10000/csv/demo_t_scaling_tracking.csv",
+      "sha256": "a990fd4f5d08a7dcd11ad9cef2478f70e42dedf82248a5174400c3b517b86a1b",
+      "config_file": "outputs_paper_v2/demo/T_scaling/k=4_T=50-500_step=50_n=10000/demo_t_scaling_config.json",
+      "config_sha256": "e6da3dc28614e2c9993a1e6f7d4fe3d9d529a84d7e467c3f1db76d6e9f91844b",
+      "raw_rows": 200,
+      "included_executions": 200,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
       "source_file": "outputs_paper_v2/demo/T_scaling/k=8_T=20,25,30,35,40,45,50_n=200/csv/demo_t_scaling_tracking.csv",
       "sha256": "85711f3a650bb79550d7d5f5690f07ea9ad966bbe4adc9a36cc4f988301596e4",
       "config_file": "outputs_paper_v2/demo/T_scaling/k=8_T=20,25,30,35,40,45,50_n=200/demo_t_scaling_config.json",
@@ -317,6 +342,37 @@
         40,
         45,
         50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/T_scaling/k=8_T=50-500_step=50_n=10000/csv/demo_t_scaling_tracking.csv",
+      "sha256": "ae16297df9b480a1a5b2f48f55ef9b792215752e453aa95af1a9e3e7fa87be1d",
+      "config_file": "outputs_paper_v2/demo/T_scaling/k=8_T=50-500_step=50_n=10000/demo_t_scaling_config.json",
+      "config_sha256": "5ac3d4418bcaa887611c38cd463309263388b890e317b43f2f881c2d8c1ec53e",
+      "raw_rows": 200,
+      "included_executions": 200,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        50,
+        100,
+        150,
+        200,
+        250,
+        300,
+        350,
+        400,
+        450,
+        500
       ],
       "expected_executions_per_algorithm_and_horizon": 10,
       "requested_trials": 10,
@@ -388,6 +444,25 @@
     {
       "source_file": "outputs_paper_v2/demo/k=4_T=500_n=10000/csv/mechanism_tracking.csv",
       "sha256": "fee7df20be4f3a38b8fedb7848489e8f3675ee24427d6e85ec3bc06fdc42a3cc",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/k=4_T=500_n=2000/csv/mechanism_tracking.csv",
+      "sha256": "189e9dd6b51e75c1fbff394de895b2844734f6ab4489153ffbf8952a9093aa2d",
       "config_file": null,
       "config_sha256": null,
       "raw_rows": 150,
@@ -687,6 +762,90 @@
       "expected_modes": []
     },
     {
+      "source_file": "outputs_paper_v2/sec_insider_2025_binary/T_scaling/k=16_T=20,25,30,35,40,45,50_n=200/csv/sec_insider_2025_binary_t_scaling_tracking.csv",
+      "sha256": "bd1dd518f2578cc1b2cbbd7729c16993d57b4cdfb4ae766631ed89b3d0c824b6",
+      "config_file": "outputs_paper_v2/sec_insider_2025_binary/T_scaling/k=16_T=20,25,30,35,40,45,50_n=200/sec_insider_2025_binary_t_scaling_config.json",
+      "config_sha256": "0461f58a69906de1d43d5a42b872bb88441d2dd2a1dd2cc0c392f993ebe2348e",
+      "raw_rows": 140,
+      "included_executions": 140,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/sec_insider_2025_binary/T_scaling/k=4_T=20,25,30,35,40,45,50_n=200/csv/sec_insider_2025_binary_t_scaling_tracking.csv",
+      "sha256": "bdea5532a0d55d16c73f181292356c5370f6941eef098bf19928027d0ec2cbcd",
+      "config_file": "outputs_paper_v2/sec_insider_2025_binary/T_scaling/k=4_T=20,25,30,35,40,45,50_n=200/sec_insider_2025_binary_t_scaling_config.json",
+      "config_sha256": "308576ca3c2d3a1f7144895ddde21757e0c9dc327afba6b85fa0c958cf738b90",
+      "raw_rows": 140,
+      "included_executions": 140,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/sec_insider_2025_binary/T_scaling/k=8_T=20,25,30,35,40,45,50_n=200/csv/sec_insider_2025_binary_t_scaling_tracking.csv",
+      "sha256": "031c041f0dc2d74c0dc12a27c71d457aa3b4bb5e15fd6e4171b5803934ba0f22",
+      "config_file": "outputs_paper_v2/sec_insider_2025_binary/T_scaling/k=8_T=20,25,30,35,40,45,50_n=200/sec_insider_2025_binary_t_scaling_config.json",
+      "config_sha256": "7f5c9db3577ad0af4a86ad80e5dc396e80444b05c50679f4d7009be60461b353",
+      "raw_rows": 140,
+      "included_executions": 140,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
       "source_file": "outputs_paper_v2/sec_insider_2025_binary/k=16_T=50_n=200/csv/mechanism_tracking.csv",
       "sha256": "78c0ead4f651c9868af850ecf6e5ad133bedf3aabe008dabe9f007be39229553",
       "config_file": null,
@@ -744,6 +903,62 @@
       "expected_modes": []
     },
     {
+      "source_file": "outputs_paper_v2/sipp/T_scaling/k=4_T=4-12_step=1_n=24038/csv/sipp_t_scaling_tracking.csv",
+      "sha256": "a7f1b3274be6c10470c5e0b2261fbf80b3d4fe4defc0ae2146d5cc7dc2af895a",
+      "config_file": "outputs_paper_v2/sipp/T_scaling/k=4_T=4-12_step=1_n=24038/sipp_t_scaling_config.json",
+      "config_sha256": "5e7ba04afd157344fea2e2d779d2659bd484f1286cb0acb0b51bd55a04cf7828",
+      "raw_rows": 180,
+      "included_executions": 180,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
+      "source_file": "outputs_paper_v2/sipp/T_scaling/k=8_T=8,9,10,11,12_n=24038/csv/sipp_t_scaling_tracking.csv",
+      "sha256": "f9d8d15332bf43702c57296ec8e6300c1bc0008027d05a2eb9f4639fb7bf14a9",
+      "config_file": "outputs_paper_v2/sipp/T_scaling/k=8_T=8,9,10,11,12_n=24038/sipp_t_scaling_config.json",
+      "config_sha256": "c4bdbb2f033f0403200107311b3a9f3f5dc7d0a6c007107c882f871a0eda86c5",
+      "raw_rows": 100,
+      "included_executions": 100,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "expected_executions_per_algorithm_and_horizon": 10,
+      "requested_trials": 10,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": [
+        "bun-raw",
+        "ours"
+      ]
+    },
+    {
       "source_file": "outputs_paper_v2/sipp/k=4_T=12_n=200/csv/mechanism_tracking.csv",
       "sha256": "77f8354533310977cd1a84ef05f0e95974f378d7e3f9ecce216a09c528c387d8",
       "config_file": null,
@@ -792,12 +1007,19 @@
     "categorical_demo_n2000_k4_30846f86_runtime_vs_T.png",
     "demo_n200_k16_3283ae29_runtime_vs_T.png",
     "demo_n200_k4_a1a7e4c9_runtime_vs_T.png",
+    "demo_n10000_k4_b050ebef_runtime_vs_T.png",
     "demo_n200_k8_f96a128f_runtime_vs_T.png",
+    "demo_n10000_k8_b928cd17_runtime_vs_T.png",
     "london_smartmeter_binary_n946_k16_775e03a5_runtime_vs_T.png",
     "london_smartmeter_binary_n946_k4_d8421e95_runtime_vs_T.png",
     "london_smartmeter_binary_n946_k8_058e7114_runtime_vs_T.png",
     "london_smartmeter_categorical_n946_k2_a72b6a2e_runtime_vs_T.png",
     "london_smartmeter_categorical_n946_k3_d259e3ab_runtime_vs_T.png",
-    "london_smartmeter_categorical_n946_k4_c70a969a_runtime_vs_T.png"
+    "london_smartmeter_categorical_n946_k4_c70a969a_runtime_vs_T.png",
+    "sec_insider_2025_binary_n200_k16_40e0fe77_runtime_vs_T.png",
+    "sec_insider_2025_binary_n200_k4_b80a0bec_runtime_vs_T.png",
+    "sec_insider_2025_binary_n200_k8_dfd3e0ba_runtime_vs_T.png",
+    "sipp_n24038_k4_3b6061e5_runtime_vs_T.png",
+    "sipp_n24038_k8_c7f96b6d_runtime_vs_T.png"
   ]
 }

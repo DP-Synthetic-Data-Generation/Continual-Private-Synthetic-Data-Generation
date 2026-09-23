@@ -12,6 +12,7 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from plot_style import save_figure
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, ScalarFormatter
 
@@ -88,9 +89,8 @@ COMBINED_METHOD_ZORDERS = {
     "synopsis": 2.5,
 }
 ERROR_PLOT_TITLE_PAD = 16
-# Forty horizontal integer labels are still crowded on the 9-inch time plots,
-# especially once t has three or more digits.  Twenty keeps them readable.
-MAX_TIME_X_TICKS = 20
+# Limit release-time tick labels for the compact paper layout.
+MAX_TIME_X_TICKS = 10
 MAX_COMBINED_TIME_X_TICKS = 10
 RAW_BASELINE_MODES = {
     "normalized-count": "bun-raw",
@@ -1397,7 +1397,7 @@ def _plot_error_curve(
         comparison, output_root=output_root, l1=l1
     ) / filename
     output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    save_figure(fig, output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
@@ -1782,7 +1782,7 @@ def plot_pattern_error_distribution(
         filename, comparison
     )
     output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    save_figure(fig, output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
@@ -2138,7 +2138,7 @@ def plot_trial_strip_chart(
         comparison, output_root=output_root, l1=l1
     ) / spec.strip_filename
     output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    save_figure(fig, output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
@@ -2373,7 +2373,7 @@ def plot_trial_violin(
         comparison, output_root=output_root, l1=l1
     ) / filename
     output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    save_figure(fig, output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
@@ -2634,7 +2634,7 @@ def plot_combined_time_max_string_means(
         comparison, output_root=output_root, l1=l1
     ) / output_filename
     output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=config.FIGURE_DPI, bbox_inches="tight")
+    save_figure(fig, output, dpi=config.FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {output}")
 
