@@ -17,10 +17,21 @@ Means use available successful executions independently for each algorithm. Fail
 | ASSISTments (2755, 12, 4) | 0.006519 ± 0.0001485 (50) | — | 0.0006452 ± 0.000113 (50) | — | — |
 | ASSISTments (200, 50, 4) | 0.01686 ± 0.0009567 (50) | — | 0.002659 ± 5.902e-05 (50) | — | — |
 | ASSISTments (100, 548, 4) | 0.1976 ± 0.005382 (50) | — | 0.03891 ± 0.0005918 (50) | — | — |
+| Artificial categorical (2000, 500, 4) | — | 4.46 ± 0.2912 (50) | — | 57.43 ± 2.346 (50) | 12.39 ± 0.5507 (50) |
+| Artificial binary (10000, 500, 16) | 35.16 ± 0.8123 (50) | — | 42.26 ± 0.934 (50) | — | — |
+| Artificial binary (200, 500, 16) | 11.04 ± 0.185 (50) | — | 29.21 ± 0.6637 (50) | — | — |
+| Artificial binary (10000, 50, 16) | 3.503 ± 0.08315 (50) | — | 3.219 ± 0.04507 (50) | — | — |
+| Artificial binary (10000, 500, 4) | 0.3869 ± 0.001953 (50) | — | 0.02685 ± 0.0004822 (50) | — | — |
+| Artificial binary (10000, 500, 8) | 2.838 ± 0.05246 (50) | — | 0.1461 ± 0.002812 (50) | — | — |
 | London binary (200, 500, 16) | 12.2 ± 0.1645 (50) | — | 31.85 ± 0.2401 (50) | — | — |
+| London binary (200, 500, 4) | 0.1958 ± 0.002829 (50) | — | 0.03374 ± 0.001082 (50) | — | — |
+| London binary (946, 500, 8) | 0.9348 ± 0.02929 (50) | — | 0.1412 ± 0.003278 (50) | — | — |
 | London categorical (200, 500, 4) | — | 1.445 ± 0.02094 (50) | — | 29.77 ± 5.994 (50) | 6.235 ± 0.2548 (50) |
 | SEC (200, 50, 16) | 0.9288 ± 0.01478 (50) | — | 2.245 ± 0.01543 (50) | — | — |
 | SEC (5, 548, 16) | 12.54 ± 0.1443 (50) | — | 35.14 ± 0.2788 (50) | — | — |
+| SEC (200, 50, 4) | 0.0158 ± 0.0007567 (50) | — | 0.002601 ± 5.986e-05 (50) | — | — |
+| SIPP (200, 12, 4) | 0.003246 ± 0.0003463 (50) | — | 0.0005168 ± 2.567e-05 (50) | — | — |
+| SIPP (24038, 12, 4) | 0.01312 ± 0.0001971 (50) | — | 0.0007479 ± 8.026e-05 (50) | — | — |
 
 The wide CSV contains the unrounded means. runtime_summary.csv contains SD, counts, parameters, and source paths; runtime_executions.csv retains per-execution observations. sources.json records input/configuration SHA-256 hashes and excluded algorithms.
 

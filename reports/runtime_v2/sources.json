@@ -228,6 +228,23 @@
       ]
     },
     {
+      "source_file": "outputs_paper_v2/categorical_demo/k=4_T=500_n=2000/csv/mechanism_tracking.csv",
+      "sha256": "d85a3bb3761a382b4f9775581e713507e381d43fd364a4c132f2de89d165c0d1",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 150,
+      "excluded_algorithms": [],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
       "source_file": "outputs_paper_v2/demo/T_scaling/k=16_T=20,25,30,35,40,45,50_n=200/csv/demo_t_scaling_tracking.csv",
       "sha256": "13fd73b6a76e401e3ad7e342ae0f9692c0a672f2c9a8c94e910f432d6035062a",
       "config_file": "outputs_paper_v2/demo/T_scaling/k=16_T=20,25,30,35,40,45,50_n=200/demo_t_scaling_config.json",
@@ -310,6 +327,101 @@
         "bun-raw",
         "ours"
       ]
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/k=16_T=500_n=10000/csv/mechanism_tracking.csv",
+      "sha256": "c04b29fd349dc0b1dbc8f760ef60194073115363dd4bd403df113b009f36a7d6",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/k=16_T=500_n=200/csv/mechanism_tracking.csv",
+      "sha256": "e340e2d26572c40dd38e95eb3b22b5507c89dcb0d54bc66958a159fe1602f411",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/k=16_T=50_n=10000/csv/mechanism_tracking.csv",
+      "sha256": "cf8f106b2ab058020ec9090324c138c3d7ac29e4d5744a4999f1d0bf2cfb57df",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/k=4_T=500_n=10000/csv/mechanism_tracking.csv",
+      "sha256": "fee7df20be4f3a38b8fedb7848489e8f3675ee24427d6e85ec3bc06fdc42a3cc",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/demo/k=8_T=500_n=10000/csv/mechanism_tracking.csv",
+      "sha256": "1edcaec2ae9f87655f8b8e330437bc34d3f8ecd6ff92cd79e72360c2006add9e",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
     },
     {
       "source_file": "outputs_paper_v2/london_smartmeter_binary/T_scaling/k=16_T=50-500_step=50_n=946/csv/london_smartmeter_binary_t_scaling_tracking.csv",
@@ -407,6 +519,44 @@
     {
       "source_file": "outputs_paper_v2/london_smartmeter_binary/k=16_T=500_n=200/csv/mechanism_tracking.csv",
       "sha256": "f7d17fa85b54a4d24e5ef5be37474849bd4dfd6f1420f9a258c09357ceb64f76",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_binary/k=4_T=500_n=200/csv/mechanism_tracking.csv",
+      "sha256": "1d2edb6462439582df5ad6a1b1e9a0c6c349cc1ff23d2024891dae967067d51b",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/london_smartmeter_binary/k=8_T=500_n=946/csv/mechanism_tracking.csv",
+      "sha256": "551afe9a1f6719327054af67658140dbdc7fc63bb900d205b06ff2bed62ac7f2",
       "config_file": null,
       "config_sha256": null,
       "raw_rows": 150,
@@ -558,6 +708,63 @@
     {
       "source_file": "outputs_paper_v2/sec_insider_2025_binary/k=16_T=548_n=5/csv/mechanism_tracking.csv",
       "sha256": "8c0756ccac5e2eb40de512a19f1b5be452e269ab367b27f4c86c239f630c2588",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/sec_insider_2025_binary/k=4_T=50_n=200/csv/mechanism_tracking.csv",
+      "sha256": "25b7a303f55f316522083d44a8b38d08af1af892dce204cbf15690ee9005ae62",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/sipp/k=4_T=12_n=200/csv/mechanism_tracking.csv",
+      "sha256": "77f8354533310977cd1a84ef05f0e95974f378d7e3f9ecce216a09c528c387d8",
+      "config_file": null,
+      "config_sha256": null,
+      "raw_rows": 150,
+      "included_executions": 100,
+      "excluded_algorithms": [
+        "Sparse private synopsis (ours)"
+      ],
+      "duplicate_estimator_views_removed": 0,
+      "expected_horizons": [],
+      "expected_executions_per_algorithm_and_horizon": null,
+      "requested_trials": null,
+      "datasets_per_trial": 1,
+      "alphabet_size": null,
+      "missing_horizons": [],
+      "expected_modes": []
+    },
+    {
+      "source_file": "outputs_paper_v2/sipp/k=4_T=12_n=24038/csv/mechanism_tracking.csv",
+      "sha256": "3e935ca0babbefb13b208d73a70a2c25bf89d733d6149bc5fc40f2ffdd49b1d0",
       "config_file": null,
       "config_sha256": null,
       "raw_rows": 150,
