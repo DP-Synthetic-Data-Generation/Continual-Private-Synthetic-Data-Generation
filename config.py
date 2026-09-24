@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 # "categorical_matrix", and "categorical_demo". For a new source, use a new
 # identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "demo"
+DATASET_MODE = "assistments_2009_2010_binary"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -81,13 +81,13 @@ LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 #   Longer histories:  MAX_USERS = 100, HORIZON = 84  (102 eligible owners)
 # The largest supported T for n=200 is 51; for n=500 it is 26, for n=100, 84.
 # MAX_USERS is a cap after the horizon filter, with reproducible random sampling.
-MAX_USERS = None
+MAX_USERS = 100
 
 # Demo population size and Markov transition probabilities.
-DEMO_N_USERS = 2000
-DEMO_INITIAL_ONE_PROBABILITY = 0.80
-DEMO_ZERO_TO_ONE_PROBABILITY = 0.80
-DEMO_ONE_TO_ONE_PROBABILITY = 0.80
+DEMO_N_USERS = 10000
+DEMO_INITIAL_ONE_PROBABILITY = 0.8
+DEMO_ZERO_TO_ONE_PROBABILITY = 0.08
+DEMO_ONE_TO_ONE_PROBABILITY = 0.98
 
 # categorical_demo uses integer categories 0, ..., d-1. Initial categories are
 # uniform. At later times a user stays in the same category with the configured
@@ -147,14 +147,14 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # corrected file supports T<=973 with main problems only (n decreases with T).
 # SEC also requires an explicit positive HORIZON, measured in retained P/S
 # records per owner. Its maximum is 2013 for n=1; see the n/T presets above.
-HORIZON = 500
+HORIZON = 548
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
 # internal binary window ceil(log2(d)) * K, so keep categorical K small.
 # For a clear, tractable binary demo at 20 <= T <= 30, use
 # max(12, ceil(T/2)) <= K <= min(16, T-2).
-K = 4
+K = 16
 
 # Window/pattern lengths evaluated in k_sweep mode. Each value is run as an
 # independent experiment with K = ell = value and the configured HORIZON.

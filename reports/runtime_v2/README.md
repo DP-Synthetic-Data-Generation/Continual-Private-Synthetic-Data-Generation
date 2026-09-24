@@ -21,9 +21,11 @@ Means use available successful executions independently for each algorithm. Fail
 | Artificial binary (10000, 500, 16) | 35.16 ± 0.8123 (50) | — | 42.26 ± 0.934 (50) | — | — |
 | Artificial binary (200, 500, 16) | 11.04 ± 0.185 (50) | — | 29.21 ± 0.6637 (50) | — | — |
 | Artificial binary (10000, 50, 16) | 3.503 ± 0.08315 (50) | — | 3.219 ± 0.04507 (50) | — | — |
-| Artificial binary (10000, 500, 4) | 0.3869 ± 0.001953 (50) | — | 0.02685 ± 0.0004822 (50) | — | — |
+| Artificial binary (10000, 500, 4) | 0.3882 ± 0.001834 (50) | — | 0.03479 ± 0.0004093 (50) | — | — |
 | Artificial binary (2000, 500, 4) | 0.3223 ± 0.003536 (50) | — | 0.03965 ± 0.0006916 (50) | — | — |
+| Artificial binary (5000, 500, 4) | 0.4022 ± 0.005035 (50) | — | 0.04379 ± 0.001053 (50) | — | — |
 | Artificial binary (10000, 500, 8) | 2.838 ± 0.05246 (50) | — | 0.1461 ± 0.002812 (50) | — | — |
+| uniform-k=4_T=500_n=10000 (10000, 500, 4) | 0.3869 ± 0.001953 (50) | — | 0.02685 ± 0.0004822 (50) | — | — |
 | London binary (200, 500, 16) | 12.2 ± 0.1645 (50) | — | 31.85 ± 0.2401 (50) | — | — |
 | London binary (200, 500, 4) | 0.1958 ± 0.002829 (50) | — | 0.03374 ± 0.001082 (50) | — | — |
 | London binary (946, 500, 8) | 0.9348 ± 0.02929 (50) | — | 0.1412 ± 0.003278 (50) | — | — |
@@ -44,6 +46,7 @@ The wide CSV contains the unrounded means. runtime_summary.csv contains SD, coun
 - [categorical_demo_n2000_k2_f9b2e6c8_runtime_vs_T.png](categorical_demo_n2000_k2_f9b2e6c8_runtime_vs_T.png) (also available as PDF)
 - [categorical_demo_n2000_k4_30846f86_runtime_vs_T.png](categorical_demo_n2000_k4_30846f86_runtime_vs_T.png) (also available as PDF)
 - [demo_n200_k16_3283ae29_runtime_vs_T.png](demo_n200_k16_3283ae29_runtime_vs_T.png) (also available as PDF)
+- [demo_n10000_k16_e273d1a8_runtime_vs_T.png](demo_n10000_k16_e273d1a8_runtime_vs_T.png) (also available as PDF)
 - [demo_n200_k4_a1a7e4c9_runtime_vs_T.png](demo_n200_k4_a1a7e4c9_runtime_vs_T.png) (also available as PDF)
 - [demo_n10000_k4_b050ebef_runtime_vs_T.png](demo_n10000_k4_b050ebef_runtime_vs_T.png) (also available as PDF)
 - [demo_n200_k8_f96a128f_runtime_vs_T.png](demo_n200_k8_f96a128f_runtime_vs_T.png) (also available as PDF)

@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from matplotlib.ticker import MaxNLocator, ScalarFormatter
+from matplotlib.ticker import ScalarFormatter
 
 import config
 import main
@@ -434,20 +434,15 @@ class OutputConfigurationTests(unittest.TestCase):
             self.assertGreaterEqual(axis.get_ylim()[1], 32.0)
             self.assertEqual(axis.get_yscale(), "linear")
             self.assertEqual(axis.get_xlim(), (0.0, 0.1))
-            self.assertEqual(
-                axis.get_xlabel(), r"Worst-time normalized count error intervals $I_j$"
-            )
-            self.assertEqual(
-                axis.get_ylabel(), r"Mean number of patterns $s$"
-            )
-            self.assertIn(r"Error Distribution, $\ell=5$", axis.get_title())
-            self.assertIn(main.pattern_error_formula(), axis.get_title())
+            self.assertEqual(axis.get_xlabel(), "")
+            self.assertEqual(axis.get_ylabel(), "")
+            self.assertEqual(axis.get_title(), "")
             self.assertNotIn(r"\widehat f", axis.get_title())
             self.assertNotIn("successful", axis.get_title())
             main.np.testing.assert_allclose(
                 axis.patches[0].get_data().values, [32.0]
             )
-            self.assertIsInstance(axis.xaxis.get_major_locator(), MaxNLocator)
+            self.assertLessEqual(len(axis.get_xticks()), main.config.PLOT_MAX_X_TICK_LABELS)
             self.assertIsInstance(axis.xaxis.get_major_formatter(), ScalarFormatter)
             self.assertFalse(axis.xaxis.get_major_formatter().get_useOffset())
             self.assertEqual(
@@ -941,6 +936,7 @@ class OutputConfigurationTests(unittest.TestCase):
                 figure = Mock()
                 axis = Mock()
                 with (
+                    patch.object(main.config, "PAPER_PLOT_STYLE", False),
                     patch.object(
                         main.plt, "subplots", return_value=(figure, axis)
                     ),
@@ -997,6 +993,7 @@ class OutputConfigurationTests(unittest.TestCase):
         axis = Mock()
 
         with (
+            patch.object(main.config, "PAPER_PLOT_STYLE", False),
             patch.object(main.plt, "subplots", return_value=(figure, axis)),
             patch.object(
                 main,
@@ -1066,6 +1063,7 @@ class OutputConfigurationTests(unittest.TestCase):
         ]
         axis.plot.side_effect = [[handle] for handle in handles]
         with (
+            patch.object(main.config, "PAPER_PLOT_STYLE", False),
             patch.object(
                 main.plt, "subplots", return_value=(figure, axis)
             ) as subplots,
