@@ -1,5 +1,6 @@
-"""Plot saved Bun synthetic population ratios for the six binary paper datasets."""
+"""Plot saved Bun synthetic population ratios for the binary paper datasets."""
 
+import argparse
 import csv
 import hashlib
 import json
@@ -13,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Patch
-from matplotlib.ticker import FixedLocator, NullFormatter, ScalarFormatter
+from matplotlib.ticker import FixedLocator, NullFormatter, ScalarFormatter, MaxNLocator, LogFormatterMathtext
 
 from plot_style import save_figure
 
@@ -49,9 +50,14 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def load_trials():
+def profiles_for_k(k):
+    return tuple((label, n, horizon, color, directory.replace("k=4_", f"k={k}_"))
+                 for label, n, horizon, color, directory in PROFILES if horizon >= k)
+
+
+def load_trials(k=4):
     records, sources = [], []
-    for label, n, horizon, _, directory in PROFILES:
+    for label, n, horizon, _, directory in profiles_for_k(k):
         path = ROOT / "outputs_paper_v2" / directory / "csv/mechanism_tracking.csv"
         digest = sha256(path)
         with path.open(newline="") as stream:
@@ -60,7 +66,7 @@ def load_trials():
             raise ValueError(f"Expected exactly one record for each of 50 trials: {path}")
         for row in sorted(rows, key=lambda row: int(row["trial"])):
             for column, expected in {
-                "n": n, "T": horizon, "k_config": 4, "dataset": 0,
+                "n": n, "T": horizon, "k_config": k, "dataset": 0,
                 "datasets_per_trial": 1, "rho": 0.05, "beta": 0.05,
             }.items():
                 if float(row[column]) != expected:
@@ -71,7 +77,7 @@ def load_trials():
             if n_prime <= 0:
                 raise ValueError(f"Nonpositive population in {path}")
             records.append(dict(
-                dataset=label, trial=int(row["trial"]), n=n, k=4, T=horizon,
+                dataset=label, trial=int(row["trial"]), n=n, k=k, T=horizon,
                 n_prime=n_prime, population_ratio=n_prime / n,
                 source=str(path.relative_to(ROOT)),
             ))
@@ -79,17 +85,18 @@ def load_trials():
     return records, sources
 
 
-def render(records, *, log):
+def render(records, *, log, k=4, output=OUTPUT, selected=SELECTED):
+    profiles = profiles_for_k(k)
     fig, ax = plt.subplots()
-    positions = np.arange(1, len(PROFILES) + 1)
+    positions = np.arange(1, len(profiles) + 1)
     values = [np.array([row["population_ratio"] for row in records if row["dataset"] == label])
-              for label, *_ in PROFILES]
+              for label, *_ in profiles]
     violins = ax.violinplot(
         values, positions=positions, widths=0.76, points=256,
         bw_method="scott", showmeans=False, showmedians=False, showextrema=False,
     )
     handles, point_artists = [], []
-    for position, profile, body, ratios in zip(positions, PROFILES, violins["bodies"], values):
+    for position, profile, body, ratios in zip(positions, profiles, violins["bodies"], values):
         label, _, _, color, _ = profile
         body.set_facecolor(color)
         body.set_edgecolor(color)
@@ -110,20 +117,23 @@ def render(records, *, log):
     ax.set_xticks(positions)
     ax.set_xticklabels([
         f"{label}\n" + rf"$n={n:,},\ T={horizon}$"
-        for label, n, horizon, *_ in PROFILES
+        for label, n, horizon, *_ in profiles
     ])
     ax.tick_params(axis="x", length=0, pad=12)
-    ax.set_xlim(0.45, len(PROFILES) + 0.55)
+    ax.set_xlim(0.45, len(profiles) + 0.55)
     maximum = max(float(ratios.max()) for ratios in values)
     if log:
         ax.set_yscale("log")
         ax.set_ylim(0.8, maximum * 1.2)
-        ax.yaxis.set_major_locator(FixedLocator([1, 2, 5, 10, 20, 50, 100, 200]))
+        ticks = ([1, 2, 5, 10, 20, 50, 100, 200] if k == 4 else
+                 [10.0**power for power in range(int(np.floor(np.log10(maximum * 1.2))) + 1)])
+        ax.yaxis.set_major_locator(FixedLocator(ticks))
         ax.yaxis.set_minor_formatter(NullFormatter())
     else:
         ax.set_ylim(0, maximum * 1.07)
-        ax.yaxis.set_major_locator(FixedLocator([0, 50, 100, 150, 200]))
-    ax.yaxis.set_major_formatter(ScalarFormatter())
+        ax.yaxis.set_major_locator(FixedLocator([0, 50, 100, 150, 200]) if k == 4
+                                  else MaxNLocator(nbins=6))
+    ax.yaxis.set_major_formatter(LogFormatterMathtext() if log and k != 4 else ScalarFormatter())
     ax.set_axisbelow(True)
     ax.grid(axis="y", which="major", alpha=0.16, linewidth=0.7)
     ax.spines["top"].set_visible(False)
@@ -135,14 +145,14 @@ def render(records, *, log):
     # KDE is computed on the same raw ratios in both exports; only the axis changes.
     stem = "bun_binary_population_ratio_violin_" + ("log" if log else "linear")
     for suffix in ("png", "pdf"):
-        path = OUTPUT / f"{stem}.{suffix}"
+        path = output / f"{stem}.{suffix}"
         save_figure(fig, path, settings=STYLE, dpi=300, bbox_inches="tight")
-        shutil.copy2(path, SELECTED / path.name)
+        shutil.copy2(path, selected / path.name)
         print(path.relative_to(ROOT))
     assert ax.get_xlabel() == ax.get_ylabel() == ""
     assert ax.get_yscale() == ("log" if log else "linear")
-    assert len(ax.get_xticklabels()) == len(PROFILES)
-    assert len(violins["bodies"]) == len(PROFILES)
+    assert len(ax.get_xticklabels()) == len(profiles)
+    assert len(violins["bodies"]) == len(profiles)
     for position, artist, ratios in zip(positions, point_artists, values):
         offsets = np.asarray(artist.get_offsets())
         assert offsets.shape == (50, 2)
@@ -152,31 +162,38 @@ def render(records, *, log):
 
 
 def main():
-    records, sources = load_trials()
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    SELECTED.mkdir(parents=True, exist_ok=True)
-    with (OUTPUT / "binary_population_ratio_trials.csv").open("w", newline="") as stream:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--k", type=int, choices=(4, 16), default=4)
+    k = parser.parse_args().k
+    output = OUTPUT if k == 4 else OUTPUT / f"k={k}"
+    selected = SELECTED if k == 4 else SELECTED / f"k={k}"
+    records, sources = load_trials(k)
+    output.mkdir(parents=True, exist_ok=True)
+    selected.mkdir(parents=True, exist_ok=True)
+    with (output / "binary_population_ratio_trials.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(records[0]))
         writer.writeheader()
         writer.writerows(records)
-    render(records, log=False)
-    render(records, log=True)
+    render(records, log=False, k=k, output=output, selected=selected)
+    render(records, log=True, k=k, output=output, selected=selected)
     for source in sources:
         if sha256(ROOT / source["path"]) != source["sha256"]:
             raise RuntimeError("A source CSV changed during plotting")
     manifest = dict(
-        algorithm=ALGORITHM, k=4, trials_per_dataset=50, rho=0.05, beta=0.05,
+        algorithm=ALGORITHM, k=k, trials_per_dataset=50, rho=0.05, beta=0.05,
         metric="actual synthetic population n_prime / original population n",
         padding="included", reference="Ours: n_prime / n = 1",
         violin="Scott bandwidth; raw-ratio KDE clipped to each observed min/max",
         points="all trials; fixed category coordinates; no horizontal jitter",
         sources=sources,
+        excluded=[dict(dataset=label, T=horizon, reason="T < k")
+                  for label, _, horizon, *_ in PROFILES if horizon < k],
     )
-    (OUTPUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     lines = [
         "# Binary synthetic population variability", "",
         "Each violin contains the 50 saved Bun population ratios n'/n for one binary "
-        "configuration. All use k=4 and rho=beta=0.05. Padding and realized noise are "
+        f"configuration. All use k={k} and rho=beta=0.05. Padding and realized noise are "
         "included. The dashed line is Ours, whose synthetic population equals n.", "",
         "All 50 observations are also drawn at the center of each violin without "
         "horizontal jitter. Coincident values overlap. There are no boxplots, axis "
@@ -186,18 +203,19 @@ def main():
         "with Scott bandwidth, confined to the observed range. Only the y-axis "
         "scale changes. Each violin is normalized to the same maximum width. The "
         "linear scale necessarily compresses variation for the smaller ratios.", "",
-        "Both PNG and PDF exports are copied to outputs-v2-selected/synthetic_population/. "
-        "The adjacent trial CSV preserves all 300 observations and source paths; "
+        f"Both PNG and PDF exports are copied to {selected.relative_to(ROOT)}/. "
+        f"The adjacent trial CSV preserves all {len(records)} observations and source paths; "
         "manifest.json records the source hashes. No mechanisms are rerun.", "",
         "Regenerate after `module load python`: `MPLCONFIGDIR=/tmp/mpl-population-ratio python "
-        "plot_binary_population_variability.py`.", "",
+        f"plot_binary_population_variability.py --k {k}`.", "",
+        *( ["SIPP is omitted because its horizon T=12 is shorter than k=16.", ""] if k == 16 else [] ),
         "| Dataset | n | k | T | Trials | Minimum n'/n | Maximum n'/n |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
-    for label, n, horizon, *_ in PROFILES:
+    for label, n, horizon, *_ in profiles_for_k(k):
         ratios = [row["population_ratio"] for row in records if row["dataset"] == label]
-        lines.append(f"| {label} | {n} | 4 | {horizon} | 50 | {min(ratios):.6f} | {max(ratios):.6f} |")
-    (OUTPUT / "README.md").write_text("\n".join(lines) + "\n")
+        lines.append(f"| {label} | {n} | {k} | {horizon} | 50 | {min(ratios):.6f} | {max(ratios):.6f} |")
+    (output / "README.md").write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":
