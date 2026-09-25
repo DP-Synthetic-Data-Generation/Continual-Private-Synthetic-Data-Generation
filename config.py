@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 # "categorical_matrix", and "categorical_demo". For a new source, use a new
 # identifier and set DATASET_LOADER to a translation-layer
 # DatasetLoaderSpec (see README.md).
-DATASET_MODE = "assistments_2009_2010_binary"
+DATASET_MODE = "london_smartmeter_binary"
 
 # None selects the built-in loader named by DATASET_MODE. A future dataset can
 # assign a callable or data_loader.DatasetLoaderSpec here. Use the spec's
@@ -81,7 +81,7 @@ LONDON_SMARTMETER_CATEGORICAL_ALPHABET_SIZE = 4
 #   Longer histories:  MAX_USERS = 100, HORIZON = 84  (102 eligible owners)
 # The largest supported T for n=200 is 51; for n=500 it is 26, for n=100, 84.
 # MAX_USERS is a cap after the horizon filter, with reproducible random sampling.
-MAX_USERS = 100
+MAX_USERS = 200
 
 # Demo population size and Markov transition probabilities.
 DEMO_N_USERS = 10000
@@ -113,7 +113,7 @@ EXPERIMENT_MODE = "fixed_k"
 # True runs only the T-scaling experiment, without changing EXPERIMENT_MODE.
 # False uses EXPERIMENT_MODE as usual. Leave EXPERIMENT_MODE at "fixed_k" or
 # "k_sweep" to enable/disable T scaling using this switch alone.
-RUN_T_SCALING = False
+RUN_T_SCALING = True
 
 # T-scaling settings are independent of HORIZON, K, K_SWEEP_VALUES, ELL_VALUES,
 # N_TRIALS, MAX_USERS, and the demo population sizes used by other experiments.
@@ -123,10 +123,10 @@ RUN_T_SCALING = False
 # These are editable defaults; any nonempty unique positive integer lists are
 # supported, provided each k <= every T and the selected dataset is large enough.
 T_SCALING_T_VALUES = list(range(50, 501, 50)) 
-T_SCALING_K_VALUES = [2, 3, 4]
+T_SCALING_K_VALUES = [4, 8, 16]
 # The supplied SEC archives retain 212 owners at T=50.
 # Every horizon uses prefixes of the same cohort selected at maximum T.
-T_SCALING_N_VALUES = [946]
+T_SCALING_N_VALUES = [200]
 T_SCALING_N_TRIALS = 10
 T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # Uses DATASET_MODE and its existing source settings, privacy/padding settings,
@@ -147,7 +147,7 @@ T_SCALING_Y_SCALE = "linear"  # "linear" or "log"; T always uses a linear axis.
 # corrected file supports T<=973 with main problems only (n decreases with T).
 # SEC also requires an explicit positive HORIZON, measured in retained P/S
 # records per owner. Its maximum is 2013 for n=1; see the n/T presets above.
-HORIZON = 548
+HORIZON = 500
 # Fixed-mode maximum suffix length in original data steps and, for binary data,
 # the Bun et al. window size; require 1 <= K <= HORIZON. k_sweep uses
 # K_SWEEP_VALUES instead. A categorical alphabet of size d expands this to an
